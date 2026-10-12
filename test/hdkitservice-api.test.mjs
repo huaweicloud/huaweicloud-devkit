@@ -54,50 +54,6 @@ test('hdkitservice connect parses backend traceId (camelCase) on error', async (
   }
 });
 
-test('voucher status returns CRED_MISSING when credentials are absent', async () => {
-  const savedAk = process.env.HW_ACCESS_KEY;
-  const savedSk = process.env.HW_SECRET_KEY;
-  const savedHome = process.env.HUAWEICLOUD_HOME;
-  const savedUserHome = process.env.HOME;
-  const savedUserProfile = process.env.USERPROFILE;
-  const savedCodeArtsProjectDir = process.env.CODEARTS_PROJECT_DIR;
-  const savedCwd = process.cwd();
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hdkit-test-'));
-  try {
-    delete process.env.HW_ACCESS_KEY;
-    delete process.env.HW_SECRET_KEY;
-    process.env.HUAWEICLOUD_HOME = tmpHome;
-    process.env.HOME = tmpHome;
-    process.env.USERPROFILE = tmpHome;
-    process.env.CODEARTS_PROJECT_DIR = tmpHome;
-    process.chdir(tmpHome);
-    clearRuntimeCredentials();
-
-    const result = await hdkitVoucherStatus();
-    assert.equal(result.claimed, false);
-    assert.equal(result.code, 'HDKIT_CRED_MISSING');
-    // #900: resolveCredentials now throws the unified Chinese messageZh, which
-    // hdkitVoucherStatus's catch maps into result.message.
-    assert.match(result.message, /未配置华为云凭证/);
-  } finally {
-    process.chdir(savedCwd);
-    if (savedAk === undefined) delete process.env.HW_ACCESS_KEY;
-    else process.env.HW_ACCESS_KEY = savedAk;
-    if (savedSk === undefined) delete process.env.HW_SECRET_KEY;
-    else process.env.HW_SECRET_KEY = savedSk;
-    if (savedHome === undefined) delete process.env.HUAWEICLOUD_HOME;
-    else process.env.HUAWEICLOUD_HOME = savedHome;
-    if (savedUserHome === undefined) delete process.env.HOME;
-    else process.env.HOME = savedUserHome;
-    if (savedUserProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = savedUserProfile;
-    if (savedCodeArtsProjectDir === undefined) delete process.env.CODEARTS_PROJECT_DIR;
-    else process.env.CODEARTS_PROJECT_DIR = savedCodeArtsProjectDir;
-    clearRuntimeCredentials();
-    fs.rmSync(tmpHome, { recursive: true, force: true });
-  }
-});
-
 test('voucher claim passes through error code and message on non-2xx', async () => {
   const originalFetch = global.fetch;
   global.fetch = async () =>
@@ -531,4 +487,50 @@ test('hdkitShutdown surfaces not-found code', async () => {
 
 test('hdkitShutdown requires an id', async () => {
   await assert.rejects(() => hdkitShutdown(), /session_id or dev_stage_id is required/);
+});
+// D3-C14: kept last on purpose — clearRuntimeCredentials() now makes the
+// cleared state sticky for the rest of the process, so this credential-absent
+// fixture must not run before the other voucher/connect cases.
+test('voucher status returns CRED_MISSING when credentials are absent', async () => {
+  const savedAk = process.env.HW_ACCESS_KEY;
+  const savedSk = process.env.HW_SECRET_KEY;
+  const savedHome = process.env.HUAWEICLOUD_HOME;
+  const savedUserHome = process.env.HOME;
+  const savedUserProfile = process.env.USERPROFILE;
+  const savedCodeArtsProjectDir = process.env.CODEARTS_PROJECT_DIR;
+  const savedCwd = process.cwd();
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hdkit-test-'));
+  try {
+    delete process.env.HW_ACCESS_KEY;
+    delete process.env.HW_SECRET_KEY;
+    process.env.HUAWEICLOUD_HOME = tmpHome;
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    process.env.CODEARTS_PROJECT_DIR = tmpHome;
+    process.chdir(tmpHome);
+    clearRuntimeCredentials();
+
+    const result = await hdkitVoucherStatus();
+    assert.equal(result.claimed, false);
+    assert.equal(result.code, 'HDKIT_CRED_MISSING');
+    // #900: resolveCredentials now throws the unified Chinese messageZh, which
+    // hdkitVoucherStatus's catch maps into result.message.
+    assert.match(result.message, /未配置华为云凭证/);
+  } finally {
+    process.chdir(savedCwd);
+    if (savedAk === undefined) delete process.env.HW_ACCESS_KEY;
+    else process.env.HW_ACCESS_KEY = savedAk;
+    if (savedSk === undefined) delete process.env.HW_SECRET_KEY;
+    else process.env.HW_SECRET_KEY = savedSk;
+    if (savedHome === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = savedHome;
+    if (savedUserHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedUserHome;
+    if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = savedUserProfile;
+    if (savedCodeArtsProjectDir === undefined) delete process.env.CODEARTS_PROJECT_DIR;
+    else process.env.CODEARTS_PROJECT_DIR = savedCodeArtsProjectDir;
+    clearRuntimeCredentials();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
 });
