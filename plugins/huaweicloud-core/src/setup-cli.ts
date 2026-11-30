@@ -36,6 +36,7 @@ import { removeKooCli, removeObsConfig } from './sandbox/uninstall-cleanup.ts';
 import { readReceipt, removeReceipt } from './dep/receipts.ts';
 import { runSecretCommand } from './lib/secret-vault/cli.ts';
 import { createProcessApproveIo, runApproveCommand, runPinCommand } from './approvals-cli.ts';
+import { installServerCli, uninstallServerCli } from './server-install.ts';
 import { readConsentEvents } from './approval-ledger.ts';
 import { custodyReport } from './lib/secret-vault/custody.ts';
 import { vaultList } from './lib/secret-vault/store.ts';
@@ -1542,6 +1543,12 @@ async function main(): Promise<void> {
     case 'install-hcloud':
       await cmdInstallHcloud();
       break;
+    case 'install-server':
+      await installServerCli(process.argv.slice(3));
+      break;
+    case 'uninstall-server':
+      await uninstallServerCli(process.argv.slice(3));
+      break;
     case 'dep':
       await cmdDep();
       break;
@@ -1585,6 +1592,8 @@ async function main(): Promise<void> {
       console.log('  status       Show installation status');
       console.log('  doctor       Self-check: hcloud, MCP, skills, auth');
       console.log('  install-hcloud  Show KooCLI install commands for your OS');
+      console.log('  install-server  Server mode: systemd services + dedicated user + auth password (Linux root)');
+      console.log('  uninstall-server  Remove server-mode services and files');
       console.log('  dep          Dependency tooling: status | install <id> | uninstall <id>');
       console.log('  packs        Post-install pack surface: status | enable <ids> | disable <ids> | all');
       console.log('  auth         Manage unified auth: init | sync | status | reconcile');
@@ -1609,6 +1618,13 @@ async function main(): Promise<void> {
       console.log(
         '  --clean-global   (with: uninstall --target all) also remove KooCLI + OBS config + open-mcp-gateway',
       );
+      console.log('\ninstall-server options:');
+      console.log('  --install-path <dir>   Base install path (default /opt/kunpeng)');
+      console.log('  --port <n>             Business port (default 8088)');
+      console.log('  --tool-port <n>        Tool port (default 7088)');
+      console.log('  --user <name>          Dedicated service user (default devkit)');
+      console.log('  --rotate-password      Regenerate the server auth password');
+      console.log('  --remove-user          (with: uninstall-server) also delete the service user');
       console.log('\nExamples:');
       console.log('  npx huaweicloud-devkit install');
       console.log('  npx huaweicloud-devkit install --target codex');

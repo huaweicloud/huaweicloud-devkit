@@ -285,7 +285,29 @@ It listens on `127.0.0.1:9528` by default. Then connect with a remote config (op
 }
 ```
 
-> Use `--port <port>` if 9528 is taken and update `url` accordingly; add `--host 0.0.0.0` for LAN access. The remote server has no built-in auth — do not expose it anonymously to the public internet.
+> Use `--port <port>` if 9528 is taken and update `url` accordingly; add `--host 0.0.0.0` for LAN access. The remote server is unauthenticated unless you pass `--auth-password-file <file>` — do not expose it anonymously to the public internet.
+
+### Server Mode (systemd, Linux)
+
+Runs the MCP server as a pair of hardened systemd services with a dedicated OS user and generated auth password — for unattended/ops environments.
+
+```bash
+sudo npx --yes huaweicloud-devkit install-server            # defaults: /opt/kunpeng, business 8088, tool 7088, user devkit
+sudo npx --yes huaweicloud-devkit install-server --install-path /opt/kunpeng --port 8088 --tool-port 7088 --user devkit
+sudo npx --yes huaweicloud-devkit uninstall-server          # add --remove-user to delete the service user
+```
+
+What it provisions:
+
+- Dedicated system user (default `devkit`, nologin shell) that runs both services
+- `huaweicloud-devkit.service` (business port, default 8088) and `huaweicloud-devkit-tool.service` (tool port, default 7088)
+- Generated auth password at `<install-path>/devkit/server/.auth-password` (0600, owned by the service user); every RPC requires `Authorization: Bearer <password>` or `x-devkit-password: <password>` — `GET /health` stays open for probes
+- Self-contained runtime under `<install-path>/devkit/app` (Node.js 22.19+ is auto-provisioned when missing)
+- Idempotent: re-running refreshes services; add `--rotate-password` to regenerate the password
+
+Firewall rules are never changed by the installer. When firewalld is detected the install output prints the exact `--add-port` commands to run yourself; other distros: open the two ports per your firewall tool.
+
+Note: the remote transport has no session for interactive confirmations, so write operations fall back to token approval — on the server, confirm write commands with `npx huaweicloud-devkit approve <token>`.
 
 ### Install KooCLI
 
