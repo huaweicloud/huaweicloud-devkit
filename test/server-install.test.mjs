@@ -9,9 +9,14 @@ process.env.HUAWEICLOUD_SKIP_HCLOUD_PREINSTALL = '1';
 process.env.HUAWEICLOUD_DEVKIT_SKIP_UPDATE = '1';
 
 const srcDir = join(import.meta.dirname, '..', 'plugins', 'huaweicloud-core', 'src');
-const { parseServerInstallArgs, randomPassword, renderSystemdUnit, nodeArchiveUrl, isSupportedPlatform } = await import(
-  pathToFileURL(join(srcDir, 'server-install.mjs')).href
-);
+const {
+  parseServerInstallArgs,
+  randomPassword,
+  renderSystemdUnit,
+  nodeArchiveUrl,
+  isSupportedPlatform,
+  planServiceCommands,
+} = await import(pathToFileURL(join(srcDir, 'server-install.mjs')).href);
 const { verifyAuthPassword, startRemoteServer } = await import(
   pathToFileURL(join(srcDir, 'mcp-server-remote.mjs')).href
 );
@@ -93,6 +98,21 @@ test('isSupportedPlatform only allows linux', () => {
   assert.equal(isSupportedPlatform('linux'), true);
   assert.equal(isSupportedPlatform('win32'), false);
   assert.equal(isSupportedPlatform('darwin'), false);
+});
+
+test('planServiceCommands: enable then one joint restart covering both units', () => {
+  const plan = planServiceCommands();
+  assert.ok(Array.isArray(plan) && plan.length === 2);
+
+  const [enable, restart] = plan;
+  assert.equal(enable.cmd, 'systemctl');
+  assert.deepEqual(enable.args, ['enable', 'huaweicloud-devkit.service', 'huaweicloud-devkit-tool.service']);
+  assert.equal(restart.cmd, 'systemctl');
+  // Both units must be restarted in a SINGLE call so a failure cannot leave
+  // one service on the old password and the other on the new one.
+  assert.deepEqual(restart.args, ['restart', 'huaweicloud-devkit.service', 'huaweicloud-devkit-tool.service']);
+  // Restart must be the last step: it is what makes rotated credentials effective.
+  assert.ok(plan.indexOf(restart) > plan.indexOf(enable));
 });
 
 test('verifyAuthPassword accepts bearer and direct header, rejects wrong or missing', () => {

@@ -301,6 +301,7 @@ What it provisions:
 - Generated auth password at `<install-path>/devkit/server/.auth-password` (0600, owned by the service user); every RPC requires `Authorization: Bearer <password>` or `x-devkit-password: <password>` — `GET /health` stays open for probes
 - Self-contained runtime under `<install-path>/devkit/app` (Node.js 22+ is auto-provisioned when missing)
 - Idempotent: re-running refreshes services; add `--rotate-password` to regenerate the password
+- Side effect: re-runs and password rotation restart both services (brief downtime window); the previous password stops working as soon as the restart completes
 
 ### Install KooCLI
 
