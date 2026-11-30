@@ -245,14 +245,21 @@ function writeUnits(installPath, { nodePath, app, port, toolPort, user, pwFile }
   runOrDie('systemctl', ['daemon-reload'], 'systemd daemon-reload');
 }
 
+// Pure command plan so the service lifecycle stays unit-testable:
+// `enable` marks the units for boot without starting them; a single
+// `restart` then starts fresh installs AND picks up rewritten files
+// (e.g. a rotated auth password) on re-runs in one systemd call.
+export function planServiceCommands() {
+  return [
+    { cmd: 'systemctl', args: ['enable', BUSINESS_SERVICE_NAME, TOOL_SERVICE_NAME], label: 'enable services' },
+    { cmd: 'systemctl', args: ['restart', BUSINESS_SERVICE_NAME, TOOL_SERVICE_NAME], label: 'restart services' },
+  ];
+}
+
 function startServices() {
-  runOrDie('systemctl', ['enable', '--now', BUSINESS_SERVICE_NAME], 'enable business service');
-  runOrDie('systemctl', ['enable', '--now', TOOL_SERVICE_NAME], 'enable tool service');
-  // Always restart so in-memory state (e.g. the auth password loaded at
-  // startup) picks up rewritten files on re-runs (enable --now is a no-op
-  // for already-active units).
-  runOrDie('systemctl', ['restart', BUSINESS_SERVICE_NAME], 'restart business service');
-  runOrDie('systemctl', ['restart', TOOL_SERVICE_NAME], 'restart tool service');
+  for (const { cmd, args, label } of planServiceCommands()) {
+    runOrDie(cmd, args, label);
+  }
 }
 
 function waitHealthy(port, timeoutMs = 15000) {
