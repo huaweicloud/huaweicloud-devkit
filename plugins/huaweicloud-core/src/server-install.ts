@@ -321,9 +321,41 @@ function writeUnits(
   runOrDie('systemctl', ['daemon-reload'], 'systemd daemon-reload');
 }
 
+// Pure command plan so the service lifecycle stays unit-testable:
+// `enable` marks the units for boot without starting them; a single
+// joint `restart` then starts fresh installs AND picks up rewritten files
+// (e.g. a rotated auth password) on re-runs in one systemd call.
+export interface ServiceCommand {
+  cmd: string;
+  args: string[];
+  label: string;
+}
+
+export function planServiceCommands(): ServiceCommand[] {
+  return [
+    {
+      cmd: 'systemctl',
+      args: ['enable', BUSINESS_SERVICE_NAME, TOOL_SERVICE_NAME],
+      label: 'enable services',
+    },
+    {
+      cmd: 'systemctl',
+      args: ['restart', BUSINESS_SERVICE_NAME, TOOL_SERVICE_NAME],
+      label: 'restart services',
+    },
+  ];
+}
+
+// One joint restart call removes the serial-restart failure window (the
+// first restart succeeding and the second erroring, leaving one unit
+// restarted and the other untouched). It is not a transaction: systemd
+// enqueues the two units' jobs independently, so a mid-call failure can
+// still land between them — but any failure aborts the install at
+// runOrDie before "install complete" is ever printed.
 function startServices(): void {
-  runOrDie('systemctl', ['enable', '--now', BUSINESS_SERVICE_NAME], 'enable business service');
-  runOrDie('systemctl', ['enable', '--now', TOOL_SERVICE_NAME], 'enable tool service');
+  for (const { cmd, args, label } of planServiceCommands()) {
+    runOrDie(cmd, args, label);
+  }
 }
 
 function waitHealthy(port: number, timeoutMs = 15000): boolean {
