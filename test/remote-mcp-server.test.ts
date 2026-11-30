@@ -449,14 +449,7 @@ test('mcp-server.ts --transport remote honors --host and --port flags', async ()
 test('mcp-server.ts --transport remote honors --auth-password-file end to end', async () => {
   const pwFile = join(authDir, 'spawn.auth-password');
   writeFileSync(pwFile, `${AUTH_PASSWORD}\n`);
-  const { child, whenListening } = spawnRemote([
-    '--host',
-    '127.0.0.1',
-    '--port',
-    '0',
-    '--auth-password-file',
-    pwFile,
-  ]);
+  const { child, whenListening } = spawnRemote(['--host', '127.0.0.1', '--port', '0', '--auth-password-file', pwFile]);
   try {
     const addr = await whenListening;
     const denied = await fetch(`http://127.0.0.1:${addr.port}/`, {

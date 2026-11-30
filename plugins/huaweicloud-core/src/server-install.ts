@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -107,11 +107,12 @@ export function parseServerInstallArgs(argv: readonly string[] = []): ServerInst
 
 // Deconfusable alphabet (no 0/O/1/I/l): the password is transcribed by
 // humans from a headless server terminal exactly once, at install time.
+// randomInt samples each character uniformly — a modulo of randomBytes
+// would bias the first two alphabet entries (256 % 56 != 0).
 export function randomPassword(length = 24): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = randomBytes(length);
   let out = '';
-  for (const byte of bytes) out += alphabet[byte % alphabet.length] ?? '';
+  for (let i = 0; i < length; i++) out += alphabet[randomInt(0, alphabet.length)];
   return out;
 }
 
@@ -266,8 +267,9 @@ function installAppDir(installPath: string, user: string): string {
   rmSync(app, { recursive: true, force: true });
   mkdirSync(app, { recursive: true });
   // Copy the running package (bin/ + plugins/ + package.json + node_modules
-  // when present) so the service is self-contained.
-  const res = run('bash', ['-c', `cp -a ${JSON.stringify(PACKAGE_ROOT)}/. ${JSON.stringify(app)}/`]);
+  // when present) so the service is self-contained. Direct argv, no shell:
+  // every path component stays a literal argument.
+  const res = run('cp', ['-a', `${PACKAGE_ROOT}/.`, `${app}/`]);
   if (!res.ok) {
     throw new Error(`copy package to ${app} failed: ${res.err || res.out}`);
   }

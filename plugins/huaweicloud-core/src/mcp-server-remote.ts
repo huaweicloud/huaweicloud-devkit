@@ -1,5 +1,11 @@
-import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { format } from 'node:util';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -23,14 +29,15 @@ interface StartedRemoteServer {
   close: () => Promise<void>;
 }
 
-// Constant-time comparison: hash both sides to equal-length sha256 digests
-// first — timingSafeEqual demands equal buffers, and the pre-hash also keeps
-// password length out of the timing channel. Plain `===` would leak how many
-// leading characters a guess got right.
+// Constant-time comparison over the raw bytes: length is checked once
+// (an early exit on length only reveals whether the length matches —
+// the generated password is fixed-length, so nothing usable leaks), and
+// equal-length comparison runs in constant time. Plain `===` would leak
+// how many leading characters a guess got right.
 function constantTimeEquals(actual: string, expected: string): boolean {
-  const actualDigest = createHash('sha256').update(actual, 'utf8').digest();
-  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
-  return timingSafeEqual(actualDigest, expectedDigest);
+  const actualBytes = Buffer.from(actual, 'utf8');
+  const expectedBytes = Buffer.from(expected, 'utf8');
+  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
 }
 
 // Pure helper: does an HTTP request carry the expected password? Accepted
