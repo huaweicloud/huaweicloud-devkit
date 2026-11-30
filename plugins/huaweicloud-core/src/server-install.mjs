@@ -18,7 +18,9 @@ export const TOOL_SERVICE_NAME = 'huaweicloud-devkit-tool.service';
 export const NODE_VERSION = '22.19.0';
 const NODE_MIRROR = 'https://mirrors.huaweicloud.com/nodejs';
 
-const PACKAGE_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
+// .../plugins/huaweicloud-core/src/server-install.mjs → package root
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+const PACKAGE_ROOT = resolve(MODULE_DIR, '..', '..', '..');
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-testable on any OS)
