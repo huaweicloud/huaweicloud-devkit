@@ -1,4 +1,6 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { format } from 'node:util';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
@@ -12,6 +14,7 @@ export const DEFAULT_HOST = '127.0.0.1';
 interface RemoteServerOptions {
   port?: number;
   host?: string;
+  authPasswordFile?: string;
 }
 
 interface StartedRemoteServer {
@@ -20,15 +23,45 @@ interface StartedRemoteServer {
   close: () => Promise<void>;
 }
 
+// Constant-time comparison: hash both sides to equal-length sha256 digests
+// first — timingSafeEqual demands equal buffers, and the pre-hash also keeps
+// password length out of the timing channel. Plain `===` would leak how many
+// leading characters a guess got right.
+function constantTimeEquals(actual: string, expected: string): boolean {
+  const actualDigest = createHash('sha256').update(actual, 'utf8').digest();
+  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(actualDigest, expectedDigest);
+}
+
+// Pure helper: does an HTTP request carry the expected password? Accepted
+// either as `Authorization: Bearer <password>` or as a direct
+// `x-devkit-password` header. An empty expected password means auth is off
+// and every request passes. Exported for tests.
+export function verifyAuthPassword(headers: IncomingHttpHeaders, expected: string): boolean {
+  if (!expected) return true;
+  const auth = String(headers.authorization ?? '').trim();
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (bearer && constantTimeEquals(bearer, expected)) return true;
+  const direct = String(headers['x-devkit-password'] ?? '').trim();
+  return direct.length > 0 && constantTimeEquals(direct, expected);
+}
+
 export async function startRemoteServer({
   port = DEFAULT_PORT,
   host = DEFAULT_HOST,
+  authPasswordFile,
 }: RemoteServerOptions = {}): Promise<StartedRemoteServer> {
+  // Fail closed: an unreadable or missing password file aborts startup —
+  // a misconfigured auth flag must never degrade to open access.
+  let authPassword = '';
+  if (authPasswordFile) {
+    authPassword = readFileSync(authPasswordFile, 'utf8').trim();
+  }
   // node:http wants a void-returning listener; the async request handling
   // lives in handleRemoteRequest and every failure path inside it answers
   // the response (400/202/500) rather than rejecting.
   const server = createServer((req, res) => {
-    void handleRemoteRequest(req, res);
+    void handleRemoteRequest(req, res, authPassword);
   });
 
   await new Promise<void>((resolvePromise, rejectPromise) => {
@@ -49,12 +82,12 @@ export async function startRemoteServer({
   };
 }
 
-async function handleRemoteRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handleRemoteRequest(req: IncomingMessage, res: ServerResponse, authPassword: string): Promise<void> {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Accept, Authorization',
+    'Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Accept, Authorization, X-DevKit-Password',
   );
   res.setHeader('Access-Control-Expose-Headers', 'MCP-Protocol-Version, Mcp-Session-Id');
 
@@ -64,9 +97,32 @@ async function handleRemoteRequest(req: IncomingMessage, res: ServerResponse): P
     return;
   }
 
+  // Liveness stays unauthenticated by contract: load balancers and systemd
+  // watchdogs must observe health without knowing the password. Query
+  // strings are stripped so probes like /health?probe=1 keep working.
+  if (req.method === 'GET' && (req.url ?? '').split('?')[0] === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  // The auth gate runs before the shell method filter, so an unauthorized
+  // request is told 401 even for non-POST methods (mirrors the v1 server
+  // face); everything except /health needs the password when one is set.
+  if (authPassword && !verifyAuthPassword(req.headers, authPassword)) {
+    res.writeHead(401, {
+      'Content-Type': 'application/json',
+      'WWW-Authenticate': 'Bearer realm="huaweicloud-devkit-mcp"',
+    });
+    res.end(
+      JSON.stringify({ error: 'Unauthorized', hint: 'send Authorization: Bearer <password> or x-devkit-password' }),
+    );
+    return;
+  }
+
   // The shell keeps the method filter: GET stays 405 (legacy contract; the
   // SDK transport would turn it into a 406/200 SSE stream) and only POST
-  // reaches the transport.
+  // reaches the transport. /health above is the one GET carve-out.
   if (req.method !== 'POST') {
     res.writeHead(405, { Allow: 'POST, OPTIONS' });
     res.end();

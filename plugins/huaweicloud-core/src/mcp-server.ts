@@ -16,6 +16,9 @@ const portIdx = process.argv.indexOf('--port');
 const remotePort = portIdx > -1 ? Number(process.argv[portIdx + 1]) : DEFAULT_PORT;
 const hostIdx = process.argv.indexOf('--host');
 const remoteHost = hostIdx > -1 && process.argv[hostIdx + 1] ? process.argv[hostIdx + 1] : DEFAULT_HOST;
+const authFileIdx = process.argv.indexOf('--auth-password-file');
+const authFileArg = authFileIdx > -1 ? process.argv[authFileIdx + 1] : undefined;
+const authPasswordFile = authFileArg ? resolve(authFileArg) : undefined;
 
 const projectDirIdx = process.argv.indexOf('--codearts-project-dir');
 if (projectDirIdx > -1 && process.argv[projectDirIdx + 1]) {
@@ -75,7 +78,7 @@ if (transport === 'remote') {
     );
   }
   const { startRemoteServer } = await import('./mcp-server-remote.ts');
-  startRemoteServer({ port: remotePort, host: remoteHost }).catch((error: unknown) => {
+  startRemoteServer({ port: remotePort, host: remoteHost, authPasswordFile }).catch((error: unknown) => {
     process.stderr.write(
       `Failed to start MCP remote server: ${error instanceof Error ? error.message : String(error)}\n`,
     );

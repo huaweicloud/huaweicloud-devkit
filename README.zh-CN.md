@@ -279,7 +279,29 @@ npx --yes huaweicloud-devkit-mcp --transport remote
 }
 ```
 
-> 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器不内置鉴权，请勿匿名暴露到公网。
+> 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器默认不内置鉴权，须加 `--auth-password-file <文件>` 才启用密码校验——请勿匿名暴露到公网。
+
+### 服务器模式（systemd，Linux）
+
+以一对加固的 systemd 服务运行 MCP server：专用 OS 用户 + 自动生成的鉴权密码，适合无人值守/运维环境。
+
+```bash
+sudo npx --yes huaweicloud-devkit install-server            # 默认：/opt/kunpeng，业务端口 8088，工具端口 7088，用户 devkit
+sudo npx --yes huaweicloud-devkit install-server --install-path /opt/kunpeng --port 8088 --tool-port 7088 --user devkit
+sudo npx --yes huaweicloud-devkit uninstall-server          # 追加 --remove-user 可删除服务用户
+```
+
+它会创建：
+
+- 专用系统用户（默认 `devkit`，nologin shell），两个服务均以该用户运行
+- `huaweicloud-devkit.service`（业务端口，默认 8088）与 `huaweicloud-devkit-tool.service`（工具端口，默认 7088）
+- 自动生成的鉴权密码 `<install-path>/devkit/server/.auth-password`（0600，属主为服务用户）；所有 RPC 需携带 `Authorization: Bearer <密码>` 或 `x-devkit-password: <密码>` —— `GET /health` 保持开放供探活
+- 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22.19+ 时自动下载）
+- 幂等可重跑；追加 `--rotate-password` 可重新生成密码
+
+装机不会改动任何防火墙规则：检测到 firewalld 在运行时，安装输出会原样打印 `--add-port` 命令由你自己执行；其他发行版请按各自防火墙工具放行两个端口。
+
+注意：remote 传输没有会话可承载交互确认，写操作自动回退令牌审批——在服务器上用 `npx huaweicloud-devkit approve <token>` 确认写命令。
 
 ### 安装 KooCLI
 
