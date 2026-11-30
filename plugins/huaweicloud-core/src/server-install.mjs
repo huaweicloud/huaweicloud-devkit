@@ -248,6 +248,11 @@ function writeUnits(installPath, { nodePath, app, port, toolPort, user, pwFile }
 function startServices() {
   runOrDie('systemctl', ['enable', '--now', BUSINESS_SERVICE_NAME], 'enable business service');
   runOrDie('systemctl', ['enable', '--now', TOOL_SERVICE_NAME], 'enable tool service');
+  // Always restart so in-memory state (e.g. the auth password loaded at
+  // startup) picks up rewritten files on re-runs (enable --now is a no-op
+  // for already-active units).
+  runOrDie('systemctl', ['restart', BUSINESS_SERVICE_NAME], 'restart business service');
+  runOrDie('systemctl', ['restart', TOOL_SERVICE_NAME], 'restart tool service');
 }
 
 function waitHealthy(port, timeoutMs = 15000) {
