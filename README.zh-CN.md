@@ -298,6 +298,7 @@ sudo npx --yes huaweicloud-devkit uninstall-server          # 追加 --remove-us
 - 自动生成的鉴权密码 `<install-path>/devkit/server/.auth-password`（0600，属主为服务用户）；所有 RPC 需携带 `Authorization: Bearer <密码>` 或 `x-devkit-password: <密码>` —— `GET /health` 保持开放供探活
 - 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22.19+ 时自动下载）
 - 幂等可重跑；追加 `--rotate-password` 可重新生成密码
+- 重跑或轮换密码会使两个服务各重启一次（短暂停机窗口）；重启完成后旧密码立即失效
 
 装机不会改动任何防火墙规则：检测到 firewalld 在运行时，安装输出会原样打印 `--add-port` 命令由你自己执行；其他发行版请按各自防火墙工具放行两个端口。
 

@@ -14,6 +14,7 @@ const {
   renderSystemdUnit,
   nodeArchiveUrl,
   isSupportedPlatform,
+  planServiceCommands,
   DEFAULT_SERVER_INSTALL_PATH,
   DEFAULT_BUSINESS_PORT,
   DEFAULT_TOOL_PORT,
@@ -108,6 +109,24 @@ test('isSupportedPlatform only allows linux', () => {
   assert.equal(isSupportedPlatform('linux'), true);
   assert.equal(isSupportedPlatform('win32'), false);
   assert.equal(isSupportedPlatform('darwin'), false);
+});
+
+test('planServiceCommands: enable then one joint restart covering both units', () => {
+  const plan = planServiceCommands();
+  assert.ok(Array.isArray(plan) && plan.length === 2);
+  const enable = plan[0];
+  const restart = plan[1];
+  assert.ok(enable !== undefined && restart !== undefined);
+  assert.equal(enable.cmd, 'systemctl');
+  // enable registers boot autostart only — no --now: a single restart is
+  // what starts fresh installs AND reloads rewritten files on re-runs.
+  assert.deepEqual(enable.args, ['enable', 'huaweicloud-devkit.service', 'huaweicloud-devkit-tool.service']);
+  assert.equal(restart.cmd, 'systemctl');
+  // Both units restart in a SINGLE call: sequential restarts could fail
+  // between them, leaving one unit reloaded and the other untouched.
+  assert.deepEqual(restart.args, ['restart', 'huaweicloud-devkit.service', 'huaweicloud-devkit-tool.service']);
+  // Restart must be the last step: it is what makes rotated credentials effective.
+  assert.ok(plan.indexOf(restart) > plan.indexOf(enable));
 });
 
 test('verifyAuthPassword accepts bearer and direct header, rejects wrong or missing', () => {
