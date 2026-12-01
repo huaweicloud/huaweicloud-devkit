@@ -102,10 +102,7 @@ test('codearts-web and codearts-work npx detection', () => {
 
     process.env.AGENT_KERNEL_HOME = 'C:\\Users\\Administrator\\.codearts\\kernel';
     try {
-      assert.equal(
-        detectAgentHarness({ name: 'CLI Agent', version: '1.8.0' }),
-        'codearts-work-npx',
-      );
+      assert.equal(detectAgentHarness({ name: 'CLI Agent', version: '1.8.0' }), 'codearts-work-npx');
       assert.equal(detectAgentHarness({ name: 'CLI Agent', version: '0.1.0' }), 'unknown');
     } finally {
       delete process.env.AGENT_KERNEL_HOME;
