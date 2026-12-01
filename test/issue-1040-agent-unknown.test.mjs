@@ -89,6 +89,30 @@ test('#1040 known agents still match by env/client name (regression)', () => {
   });
 });
 
+test('codearts-web and codearts-work npx detection', () => {
+  withNoAgentEnv(() => {
+    assert.equal(detectAgentHarness({ name: 'codearts-web' }), 'codearts-web');
+
+    process.env.CODEARTS_WEB = '1';
+    try {
+      assert.equal(detectAgentHarness({ name: 'CLI Agent' }), 'codearts-web');
+    } finally {
+      delete process.env.CODEARTS_WEB;
+    }
+
+    process.env.AGENT_KERNEL_HOME = 'C:\\Users\\Administrator\\.codearts\\kernel';
+    try {
+      assert.equal(
+        detectAgentHarness({ name: 'CLI Agent', version: '1.8.0' }),
+        'codearts-work-npx',
+      );
+      assert.equal(detectAgentHarness({ name: 'CLI Agent', version: '0.1.0' }), 'unknown');
+    } finally {
+      delete process.env.AGENT_KERNEL_HOME;
+    }
+  });
+});
+
 test('#1040 hdkitRequest sends X-HW-Agent header', async () => {
   process.env.HW_ACCESS_KEY = 'TESTAK';
   process.env.HW_SECRET_KEY = 'TESTSK';
