@@ -32,6 +32,13 @@ export const AGENTS = [
     version: { type: 'codearts' },
   },
   {
+    id: 'codearts-web',
+    pathPatterns: null,
+    envVars: ['CODEARTS_WEB'],
+    clientNames: ['codearts-web'],
+    version: null,
+  },
+  {
     id: 'opencode',
     pathPatterns: ['/.config/opencode/'],
     envVars: ['OPENCODE_SESSION_ID', 'OPENCODE_CONFIG_PATH'],
@@ -48,6 +55,13 @@ export const AGENTS = [
     pathPatterns: null,
     envVars: ['CODEX_SESSION_ID', 'CODEX_CLI_VERSION', 'CODEX_SANDBOX', 'CODEX_THREAD_ID'],
     clientNames: ['codex-mcp-client'],
+    version: null,
+  },
+  {
+    id: 'codearts-work-npx',
+    pathPatterns: ['/roaming/codearts/npm-cache/'],
+    envVars: ['AGENT_KERNEL_HOME', 'CODEAGENT_ENV'],
+    clientVersion: '1.8.0',
     version: null,
   },
   {
@@ -170,6 +184,7 @@ export const AGENTS = [
 ];
 
 export function matchAgent(agent, clientInfo = {}) {
+  if (agent.clientVersion && String(clientInfo.version || '') !== agent.clientVersion) return false;
   if (agent.pathPatterns && agent.pathPatterns.some((p) => selfPath.includes(p))) return true;
   if (agent.envVars && agent.envVars.some((v) => process.env[v])) return true;
   const name = clientInfo.name;
