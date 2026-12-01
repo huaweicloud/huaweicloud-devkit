@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, statSync } from 'node:fs';
-import { dirname as posixDirname, posix } from 'node:path';
+import { basename, dirname as posixDirname } from 'node:path';
 
 import { classifyLocalUploadPath } from '../upload-file.ts';
 import { computeMd5, createTarGz } from '../upload-project.ts';
@@ -18,6 +18,24 @@ export interface DevboxUploadFileResult {
   chunks: number;
   md5: string;
   md5Verified: boolean;
+}
+
+/**
+ * Local project name must be derived with the PLATFORM path flavour: a Windows
+ * local dir (`C:\...\e2e-project`) has no POSIX basename, and posix.basename
+ * used to leak the whole backslash path into the remote archive name.
+ */
+export function devboxProjectArchiveTarget(
+  localDir: string,
+  remoteDir: string | undefined,
+): { projectName: string; targetParentDir: string; archiveRemotePath: string } {
+  const projectName = basename(localDir);
+  const targetParentDir = remoteDir || '/workspace';
+  return {
+    projectName,
+    targetParentDir,
+    archiveRemotePath: `${targetParentDir}/${projectName}.tar.gz`,
+  };
 }
 
 export interface DevboxUploadProjectResult {
@@ -98,9 +116,7 @@ export async function uploadProjectDevbox(
   const localError = classifyLocalUploadPath(localDir, 'directory');
   if (localError) throw localError;
 
-  const projectName = posix.basename(localDir);
-  const targetParentDir = remoteDir || '/workspace';
-  const archiveRemotePath = `${targetParentDir}/${projectName}.tar.gz`;
+  const { projectName, targetParentDir, archiveRemotePath } = devboxProjectArchiveTarget(localDir, remoteDir);
   const archivePath = await createTarGz(localDir, options.exclude);
 
   try {
