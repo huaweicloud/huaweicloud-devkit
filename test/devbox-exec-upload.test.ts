@@ -12,6 +12,7 @@ import {
   setDevboxConnectionFromResponse,
 } from '../plugins/huaweicloud-core/src/sandbox/devbox/devbox-connections.ts';
 import { withDevboxConnection } from '../plugins/huaweicloud-core/src/sandbox/devbox/devbox-service-api.ts';
+import { devboxProjectArchiveTarget } from '../plugins/huaweicloud-core/src/sandbox/devbox/devbox-upload.ts';
 import { withTempAuthHome } from './hcloud-cli-harness.ts';
 import { execStream, stubFetch, withEnv } from './devbox-test-helpers.ts';
 
@@ -110,6 +111,19 @@ test('a data-plane 401 refreshes via hdkitservice once and retries with the new 
         }
       },
     );
+  });
+});
+
+test('upload_project derives the remote archive name from a Windows local path', () => {
+  assert.deepEqual(devboxProjectArchiveTarget('C:\\Users\\Administrator\\e2e-project', undefined), {
+    projectName: 'e2e-project',
+    targetParentDir: '/workspace',
+    archiveRemotePath: '/workspace/e2e-project.tar.gz',
+  });
+  assert.deepEqual(devboxProjectArchiveTarget('/srv/app/e2e-project', '/workspace/team'), {
+    projectName: 'e2e-project',
+    targetParentDir: '/workspace/team',
+    archiveRemotePath: '/workspace/team/e2e-project.tar.gz',
   });
 });
 
