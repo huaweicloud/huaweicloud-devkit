@@ -81,7 +81,13 @@ test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 17 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    assert.equal(pack.enabled, true);
+    if (pack.id === 'huaweicloud-open-mcp') {
+      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway pack off;
+      // an explicit DEVKIT_PACKS naming it opts in (pack-enable covers that).
+      assert.equal(pack.enabled, false);
+    } else {
+      assert.equal(pack.enabled, true);
+    }
     assert.ok(Array.isArray(pack.tools) && pack.tools.length > 0, `${pack.id} must list tools`);
   }
   const cliPack = result.packs.find((pack) => pack.id === 'huaweicloud-cli');
@@ -351,7 +357,12 @@ test('retrieve_skill rejects traversal-shaped names at the MCP schema boundary',
 test('pack_info schema output matches the tools/list rendering after stripping ignored keys', async () => {
   // The SDK renders tools/list through its draft-7 layer while pack_info uses
   // z.toJSONSchema (2020-12); SCHEMA_DRIFT_IGNORED_KEYS is the only
-  // normalization needed for the two to compare equal.
+  // normalization needed for the two to compare equal. Every registered tool
+  // must be compared, so this test pins the full explicit surface: the
+  // default (unset) surface keeps huaweicloud-open-mcp off and pack_info
+  // would answer its refusal instead of a schema listing.
+  const savedPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = PACK_IDS.join(',');
   const { server, transport } = await createLinkedDevkitServers();
   const client = new Client({ name: 'pack-meta-test', version: '0.0.0' });
   try {
@@ -378,5 +389,7 @@ test('pack_info schema output matches the tools/list rendering after stripping i
   } finally {
     await client.close();
     await server.close();
+    if (savedPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = savedPacks;
   }
 });

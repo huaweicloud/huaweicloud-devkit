@@ -15,7 +15,16 @@ test('MCP tools/list includes all required core tools with valid schemas', async
     assert.equal(install.status, 0, install.stderr);
 
     const mcpServerPath = join(home, '.config', 'opencode', 'huaweicloud-plugins', 'dist', 'mcp-server.js');
-    const responses = await invokeMcpSequence(mcpServerPath, makeEnv(home, cwd), listTools);
+    // The roster check below must see every registered tool, so the spawned
+    // server gets the full explicit surface: the unset default keeps the
+    // gateway pack (huaweicloud-open-mcp) off, and its three tools would be
+    // absent. makeEnv is hermetic (it strips ambient DEVKIT_PACKS so the
+    // install above stays posture-free), so the pin is applied after it.
+    const fullSurfaceEnv: NodeJS.ProcessEnv = {
+      ...makeEnv(home, cwd),
+      DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+    };
+    const responses = await invokeMcpSequence(mcpServerPath, fullSurfaceEnv, listTools);
     const tools = responses[1].result.tools;
     const toolNames = tools.map((t) => t.name);
 

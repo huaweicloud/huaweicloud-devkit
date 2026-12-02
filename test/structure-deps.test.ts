@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   DEPENDENCIES,
+  DEFAULT_OFF_PACKS,
   DEPENDENCY_IDS,
   PACK_DEPENDENCIES,
   PACK_REQUIRES,
@@ -236,10 +237,14 @@ test('closeEnablement closes transitively and reports pulledBy', () => {
   );
 });
 
-test('parseDevkitPacks is tolerant and defaults blank to the full surface', () => {
+test('parseDevkitPacks is tolerant and defaults blank to the default surface', () => {
   for (const blank of [null, undefined, '', '   ']) {
     const parsed = parseDevkitPacks(blank);
-    assert.equal(parsed.enabled.size, PACK_IDS.length);
+    assert.equal(parsed.enabled.size, PACK_IDS.length - DEFAULT_OFF_PACKS.length);
+    for (const id of DEFAULT_OFF_PACKS) {
+      assert.ok(!parsed.enabled.has(id), `blank must keep ${id} off`);
+    }
+    assert.ok(parsed.enabled.has('core'), 'the default surface keeps core');
     assert.deepEqual(parsed.unknown, []);
   }
   const parsed = parseDevkitPacks(' sandbox , bogus ');

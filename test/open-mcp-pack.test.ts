@@ -140,17 +140,20 @@ test(
   }),
 );
 
-test('pack meta discloses the huaweicloud-open-mcp pack with its three tools', async () => {
-  const info = (await callTool('huaweicloud_pack_info', { pack: 'huaweicloud-open-mcp' })) as PackInfoResult;
-  assert.equal(info.ok, true);
-  assert.equal(info.enabled, true);
-  assert.equal(info.tools.length, 3);
-  for (const entry of info.tools) {
-    assert.ok(OPEN_MCP_TOOLS.has(entry.name), `${entry.name} must be one of the pack's tools`);
-    assert.equal(typeof entry.description, 'string');
-  }
-  assert.equal(_openMcpSidecarStats().spawns, 0, 'pack meta must not spawn the sidecar');
-});
+test(
+  'pack meta discloses the huaweicloud-open-mcp pack with its three tools',
+  withDevkitPacks('huaweicloud-open-mcp', async () => {
+    const info = (await callTool('huaweicloud_pack_info', { pack: 'huaweicloud-open-mcp' })) as PackInfoResult;
+    assert.equal(info.ok, true);
+    assert.equal(info.enabled, true);
+    assert.equal(info.tools.length, 3);
+    for (const entry of info.tools) {
+      assert.ok(OPEN_MCP_TOOLS.has(entry.name), `${entry.name} must be one of the pack's tools`);
+      assert.equal(typeof entry.description, 'string');
+    }
+    assert.equal(_openMcpSidecarStats().spawns, 0, 'pack meta must not spawn the sidecar');
+  }),
+);
 
 test('the generic call face round-trips discovery tools through the sidecar', async () => {
   const result = (await callTool('huaweicloud_gateway_call', {

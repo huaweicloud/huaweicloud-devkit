@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 
 import { clearRuntimePacksOverride, resolveEnabledPacks } from '../plugins/huaweicloud-core/src/packs/enable.ts';
+import { DEFAULT_OFF_PACKS } from '../plugins/huaweicloud-core/src/lib/dependency-model.ts';
 import { PACKS } from '../plugins/huaweicloud-core/src/packs/registry.ts';
 import { callTool } from '../plugins/huaweicloud-core/src/tools.ts';
 import { createLinkedDevkitServers } from '../plugins/huaweicloud-core/src/mcp-protocol.ts';
@@ -64,17 +65,34 @@ interface SearchDocsPayload {
   results: Array<{ name: string }>;
 }
 
-test('unset DEVKIT_PACKS enables every pack', () => {
+test('unset DEVKIT_PACKS enables the default surface: every pack minus DEFAULT_OFF_PACKS', () => {
   const enabled = resolveEnabledPacks({});
-  assert.equal(enabled.size, ALL_IDS.length);
-  for (const id of ALL_IDS) assert.ok(enabled.has(id), `${id} must be enabled by default`);
+  for (const id of ALL_IDS) {
+    if (id === 'huaweicloud-open-mcp') {
+      assert.ok(!enabled.has(id), `${id} must be disabled by default (DEFAULT_OFF_PACKS)`);
+    } else {
+      assert.ok(enabled.has(id), `${id} must be enabled by default`);
+    }
+  }
 });
 
-test('blank DEVKIT_PACKS behaves like unset (full surface)', () => {
+test('blank DEVKIT_PACKS behaves like unset (default surface)', () => {
   for (const value of ['', '   ']) {
     const enabled = resolveEnabledPacks({ DEVKIT_PACKS: value });
-    assert.equal(enabled.size, ALL_IDS.length, `DEVKIT_PACKS=${JSON.stringify(value)} must enable all packs`);
+    assert.ok(!enabled.has('huaweicloud-open-mcp'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep open-mcp off`);
+    assert.ok(enabled.has('sandbox'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep sandbox on`);
   }
+});
+
+test('DEFAULT_OFF_PACKS ids opt in through an explicit DEVKIT_PACKS entry', () => {
+  const enabled = resolveEnabledPacks({ DEVKIT_PACKS: 'huaweicloud-open-mcp' });
+  assert.ok(enabled.has('huaweicloud-open-mcp'), 'explicit opt-in must enable the default-off pack');
+  assert.ok(enabled.has('core'), 'core is force-included alongside the opt-in');
+});
+
+test('DEFAULT_OFF_PACKS never contains core (disclosure invariant)', () => {
+  assert.ok(!DEFAULT_OFF_PACKS.includes('core'), 'core must never be default-off');
+  for (const id of DEFAULT_OFF_PACKS) assert.ok(ALL_IDS.includes(id), `${id} must be a valid pack id`);
 });
 
 test('DEVKIT_PACKS splits on commas and trims each item', () => {

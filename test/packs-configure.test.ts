@@ -195,7 +195,7 @@ test(
 );
 
 test(
-  'enable with the full default surface is a noop and keeps env unset',
+  'enable of a default-on pack is a noop and keeps env unset',
   withEnv(undefined, () =>
     withClient({ runtimePacks: true }, async (client) => {
       const result = await configureJson(client, { enable: ['obs'] });

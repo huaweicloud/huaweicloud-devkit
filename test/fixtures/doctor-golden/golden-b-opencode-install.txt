@@ -23,11 +23,10 @@ HuaweiCloud DevKit Doctor
     Version: <hcloud-version>
   [PASS] hcloud credentials configured
   [PASS] Skills tree (server data; MCP catalog + stdio skillRoot instructions)
-  [INFO] Packs (OpenCode): all — DEVKIT_PACKS not set
-  [WARN] open-mcp-gateway not found — npx huaweicloud-devkit dep install open-mcp-gateway
+  [INFO] Packs (OpenCode): default surface — DEVKIT_PACKS not set
   [INFO] devbridge: sandbox-resident, not probed host-side
 
-Results: 15 pass, 1 warn, 0 fail
+Results: 15 pass, 0 warn, 0 fail
 
 All checks passed. You can now describe your Huawei Cloud task
 
