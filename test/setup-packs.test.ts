@@ -115,7 +115,7 @@ test('--packs splits, trims, and normalizes a comma-separated id list', () => {
   }
 });
 
-test('--packs all removes the DEVKIT_PACKS key and restores full enablement', () => {
+test('--packs all writes the full explicit list (unset means the default surface)', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-all-'));
   try {
     assert.equal(runCli(home, ['install', '--target', 'opencode', '--packs', 'sandbox']).status, 0);
@@ -124,7 +124,11 @@ test('--packs all removes the DEVKIT_PACKS key and restores full enablement', ()
     const res = runCli(home, ['install', '--target', 'opencode', '--packs', 'all']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const entry = readEntry(home);
-    assert.equal(entry.environment?.DEVKIT_PACKS, undefined, '--packs all must remove the key');
+    assert.equal(
+      entry.environment?.DEVKIT_PACKS,
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      '--packs all writes the full explicit list (a true all-on posture)',
+    );
     assert.equal(entry.command[0], 'node', 'entry itself must stay intact');
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -184,13 +188,17 @@ test('a user-set DEVKIT_PACKS value wins over --packs with a warning', () => {
   }
 });
 
-test('--packs all clears even a user-set DEVKIT_PACKS value', () => {
+test('--packs all rewrites even a user-set DEVKIT_PACKS value (the reset hatch)', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-userall-'));
   try {
     seedUserPacks(home, 'obs');
     const res = runCli(home, ['install', '--target', 'opencode', '--packs', 'all']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
-    assert.equal(readEntry(home).environment?.DEVKIT_PACKS, undefined, '--packs all is the reset hatch');
+    assert.equal(
+      readEntry(home).environment?.DEVKIT_PACKS,
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      '--packs all is the reset hatch: it overwrites the user value with the full explicit list',
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

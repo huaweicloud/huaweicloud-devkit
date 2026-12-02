@@ -202,18 +202,35 @@ export interface ParsedPacksEnv {
   requested: readonly PackId[];
   /** Ids not in PACK_IDS; the caller picks the policy (boot throws, doctor warns). */
   unknown: readonly string[];
-  /** Closed under requires with core force-included; blank means the full surface. */
+  /** Closed under requires with core force-included; blank means the default surface. */
   enabled: ReadonlySet<PackId>;
+}
+
+// Packs that an unset/blank DEVKIT_PACKS leaves OFF. The default surface is
+// every pack minus these — an operator opts in by naming the pack explicitly
+// (env, `packs enable`, or the session-scoped packs_configure), so the pack
+// is disabled by default, never removed. huaweicloud-open-mcp carries a
+// local gateway sidecar and delegated authorization (its own policy file);
+// shipping it off by default keeps the out-of-box footprint lean while the
+// explicit opt-in path stays one line away. Everything else keeps its
+// current default-on behavior.
+export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp'];
+
+// The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
+// DEFAULT_OFF_PACKS, already closed (core is force-included by construction —
+// core is never in DEFAULT_OFF_PACKS).
+export function defaultEnabledPacks(): ReadonlySet<PackId> {
+  return new Set(PACK_IDS.filter((id) => !(DEFAULT_OFF_PACKS as readonly string[]).includes(id)));
 }
 
 // Tolerant DEVKIT_PACKS parse for diagnostic boundaries (doctor, install
 // read-back): unknown ids are reported, never thrown. Blank/unset yields the
-// full default surface. The result is already closed and core-forced, so no
-// consumer re-applies either rule.
+// default surface (every pack minus DEFAULT_OFF_PACKS). The result is
+// already closed and core-forced, so no consumer re-applies either rule.
 export function parseDevkitPacks(raw: string | null | undefined): ParsedPacksEnv {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) {
-    return { raw: '', requested: [], unknown: [], enabled: new Set(PACK_IDS) };
+    return { raw: '', requested: [], unknown: [], enabled: defaultEnabledPacks() };
   }
   const items = trimmed
     .split(',')

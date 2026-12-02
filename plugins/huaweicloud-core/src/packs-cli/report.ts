@@ -15,29 +15,28 @@ import { packStatusReaders } from './slots.ts';
 // The effective pack union for provisioning, `dep status`, doctor's
 // pack-dependency section, and the uninstall requirement check: every
 // reader-backed installed target contributes its parsed closure
-// (blank/unset config means the full surface), and codex contributes the
-// full surface only when the devkit plugin is verifiably installed for codex
-// (codexPluginProbe's `codex plugin list --json` signal) — the codex server
-// boots with no DEVKIT_PACKS because the --packs flag has no write path
-// there, so it always needs whatever the full surface needs, but a codex
-// CLI that merely exists on PATH proves nothing about this devkit's
-// footprint and must not widen the union (over-provisioned `--packs core`
-// trims, phantom uninstall refusals). An UNREADABLE plugin list also widens
-// the union (fail-safe, the same direction unknown DEVKIT_PACKS ids widen):
-// a probe failure must never read as "not installed". Unknown ids in a
-// target's DEVKIT_PACKS count as the full surface (fail-safe): skipping the
-// target would under-provision its binaries. packUnionReport is the one
-// derivation and is side-effect free — it returns per-target parse results
-// and the per-target attribution `dep uninstall` names when it refuses, and
-// each caller (provisioning, doctor, dep status, dep uninstall) renders its
-// own flavor of warning.
+// (blank/unset config means the default surface — every pack minus
+// DEFAULT_OFF_PACKS). Codex has no DEVKIT_PACKS write path (the codex CLI
+// owns its MCP config), so its binary needs are fail-safe-widened to the
+// full id set — but only when the devkit plugin is verifiably installed for
+// codex (codexPluginProbe's `codex plugin list --json` signal): a codex CLI
+// that merely exists on PATH proves nothing about this devkit's footprint
+// and must not widen the union (phantom uninstall refusals). An UNREADABLE
+// plugin list widens the union too, and unknown ids in a target's
+// DEVKIT_PACKS widen it the same way (fail-safe: skipping the target would
+// under-provision its binaries — over-provisioning is the safe direction
+// here, and the gateway dep this can drag in is uvx-resident anyway).
+// packUnionReport is the one derivation, side-effect free — per-target
+// parse results and the per-target attribution `dep uninstall` names when
+// it refuses; each caller renders its own warnings.
+//
 export interface PackUnionTargetResult {
   label: string;
   /** The raw DEVKIT_PACKS value the target's config carried (null = absent). */
   raw: string | null;
-  /** Closed under requires with core force-included; blank config means full surface. */
+  /** Closed under requires with core force-included; blank config means the default surface. */
   enabled: ReadonlySet<PackId>;
-  /** Ids not in PACK_IDS; non-empty means the target contributed the full surface. */
+  /** Ids not in PACK_IDS; non-empty means the target fail-safe-widened the union. */
   unknown: readonly string[];
 }
 
@@ -100,8 +99,8 @@ export function renderUnknownPackIds(report: PackUnionReport): void {
 
 // The Codex CLI attribution line shared by doctor and `packs status`: codex
 // has no DEVKIT_PACKS write path (the codex CLI owns its MCP config), so it
-// always contributes the full surface when the plugin is verifiably
-// installed or the probe fails (fail-safe polarity).
+// always contributes the full id set to the dependency union (fail-safe) when
+// the plugin is verifiably installed or the probe fails (fail-safe polarity).
 export function renderCodexPacksLine(contributes: boolean, probeOk: boolean): void {
   if (!contributes) return;
   const why = probeOk
@@ -117,7 +116,7 @@ export function renderCodexPacksLine(contributes: boolean, probeOk: boolean): vo
 // INFO announcement (a new capability, not a fault); a seed missing
 // `secrets` WHILE the vault is initialized is a real mismatch — the user
 // stores secret:// refs but the MCP face is trimmed — and warns with the
-// fix. Unset (full surface) or already-included seeds print nothing, and
+// fix. Unset (default surface) or already-included seeds print nothing, and
 // the vault probe never throws (a failing keychain tier reads as not
 // initialized here — the dedicated vault block in doctor owns failure
 // rendering).

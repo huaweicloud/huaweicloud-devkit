@@ -27,7 +27,7 @@ import { renderCodexPacksLine, renderSecretsPackNote, type PackUnionReport } fro
 export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUnionReport): void {
   for (const target of packReport.targets) {
     if (target.raw === null || target.raw.trim() === '') {
-      ctx.info(`Packs (${target.label}): all — DEVKIT_PACKS not set`);
+      ctx.info(`Packs (${target.label}): default surface — DEVKIT_PACKS not set`);
       continue;
     }
     if (target.unknown.length > 0) {

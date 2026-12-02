@@ -22,7 +22,10 @@ import { PACK_IDS } from './lib/pack-types.ts';
 //   --packs <ids>  write DEVKIT_PACKS=<ids> unless the config already carries
 //                  a value; a differing user-set value wins with a warning
 //                  (the mergeEnv contract, issue #615)
-//   --packs all    remove the DEVKIT_PACKS key (restore full enablement)
+//   --packs all    write the full explicit pack list (a true all-on
+//                  posture; the unset-key default surface — every pack
+//                  minus DEFAULT_OFF_PACKS — applies only when the key
+//                  is absent)
 //   (no flag)      never write or remove the key
 
 type PacksFlag = { kind: 'unset' } | { kind: 'all' } | { kind: 'ids'; value: string };
@@ -83,7 +86,7 @@ export function packsWriteValue(current: string | null): {
 } {
   const flag = resolvePacksFlag();
   if (flag.kind === 'unset') return { next: current, keptUserValue: false, requested: '' };
-  if (flag.kind === 'all') return { next: null, keptUserValue: false, requested: 'all' };
+  if (flag.kind === 'all') return { next: PACK_IDS.join(','), keptUserValue: false, requested: 'all' };
   if (current !== null && current !== flag.value) {
     return { next: current, keptUserValue: true, requested: flag.value };
   }

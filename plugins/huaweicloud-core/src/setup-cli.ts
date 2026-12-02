@@ -1606,7 +1606,7 @@ async function main(): Promise<void> {
         '  --target     Target agent: opencode (default), codex, codearts, codearts-work, workbuddy, dsh, officeace, hermes, openclaw, atomcode, all',
       );
       console.log(
-        '  --packs      Install-time pack selection: <id,id,...> or "all" (full surface). Writes DEVKIT_PACKS into the agent MCP config env; existing user values are kept',
+        '  --packs      Install-time pack selection: <id,id,...> or "all" (writes the full explicit list). Writes DEVKIT_PACKS into the agent MCP config env; existing user values are kept',
       );
       console.log('  --skip-binaries   (with: install/update) skip provisioning host binaries for enabled packs');
       console.log('  --version    Print CLI version and installed plugin version per agent');
