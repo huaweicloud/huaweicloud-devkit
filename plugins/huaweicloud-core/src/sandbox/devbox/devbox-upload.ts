@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname as posixDirname } from 'node:path';
+import { dirname as posixDirname, win32 } from 'node:path';
 
 import { classifyLocalUploadPath } from '../upload-file.ts';
 import { computeMd5, createTarGz } from '../upload-project.ts';
@@ -21,15 +21,15 @@ export interface DevboxUploadFileResult {
 }
 
 /**
- * Local project name must be derived with the PLATFORM path flavour: a Windows
- * local dir (`C:\...\e2e-project`) has no POSIX basename, and posix.basename
- * used to leak the whole backslash path into the remote archive name.
+ * Local project name must be derived cross-platform: win32.basename accepts
+ * both `/` and `\` separators, so a Windows local dir (`C:\...\e2e-project`)
+ * yields its final segment on any host OS, and posix paths keep working.
  */
 export function devboxProjectArchiveTarget(
   localDir: string,
   remoteDir: string | undefined,
 ): { projectName: string; targetParentDir: string; archiveRemotePath: string } {
-  const projectName = basename(localDir);
+  const projectName = win32.basename(localDir);
   const targetParentDir = remoteDir || '/workspace';
   return {
     projectName,
