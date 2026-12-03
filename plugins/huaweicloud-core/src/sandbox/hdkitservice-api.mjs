@@ -312,3 +312,12 @@ export async function hdkitCompetitionVoucherClaim(domainId) {
     return voucherErrorResult(error, 'Competition voucher service unavailable, please try again later');
   }
 }
+
+export async function hdkitCompetitionPracticeVoucherClaim(domainId) {
+  try {
+    const body = domainId ? { domain_id: domainId } : {};
+    return await hdkitRequest('POST', 'competition/practice/voucher/claim', body);
+  } catch (error) {
+    return voucherErrorResult(error, 'Practice competition voucher service unavailable, please try again later');
+  }
+}

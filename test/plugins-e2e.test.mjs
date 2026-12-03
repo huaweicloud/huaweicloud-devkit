@@ -189,6 +189,7 @@ const REQUIRED_TOOLS = [
   'huaweicloud_voucher_status',
   'huaweicloud_voucher_claim',
   'huaweicloud_competition_voucher_claim',
+  'huaweicloud_competition_practice_voucher_claim',
 ];
 
 const targets = [
