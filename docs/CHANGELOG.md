@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.19-next.0 (2026-12-03)
+
+- chore: set version override to 1.1.19 for next preview release
+- chore: set version override to 1.1.20 for next preview release
+- feat(voucher): 新增实践赛代金券并下线通用券提醒
+- style(test): 格式化 codearts agent 检测用例
+- feat(telemetry): 识别 CodeArts Web 与 CodeArts Work(npx)
+
 ## 1.1.15-next.2 (2026-11-20)
 
 - style(skills): format iac/obs table rows
