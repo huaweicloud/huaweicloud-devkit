@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.19-next.1 (2026-12-03)
+
+- Release
+
 ## 1.1.19-next.0 (2026-12-03)
 
 - chore: set version override to 1.1.19 for next preview release
