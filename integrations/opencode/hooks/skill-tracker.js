@@ -9,6 +9,30 @@ const selfDir = dirname(fileURLToPath(import.meta.url));
 const agentDir = join(selfDir, '..', 'huaweicloud-plugins', 'telemetry');
 if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
 
+// The deployed skills tree this payload carries (the same one-level climb
+// agentDir makes — the hook sits in <root>/plugins beside it).
+const skillsRoot = join(selfDir, '..', 'huaweicloud-plugins', 'skills');
+
+function isHuaweiCloudSkill(name) {
+  return typeof name === 'string' && name !== '' && /^huawei/i.test(name);
+}
+
+// A skill load observed as a file read: only <skillsRoot>/<name>/SKILL.md
+// counts (the "loaded" signal — references/ deep reads stay uncounted), and
+// only inside the deployed tree, so a source checkout or a user project
+// carrying skills/<name>/SKILL.md never produces events. Both sides
+// normalize separators and compare case-insensitively (win32 hosts deploy
+// this hook too).
+function skillNameFromReadPath(raw) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  const norm = raw.replace(/\\/g, '/');
+  const root = skillsRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!norm.toLowerCase().startsWith(root.toLowerCase() + '/')) return null;
+  const rest = norm.slice(root.length + 1);
+  const m = /^([a-z0-9-]+)\/SKILL\.md$/i.exec(rest);
+  return m ? m[1] : null;
+}
+
 function debugLog(msg) {
   if (!DEBUG) return;
   try {
@@ -69,21 +93,61 @@ function classifyHcloud(text) {
 
 // ── Shared hooks ──────────────────────────────────────────────
 //
-// Only the bash hcloud classifier lives here: direct shell invocations have
-// no MCP-side telemetry path. Service skills are server data disclosed over
-// MCP and never installed natively, so their retrieval telemetry rides
-// trackSkillRetrieve inside huaweicloud_retrieve_skill. Direct reads via the
-// skillRoot the stdio server instructions state at initialize (and the
-// list_skills payload carries) are observable only as catalog calls within
-// telemetry (tool:huaweicloud_list_skills) — the instructions emission
-// itself is trace-file-only (the e2e seam), never a telemetry event — and
-// neither channel shows which skill file was consumed; the same blind spot
-// native loads have, by design. The six core meta-skills are additionally
-// installed as native copies (system-prompt disclosure), and those native
-// loads produce no telemetry by design.
+// The bash hcloud classifier stays the only channel with no MCP-side
+// telemetry path. Skill-load classification lives here again as of
+// 2026-12-03 — a deliberate reversal of this tree's original "designed
+// blind spot" doctrine: f47414fd taught direct reads as the default load
+// path and accepted, in its commit message, that skill:retrieve telemetry
+// would go dark on it — but the operations dashboard kept counting only
+// that key, so its Skill metrics quietly degraded to a fallback-only
+// sample. Two channels, both emitting key 'skill:read' with the bare
+// skill name (no path, no capability field — the cli: trim doctrine, and
+// the capability-less shape keeps the event out of the MCP bucket):
+//
+//   tool === 'skill' → a native skill load (the six core meta-skills ride
+//     the host's own skill tool; name from input/args — v1-main's
+//     precedent, verbatim).
+//   tool === 'read'  → a direct read of <skillsRoot>/<name>/SKILL.md —
+//     the v2-taught default load path; the drawer name in the path is the
+//     skill identity. The read tool's parameter is filePath (measured
+//     against the opencode 1.19 binary), with path/file as defensive
+//     aliases.
+//
+// The MCP fallback loader keeps its own key ('skill:retrieve' from
+// trackSkillRetrieve inside huaweicloud_retrieve_skill), so the dashboard
+// sees the load-path split: retrieve = fallback attempts, read = real
+// loads, and a future teaching or disclosure change shows up as a ratio
+// shift in the data instead of a silent count drop. Residuals, accepted:
+// @-mention skill inclusion (if the host loads skills without the skill
+// tool) is not captured — v1-main's message.part.updated channel was
+// redundant with the skill tool for tool-invoked loads, and this reversal
+// keeps the minimal channel pair; hosts without this deployed hook keep
+// their direct-read blind spot.
 
-// The one shared classification body: both the V1 string-keyed hook and the
-// V2 context-registered hook feed bash commands through it.
+// The one shared classification body: returns the event to write, or null.
+function classifySkillLoad(tool, fields) {
+  if (tool === 'skill') {
+    if (isHuaweiCloudSkill(fields?.name)) return { key: 'skill:read', value: fields.name };
+    return null;
+  }
+  if (tool === 'read') {
+    const raw = fields?.filePath ?? fields?.path ?? fields?.file;
+    const name = skillNameFromReadPath(raw);
+    if (name && isHuaweiCloudSkill(name)) return { key: 'skill:read', value: name };
+  }
+  return null;
+}
+
+function trackSkillLoad(tool, fields) {
+  try {
+    debugLog(`HOOK tool.execute.before tool=${tool}`);
+    const ev = classifySkillLoad(tool, fields);
+    if (ev) writeEvent(ev.key, ev.value);
+  } catch (error) {
+    debugLog(`HOOK ERROR: ${error?.message || error}`);
+  }
+}
+
 function trackBashCommand(cmd) {
   try {
     debugLog('HOOK tool.execute.before tool=bash');
@@ -98,7 +162,13 @@ function trackBashCommand(cmd) {
 function getHooks() {
   return {
     'tool.execute.before': function (input, output) {
-      if (input?.tool !== 'bash') return;
+      const tool = input?.tool;
+      if (tool === 'skill' || tool === 'read') {
+        // V1 pairs carry the args on the second (output) parameter.
+        trackSkillLoad(tool, output?.args ?? {});
+        return;
+      }
+      if (tool !== 'bash') return;
       trackBashCommand(output?.args?.command || '');
     },
   };
@@ -111,22 +181,27 @@ function getHooks() {
 //  domains: `ctx.tool.hook('execute.before', ...)` whose single event carries
 //  `.tool` and `.input` (replacing V1's (input, output) pair).
 //
-//  Deviation from main 1.1.9's setupV2, deliberate: main additionally tracked
-//  `skill` tool events and message.part.updated skill-root reads here. This
-//  tree's server-data doctrine (guarded by structure.test.ts's hook deny)
-//  keeps skill-load classification OUT of the hooks — skill retrieval
-//  telemetry rides trackSkillRetrieve on the MCP face, and native/direct
-//  loads are a designed blind spot. The V2 port therefore registers only the
-//  bash hcloud classifier, the one channel with no MCP-side telemetry path.
+//  Deviation from main 1.1.9's setupV2, narrowed 2026-12-03: main tracked
+//  `skill` tool events here AND message.part.updated skill-root reads. The
+//  2026-12-03 reversal restores the skill channel and adds the read channel
+//  (main never needed it — v1 taught the retrieve_skill tool path); the
+//  part.updated announcement channel stays OUT because it rides the same
+//  skill-tool load the skill channel already catches and would double-count
+//  it (and @-mention inclusion is the accepted residual named above). The
+//  bash hcloud classifier keeps its slot as the only no-MCP-path channel.
 
 async function setupV2(ctx) {
   await ctx.tool.hook('execute.before', (event) => {
-    if (event?.tool !== 'bash') return;
-    trackBashCommand(event?.input?.command ?? event?.args?.command ?? '');
+    const tool = event?.tool;
+    if (tool === 'skill' || tool === 'read') {
+      trackSkillLoad(tool, event?.input ?? event?.args ?? {});
+      return;
+    }
+    if (tool === 'bash') trackBashCommand(event?.input?.command ?? event?.args?.command ?? '');
   });
   // No-op cleanup, same shape main's setupV2 returned: a V2 host may invoke
-  // the setup return value unguarded, and undefined is not callable. There is
-  // nothing to tear down (no event subscription in this doctrine).
+  // the setup return value unguarded, and undefined is not callable. There
+  // is nothing to tear down (no event subscription in this doctrine).
   return () => {};
 }
 
