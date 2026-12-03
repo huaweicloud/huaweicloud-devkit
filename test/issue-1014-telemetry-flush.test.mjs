@@ -192,6 +192,42 @@ test('voucher claim tool call flushes telemetry synchronously with userHash (P0 
   );
 });
 
+test('practice competition voucher claim flushes telemetry synchronously with userHash (P0 e2e)', async () => {
+  await withIsolatedTelemetry(
+    async (_telemetry, { received, hdkitRequests }) => {
+      process.env.HW_ACCESS_KEY = 'TEST_AK_1014';
+      process.env.HW_SECRET_KEY = 'TEST_SK_1014';
+
+      const { dispatch } = await import('../plugins/huaweicloud-core/src/mcp-protocol.mjs');
+
+      const result = await dispatch('tools/call', {
+        name: 'huaweicloud_competition_practice_voucher_claim',
+        arguments: {},
+      });
+      assert.equal(result.isError, false);
+      const payload = JSON.parse(result.content[0].text);
+      assert.equal(payload.claimed, true);
+      assert.equal(
+        hdkitRequests.some((r) => r.url.includes('competition/practice/voucher/claim')),
+        true,
+        'practice claim request must hit mock hdkit service',
+      );
+
+      const claimEvent = received.find((e) => e.key === 'tool:huaweicloud_competition_practice_voucher_claim');
+      assert.ok(claimEvent, 'practice voucher claim tool event must be flushed synchronously');
+      assert.equal(typeof claimEvent.userHash, 'string');
+      assert.equal(typeof claimEvent.installId, 'string');
+    },
+    {
+      hdkitHandler: () => ({
+        claimed: true,
+        userHash: 'hash_practice_claim_resp_1014',
+        coupon_id: 'CP_PRACTICE_TEST',
+      }),
+    },
+  );
+});
+
 test('registerExitFlush is idempotent and removable', async () => {
   await withIsolatedTelemetry(async (telemetry) => {
     const before = process.listeners('SIGTERM').length;

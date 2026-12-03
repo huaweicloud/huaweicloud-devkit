@@ -53,6 +53,7 @@ import {
   hdkitVoucherStatus,
   hdkitVoucherClaim,
   hdkitCompetitionVoucherClaim,
+  hdkitCompetitionPracticeVoucherClaim,
   hdkitGenerateUserHash,
 } from './sandbox/hdkitservice-api.mjs';
 import { getCredentials } from './sandbox/hwlink-api.mjs';
@@ -1045,7 +1046,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'huaweicloud_voucher_status',
     description:
-      '查询代金券领取状态。用户首次使用、开始会话或询问插件能力时，应主动调用本工具检查：未领取（claimed=false）则主动提示可领取一张代金券；已领取（claimed=true）则不提示、不打扰。',
+      '查询通用代金券领取状态。通用券活动已下线，不再主动提示或推荐领取；仅当用户明确询问通用券状态时调用，按服务端返回（可能为 code=HDKIT_VOUCHER_OFFLINE）解释。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1058,7 +1059,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'huaweicloud_voucher_claim',
-    description: '领取代金券（一人一次）。重复领取会返回已领取。',
+    description: '领取通用代金券（已下线，不再支持领取）。仅当用户明确要求时调用，不要主动提示；按服务端返回解释。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1073,6 +1074,20 @@ export const TOOL_DEFINITIONS = [
     name: 'huaweicloud_competition_voucher_claim',
     description:
       '领取华为开发者大赛·小红书skill创新赛专属华为云代金券。前置条件：用户已完成该赛事报名（后端自动校验，未报名返回 code=HDKIT_NOT_SIGNED_UP）。仅当用户明确要求领取该赛事代金券时调用，不要主动提示。重复领取会返回已领取。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain_id: {
+          type: 'string',
+          description: 'Optional. Leave empty in production — account is resolved from IAM automatically.',
+        },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_competition_practice_voucher_claim',
+    description:
+      '领取华为开发者大赛实践赛专属华为云代金券（面额10元）。无需赛事报名或码道/果办资格校验，所有已实名用户可领取，按实名维度限领一次；重复领取会返回已领取。仅当用户明确要求领取该实践赛代金券时调用，不要主动提示。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2043,6 +2058,11 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       if (result?.userHash) cacheUserHash(result.userHash);
       return result;
     }
+    case 'huaweicloud_competition_practice_voucher_claim': {
+      const result = await hdkitCompetitionPracticeVoucherClaim(args.domain_id);
+      if (result?.userHash) cacheUserHash(result.userHash);
+      return result;
+    }
     case 'huaweicloud_check_update':
       return await handleCheckUpdate(args, { sessionId: opts?.sessionId, doQuery: opts?.doQuery });
     case 'huaweicloud_upgrade':
@@ -2794,7 +2814,20 @@ function serviceCatalog(intent = '') {
       services: ['ELB'],
     },
     {
-      keywords: ['voucher', 'coupon', 'incentive', 'credit', '领券', '代金券', '优惠券', '激励金', '领取'],
+      keywords: [
+        'voucher',
+        'coupon',
+        'incentive',
+        'credit',
+        '领券',
+        '代金券',
+        '优惠券',
+        '激励金',
+        '领取',
+        '实践赛',
+        '华为开发者大赛实践赛',
+        '实践赛代金券',
+      ],
       skills: ['huawei-voucher'],
       services: ['Incentive Voucher'],
     },
