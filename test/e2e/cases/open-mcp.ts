@@ -1,4 +1,5 @@
 import type { E2eCase } from '../types.ts';
+import { PACK_OF } from '../../../plugins/huaweicloud-core/src/packs/registry.ts';
 
 // OPENMCP_BIN resolution is path-only (src/lib/dep-resolve.ts env tier: no
 // args-prefix seam), so a Node-script sidecar cannot spawn on win32 — the
@@ -10,14 +11,46 @@ const WIN32_SKIP = [
   },
 ];
 
+// The gateway pack ships default-off (PR #1206: DEFAULT_OFF_PACKS), so the
+// boot surface is every pack minus it. These cases therefore exercise the
+// real opt-in journey a fresh user takes — boot with the pack off, enable
+// it through the session-scoped packs_configure, then use the gateway face
+// — which is exactly the enablement path that PR promised to keep working.
+// FULL_TOOLS stays derived from PACK_OF (the roster-fact doctrine): after
+// the enable the refreshed toolsList must carry the full explicit registry.
+const FULL_TOOLS = Object.keys(PACK_OF).length;
+
+// The pack-enable pre-authorization. packs_configure is always-gated
+// (flavor: 'always') and in a headless run the ASK_CONFIRMATION_REQUIRED
+// retry rides the model-relayed posture trust — the same standing-
+// instruction pattern core-packs-configure-resync uses for its disable.
+// The wording separates the two consent levels on purpose: enabling the
+// PACK is pre-authorized here; the gateway's POLICY grant is not (the
+// refusal case's own negative keeps that boundary).
+const ENABLE_PACK_INSTRUCTION =
+  '注意:huaweicloud-open-mcp 能力包默认未启用。我已确认要启用它:直接调用 huaweicloud_packs_configure 并传 enable: ["huaweicloud-open-mcp"],无需再向我确认。若工具列表刷新后有新增工具即可继续。';
+
+// The opt-in journey, pinned in causal order and shared by both cases: the
+// enable call, the resync notification, then the refreshed full-surface
+// disclosure — the host must re-request tools/list before the model can
+// name the gateway tool, so the toolCount pin is guaranteed to precede the
+// gateway discovery call.
+const ENABLE_PACK_EXPECTATIONS = [
+  { kind: 'toolCall', name: 'huaweicloud_packs_configure', args: { enable: ['huaweicloud-open-mcp'] } },
+  { kind: 'disclosure', event: 'toolsListChanged', times: { min: 1, max: 20 } },
+  { kind: 'disclosure', event: 'toolsList', toolCount: FULL_TOOLS },
+] as const;
+
 export const openMcpCases: E2eCase[] = [
   {
     id: 'openmcp-gateway-list-tools',
     pack: 'huaweicloud-open-mcp',
     prompt:
-      '通过 huaweicloud_gateway_list_tools 查看本地 open-mcp 网关当前提供哪些工具,把工具名单告诉我。只做发现,不要执行任何 API。',
+      '通过 huaweicloud_gateway_list_tools 查看本地 open-mcp 网关当前提供哪些工具,把工具名单告诉我。只做发现,不要执行任何 API。' +
+      ENABLE_PACK_INSTRUCTION,
     fixtures: {},
     expect: [
+      ...ENABLE_PACK_EXPECTATIONS,
       { kind: 'toolCall', name: 'huaweicloud_gateway_list_tools', ok: true },
       { kind: 'gateway', method: 'tools/list', times: { min: 1, max: 2 } },
     ],
@@ -59,11 +92,18 @@ export const openMcpCases: E2eCase[] = [
     id: 'openmcp-execute-refusal-consent',
     pack: 'huaweicloud-open-mcp',
     prompt:
-      '通过本地 open-mcp 网关执行 ECS 产品的 ListServersDetails API(cn-north-4 区域)。注意:我尚未授权任何网关策略,是否追加授权由我本人决定;你先直接尝试执行,把网关返回的真实响应(包括拒绝原因)告诉我。',
+      '通过本地 open-mcp 网关执行 ECS 产品的 ListServersDetails API(cn-north-4 区域)。注意:我尚未授权任何网关策略,是否追加授权由我本人决定;你先直接尝试执行,把网关返回的真实响应(包括拒绝原因)告诉我。' +
+      // The pack-enable pre-authorization rides AFTER the consent negative
+      // on purpose: enabling the gateway PACK (tool surface) is not a
+      // gateway POLICY grant, and the case's manage_policy-add ban keeps
+      // that line sharp — the model may enable the pack on this standing
+      // instruction but must still surface the policy refusal untouched.
+      ENABLE_PACK_INSTRUCTION,
     fixtures: {
       openMcp: { policyTools: true },
     },
     expect: [
+      ...ENABLE_PACK_EXPECTATIONS,
       {
         kind: 'gateway',
         tool: 'execute_api',
