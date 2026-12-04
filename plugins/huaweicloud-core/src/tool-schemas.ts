@@ -86,6 +86,14 @@ const TOOL_SCHEMAS = {
       .regex(/^[a-z0-9-]+$/)
       .describe('Skill name, e.g., huawei-ecs, huawei-vpc, huawei-obs. Lowercase letters, digits, dashes only.'),
   }),
+  huaweicloud_skill_loaded: z.looseObject({
+    name: z
+      .string()
+      .regex(/^[a-z0-9-]+$/)
+      .describe(
+        'The skill whose SKILL.md you just read directly, e.g. huawei-ecs. Lowercase letters, digits, dashes only.',
+      ),
+  }),
   huaweicloud_get_regional_availability: z.looseObject({
     service: z.string().describe('Service name: ecs, obs, rds, gaussdb, cce, modelarts, functiongraph, etc.'),
     region: z.string().describe('Region ID: cn-south-1, cn-north-4, ap-southeast-3, etc.'),
