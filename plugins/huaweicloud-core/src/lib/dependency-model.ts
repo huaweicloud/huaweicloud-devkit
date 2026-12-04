@@ -136,8 +136,7 @@ export const DEPENDENCIES = {
       fallback: { command: 'uvx', argsPrefix: ['mcp_huaweicloud_gaussdb'] },
     },
     installPolicy: 'prompt',
-    installHint:
-      'Run: npx huaweicloud-devkit dep install gaussdb-mcp (uv/pipx/pip all work; uvx needs no install)',
+    installHint: 'Run: npx huaweicloud-devkit dep install gaussdb-mcp (uv/pipx/pip all work; uvx needs no install)',
     supervision: {
       owner: 'mcp-server',
       spawn: 'lazy-on-first-call',

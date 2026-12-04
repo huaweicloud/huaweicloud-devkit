@@ -18,7 +18,11 @@ export async function installGatewayTool(): Promise<{ ok: boolean; tier: 'uv' | 
   return installer.install();
 }
 
-export function uninstallGateway(receipt: Parameters<typeof installer.uninstall>[0], dir: string, ctx: Parameters<typeof installer.uninstall>[2]) {
+export function uninstallGateway(
+  receipt: Parameters<typeof installer.uninstall>[0],
+  dir: string,
+  ctx: Parameters<typeof installer.uninstall>[2],
+) {
   return installer.uninstall(receipt, dir, ctx);
 }
 

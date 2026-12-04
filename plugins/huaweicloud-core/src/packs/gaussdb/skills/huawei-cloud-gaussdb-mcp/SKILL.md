@@ -10,14 +10,14 @@ The devkit proxies the official `mcp_huaweicloud_gaussdb` server as a local chil
 
 ## Tool groups
 
-| Group | Tools | Notes |
-|---|---|---|
-| Lifecycle | `list_instances`, `get_instance`, `discover_create_options`, `create_instance`, `delete_instance`, `resize_instance`, `expand_instance`, `restart_instance` | `discover_create_options` first for creation — it live-queries deployment forms, flavors, AZs and returns `recommended_configuration` |
-| Backup | `list_backups`, `create_manual_backup`, `get_backup_policy`, `configure_backup_policy` | policy `period` is weekday numbers (`1,3,5`) |
-| Parameters | `get_instance_parameters`, `update_instance_parameters` | server rejects blind writes; sensitive/restart params need a second call with `confirm: true` |
-| Diagnostics | `analyze_slow_sql`, `list_monitoring_metrics`, `query_monitoring_metrics` | monitoring is 3-layer: instance → node → component, each layer discovered first |
-| Jobs | `get_job`, `wait_job` | every write returns a job or order id; use `wait_job` to a terminal state |
-| Orders | `get_order`, `pay_order`, `cancel_order` | prepaid only; amounts and currency come from `get_order`, never inferred |
+| Group       | Tools                                                                                                                                                       | Notes                                                                                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Lifecycle   | `list_instances`, `get_instance`, `discover_create_options`, `create_instance`, `delete_instance`, `resize_instance`, `expand_instance`, `restart_instance` | `discover_create_options` first for creation — it live-queries deployment forms, flavors, AZs and returns `recommended_configuration` |
+| Backup      | `list_backups`, `create_manual_backup`, `get_backup_policy`, `configure_backup_policy`                                                                      | policy `period` is weekday numbers (`1,3,5`)                                                                                          |
+| Parameters  | `get_instance_parameters`, `update_instance_parameters`                                                                                                     | server rejects blind writes; sensitive/restart params need a second call with `confirm: true`                                         |
+| Diagnostics | `analyze_slow_sql`, `list_monitoring_metrics`, `query_monitoring_metrics`                                                                                   | monitoring is 3-layer: instance → node → component, each layer discovered first                                                       |
+| Jobs        | `get_job`, `wait_job`                                                                                                                                       | every write returns a job or order id; use `wait_job` to a terminal state                                                             |
+| Orders      | `get_order`, `pay_order`, `cancel_order`                                                                                                                    | prepaid only; amounts and currency come from `get_order`, never inferred                                                              |
 
 ## Consent model (server-side, devkit forwards)
 
@@ -27,12 +27,12 @@ The devkit proxies the official `mcp_huaweicloud_gaussdb` server as a local chil
 
 ## Traps
 
-| Trap | Why |
-|---|---|
+| Trap                  | Why                                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Results are envelopes | Success returns `{ok, tool, forwarded, ...payload}`; the payload keys match the server docs. Read `ok` before the payload. |
-| First call is slow | uvx may fetch the package on first spawn (up to ~30s); later calls are warm. |
-| Async ≠ done | A successful write response means the cloud API accepted the job. Follow with `wait_job`, then `get_instance` to verify. |
-| Region | Set `HUAWEICLOUD_REGION` (devkit config carries cn-north-4) or the server discovers it from S1. |
+| First call is slow    | uvx may fetch the package on first spawn (up to ~30s); later calls are warm.                                               |
+| Async ≠ done          | A successful write response means the cloud API accepted the job. Follow with `wait_job`, then `get_instance` to verify.   |
+| Region                | Set `HUAWEICLOUD_REGION` (devkit config carries cn-north-4) or the server discovers it from S1.                            |
 
 ## Cross-Skill References
 

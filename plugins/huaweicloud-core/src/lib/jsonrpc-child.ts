@@ -385,7 +385,12 @@ export function createManagedSidecar(options: ManagedSidecarOptions): ManagedSid
           .join('\n')
           .trim();
         try {
-          return { ok: true, forwarded: true, tool: name, ...(redactSecrets(JSON.parse(text)) as Record<string, unknown>) };
+          return {
+            ok: true,
+            forwarded: true,
+            tool: name,
+            ...(redactSecrets(JSON.parse(text)) as Record<string, unknown>),
+          };
         } catch {
           return { ok: true, forwarded: true, tool: name, raw: redactSecrets(text) };
         }
@@ -476,7 +481,10 @@ export function extractProxiedToolArgs(
   const tool = typeof args.tool === 'string' ? args.tool.trim() : '';
   if (!tool) return { error: 'tool is required' };
   const rawToolArgs = args.toolArgs;
-  if (rawToolArgs !== undefined && (rawToolArgs === null || typeof rawToolArgs !== 'object' || Array.isArray(rawToolArgs))) {
+  if (
+    rawToolArgs !== undefined &&
+    (rawToolArgs === null || typeof rawToolArgs !== 'object' || Array.isArray(rawToolArgs))
+  ) {
     const shape = Array.isArray(rawToolArgs) ? 'an array' : `a ${typeof rawToolArgs}`;
     return { error: `toolArgs must be an object when provided (got ${shape})` };
   }

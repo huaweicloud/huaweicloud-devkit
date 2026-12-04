@@ -148,7 +148,9 @@ export function createPipToolInstaller(dependencyId: DependencyId, packageName: 
         return { ok: false, tier: 'pip3' };
       }
 
-      console.log(`${WARN} No uv, pipx, or pip3 found. Install one first (recommended: uv — https://docs.astral.sh/uv/).`);
+      console.log(
+        `${WARN} No uv, pipx, or pip3 found. Install one first (recommended: uv — https://docs.astral.sh/uv/).`,
+      );
       return { ok: false, tier: null };
     },
 

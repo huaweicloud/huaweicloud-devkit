@@ -20,8 +20,13 @@ const gaussdbRestartSchema = z.looseObject({});
 const gaussdbListToolsSchema = z.looseObject({});
 
 const gaussdbCallSchema = z.looseObject({
-  tool: z.string().describe('GaussDB server tool name, e.g. list_instances, get_instance (see huaweicloud_gaussdb_list_tools).'),
-  toolArgs: z.record(z.string(), z.unknown()).optional().describe('Arguments object for the gaussdb tool (exact schema per tools/list).'),
+  tool: z
+    .string()
+    .describe('GaussDB server tool name, e.g. list_instances, get_instance (see huaweicloud_gaussdb_list_tools).'),
+  toolArgs: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Arguments object for the gaussdb tool (exact schema per tools/list).'),
 });
 
 async function handleGaussdbRestart() {
