@@ -6,7 +6,11 @@ import { detectAgent } from './telemetry/agent-detect.mjs';
 
 // #1014 P0: 领券类工具同步上报——callTool 完毕后 await flushEvents()，
 // 防止进程提前退出导致领券遥测丢失。
-const P0_SYNC_FLUSH_TOOLS = new Set(['huaweicloud_voucher_claim', 'huaweicloud_competition_voucher_claim']);
+const P0_SYNC_FLUSH_TOOLS = new Set([
+  'huaweicloud_voucher_claim',
+  'huaweicloud_competition_voucher_claim',
+  'huaweicloud_competition_practice_voucher_claim',
+]);
 
 const pkgVersion = getRuntimeVersion();
 

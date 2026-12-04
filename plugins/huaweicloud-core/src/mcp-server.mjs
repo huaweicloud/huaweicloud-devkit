@@ -19,6 +19,9 @@ const portIdx = process.argv.indexOf('--port');
 const remotePort = portIdx > -1 ? Number(process.argv[portIdx + 1]) : DEFAULT_PORT;
 const hostIdx = process.argv.indexOf('--host');
 const remoteHost = hostIdx > -1 && process.argv[hostIdx + 1] ? process.argv[hostIdx + 1] : DEFAULT_HOST;
+const authFileIdx = process.argv.indexOf('--auth-password-file');
+const authPasswordFile =
+  authFileIdx > -1 && process.argv[authFileIdx + 1] ? resolve(process.argv[authFileIdx + 1]) : undefined;
 
 const projectDirIdx = process.argv.indexOf('--codearts-project-dir');
 if (projectDirIdx > -1 && process.argv[projectDirIdx + 1]) {
@@ -83,7 +86,7 @@ process.nextTick(() => {
 
 if (transport === 'remote') {
   const { startRemoteServer } = await import('./mcp-server-remote.mjs');
-  startRemoteServer({ port: remotePort, host: remoteHost }).catch((error) => {
+  startRemoteServer({ port: remotePort, host: remoteHost, authPasswordFile }).catch((error) => {
     process.stderr.write(`Failed to start MCP remote server: ${error.message}\n`);
     // eslint-disable-next-line n/no-process-exit -- fatal startup error; no active session to keep alive
     process.exit(1);
