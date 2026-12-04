@@ -382,10 +382,10 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 59 registry
-    // tools - 1 = 58, including the async-exec claim protocol's exec_poll,
+    // filters it from core's listing on non-session surfaces): 60 registry
+    // tools - 1 = 59, including the async-exec claim protocol's exec_poll,
     // the port-pr6 shutdown, and the async-expose expose_poll.
-    assert.equal(compared, 58, 'every registered tool must be compared');
+    assert.equal(compared, 59, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();

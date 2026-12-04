@@ -42,6 +42,7 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_sandbox_exec_poll',
   'huaweicloud_sandbox_expose_poll',
   'huaweicloud_sandbox_shutdown',
+  'huaweicloud_skill_loaded',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the
