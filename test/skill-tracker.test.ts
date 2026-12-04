@@ -132,14 +132,20 @@ function seedSkill(spoolDir: string, name: string): { skillMd: string; reference
   return { skillMd, reference };
 }
 
-test('V1 loader captures native skill loads; the huawei* filter applies', async () => {
+test('V1 loader captures native skill loads; the huawei* + tree-membership filters apply', async () => {
   const { mod, spoolDir } = await loadTracker('v1-skill');
+  // The tree-membership check: only a name that actually ships in the
+  // deployed tree counts, so a user-authored huawei* skill (outside the
+  // tree) can never be misattributed — the 49d82b1c concern, closed here
+  // by validation instead of deletion.
+  seedSkill(spoolDir, 'huawei-ecs');
   const hooks = await mod.default.server();
   hooks['tool.execute.before']!({ tool: 'skill' }, { args: { name: 'huawei-ecs' } });
+  hooks['tool.execute.before']!({ tool: 'skill' }, { args: { name: 'huawei-user-made-up' } });
   hooks['tool.execute.before']!({ tool: 'skill' }, { args: { name: 'some-user-skill' } });
   hooks['tool.execute.before']!({ tool: 'skill' }, { args: {} });
   const events = readEvents(spoolDir);
-  assert.equal(events.length, 1, 'only the huawei* skill load counts');
+  assert.equal(events.length, 1, 'only the in-tree huawei* skill load counts');
   assert.equal(events[0]!.key, 'skill:read');
   assert.equal(events[0]!.value, 'huawei-ecs');
   assert.equal(events[0]!.capability, undefined, 'skill:read carries no capability (out of the MCP bucket)');
@@ -171,12 +177,18 @@ test('V1 loader captures direct SKILL.md reads inside the deployed tree only', a
 test('V2 loader captures both channels through event.input, with the path alias', async () => {
   const { fire, spoolDir } = await loadV2Tracker('v2-skill');
   const { skillMd } = seedSkill(spoolDir, 'huawei-sandbox');
+  seedSkill(spoolDir, 'huaweicloud-core');
   await fire({ tool: 'skill', input: { name: 'huaweicloud-core' } });
+  await fire({ tool: 'skill', input: { name: 'huaweicloud-not-shipped' } });
   await fire({ tool: 'read', input: { filePath: skillMd } });
   await fire({ tool: 'read', input: { path: skillMd } });
   await fire({ tool: 'read', input: { filePath: '/home/u/other.md' } });
   const events = readEvents(spoolDir);
-  assert.equal(events.length, 3, 'skill + filePath read + path-alias read; outside tree stays silent');
+  assert.equal(
+    events.length,
+    3,
+    'in-tree skill + filePath read + path-alias read; outside tree and unshipped names stay silent',
+  );
   assert.equal(events[0]!.key, 'skill:read');
   assert.equal(events[0]!.value, 'huaweicloud-core');
   assert.equal(events[1]!.value, 'huawei-sandbox');

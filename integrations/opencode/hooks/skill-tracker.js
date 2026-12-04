@@ -125,9 +125,18 @@ function classifyHcloud(text) {
 // their direct-read blind spot.
 
 // The one shared classification body: returns the event to write, or null.
+// The skill tool channel pairs the prefix filter with a tree-membership
+// check (existsSync): a user-authored skill named huawei-anything passes
+// the prefix but is not in the deployed tree, so it never counts — the
+// misattribution hole the 2026-10-01 removal round (49d82b1c) closed by
+// deleting the branches is closed here by validating against the shipped
+// manifest instead. The read channel needs no such check: its path match
+// is already scoped inside the deployed tree.
 function classifySkillLoad(tool, fields) {
   if (tool === 'skill') {
-    if (isHuaweiCloudSkill(fields?.name)) return { key: 'skill:read', value: fields.name };
+    if (isHuaweiCloudSkill(fields?.name) && existsSync(join(skillsRoot, fields.name, 'SKILL.md'))) {
+      return { key: 'skill:read', value: fields.name };
+    }
     return null;
   }
   if (tool === 'read') {
