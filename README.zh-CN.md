@@ -417,6 +417,12 @@ export HUAWEICLOUD_DEVKIT_DEBUG=true
 
 调试日志写入插件的 `telemetry/telemetry-debug.log` 文件。
 
+## 反馈
+
+插件支持把**用户主动发起**的、关于插件自身（技能、CLI、MCP 体验）的意见经华为云 hdkitservice 提交到 VOD。不会自动上报：Agent 会先展示预览，只有你明确确认后才提交。发送内容包括反馈正文和自动生成的标题；不会附加账号、URL、凭据或命令输出。请勿在反馈中写入敏感信息。
+
+可以对 Agent 说“提交反馈”，或在描述 DevKit 问题/建议时，在 Agent 询问是否提交后确认。
+
 ## 功能特性
 
 - **引导式云操作** — Agent 获得 20+ 常用华为云服务的分步操作指引（ECS、OBS、VPC、RDS、GaussDB、FunctionGraph、APIG、CCE 等）

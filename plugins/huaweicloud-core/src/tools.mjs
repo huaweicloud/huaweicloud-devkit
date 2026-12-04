@@ -73,12 +73,20 @@ import {
   parseStsExpiry,
   resolveCredentialsWithRuntime,
 } from './auth/credentials.mjs';
-import { trackToolInvoke, trackSkillRetrieve, clearUserHash, cacheUserHash } from './telemetry/telemetry.mjs';
+import {
+  trackToolInvoke,
+  trackSkillRetrieve,
+  clearUserHash,
+  cacheUserHash,
+  getTelemetryAgent,
+} from './telemetry/telemetry.mjs';
+import { buildFeedbackPreview, feedbackDigest, postFeedback } from './feedback.mjs';
 import { fetchWithProxy } from './proxy/proxy-agent.mjs';
 import { fingerprint, runHcloudConfigure, runHcloudProfileDelete, resolveManagedProfile } from './auth/reconcile.mjs';
 import {
   getCachedUpdateInfo,
   getUpdateDistTags,
+  getRuntimeVersion,
   invalidateUpdateCache,
   judgeUpdate,
   determineTarget,
@@ -475,6 +483,34 @@ export const TOOL_DEFINITIONS = [
         errorCode: { type: 'string' },
         message: { type: 'string' },
         requestId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_submit_feedback',
+    description:
+      'Submit user feedback about the HuaweiCloud DevKit plugin, its skills, CLI, or MCP experience to VOD through hdkitservice. First call without confirmToken returns a preview and a short-lived confirmToken; show the preview to the user and ask for explicit approval. Only after approval, call again with the same content/title, confirmToken, and approvedByUser=true. Never call this tool unless the user explicitly asks to submit feedback or agrees after you offer it. Do not include secrets (AK/SK, tokens, passwords, account IDs).',
+    inputSchema: {
+      type: 'object',
+      required: ['content'],
+      properties: {
+        content: {
+          type: 'string',
+          description: "The user's feedback in their own words, 1-2000 characters. Do not add analysis.",
+        },
+        title: {
+          type: 'string',
+          description:
+            'Optional short title (<=128 characters). If omitted, the plugin generates one from version, agent, OS, and the first line.',
+        },
+        confirmToken: {
+          type: 'string',
+          description: 'The confirmToken returned by the preview call. Omit on the first call.',
+        },
+        approvedByUser: {
+          type: 'boolean',
+          description: 'Must be true only after the user explicitly approved the exact preview.',
+        },
       },
     },
   },
@@ -1432,6 +1468,113 @@ function toVersionGateResult(error) {
   };
 }
 
+async function submitFeedback(args = {}) {
+  let preview;
+  try {
+    preview = buildFeedbackPreview({
+      content: args.content,
+      title: args.title,
+      version: getRuntimeVersion(),
+      agent: getTelemetryAgent().harness,
+      os: process.platform,
+    });
+  } catch (error) {
+    return {
+      status: 'error',
+      ok: false,
+      code: error.code || 'FEEDBACK_INVALID_INPUT',
+      message: error.message || '反馈内容不合法。',
+    };
+  }
+
+  if (!args.confirmToken) {
+    const digest = feedbackDigest(preview);
+    const token = createApprovalToken([`--feedback-digest=${digest}`]);
+    return {
+      status: 'needs_confirmation',
+      ok: false,
+      confirmToken: token,
+      preview: {
+        product: preview.product,
+        endpoint: preview.endpoint,
+        title: preview.title,
+        content: preview.content,
+        context: preview.context,
+      },
+      note: 'Show this preview to the user. Call again with the same content/title, confirmToken, and approvedByUser=true only after explicit approval.',
+    };
+  }
+
+  if (args.approvedByUser !== true) {
+    return {
+      status: 'rejected',
+      ok: false,
+      code: 'USER_APPROVAL_REQUIRED',
+      message: 'approvedByUser must be true after the user explicitly approves the preview.',
+    };
+  }
+
+  const token = String(args.confirmToken || '');
+  const inspection = inspectApprovalToken(token);
+  if (inspection.state === 'already_consumed') {
+    return { status: 'ok', outcome: 'already_processed', ok: true, message: '该确认令牌已使用。' };
+  }
+  if (inspection.state === 'expired') {
+    return {
+      status: 'rejected',
+      ok: false,
+      code: 'CONFIRM_TOKEN_EXPIRED',
+      message: '确认已过期，请重新预览并确认。',
+    };
+  }
+  if (inspection.state === 'not_found') {
+    return {
+      status: 'rejected',
+      ok: false,
+      code: 'CONFIRM_TOKEN_NOT_FOUND',
+      message: '确认令牌不存在，请重新预览。',
+    };
+  }
+
+  const expectedHash = hashArgs([`--feedback-digest=${feedbackDigest(preview)}`]);
+  if (!inspection.entry || inspection.entry.argsHash !== expectedHash) {
+    return {
+      status: 'rejected',
+      ok: false,
+      code: 'FEEDBACK_PAYLOAD_MISMATCH',
+      message: '内容与预览时不一致，请重新预览并确认。',
+    };
+  }
+
+  const stored = consumeApprovalToken(token);
+  if (!stored || stored.argsHash !== expectedHash) {
+    return {
+      status: 'rejected',
+      ok: false,
+      code: 'CONFIRM_TOKEN_NOT_FOUND',
+      message: '确认令牌无效，请重新预览。',
+    };
+  }
+
+  try {
+    const result = await postFeedback(preview);
+    return {
+      ok: true,
+      outcome: 'submitted',
+      ...result,
+      message: result.status === 'skipped' ? '该反馈已提交过（幂等命中），未重复计。' : '反馈已提交，感谢你的意见。',
+    };
+  } catch (error) {
+    return {
+      status: 'error',
+      ok: false,
+      code: error.code || 'FEEDBACK_FAILED',
+      message: error.message || '反馈提交失败。',
+      ...(error.traceId ? { traceId: error.traceId } : {}),
+    };
+  }
+}
+
 export async function callTool(name, rawArgs = {}, opts = {}) {
   const args = normalizeNumericArgs(rawArgs);
   const toolValue = toolInvokeValue(name, args);
@@ -1480,6 +1623,8 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       return getRegionalAvailability(args.service || '', args.region || '');
     case 'huaweicloud_explain_error':
       return explainError(args);
+    case 'huaweicloud_submit_feedback':
+      return submitFeedback(args);
     case 'huaweicloud_search_marketplace':
       return searchMarketplace(args.query || '', args.category || '');
     case 'huaweicloud_get_service_icon':

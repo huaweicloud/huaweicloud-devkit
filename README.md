@@ -423,6 +423,12 @@ export HUAWEICLOUD_DEVKIT_DEBUG=true
 
 Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file.
 
+## Feedback
+
+The plugin can submit **user-initiated** feedback about its own skills, CLI, or MCP experience to VOD through Huawei Cloud hdkitservice. Nothing is sent automatically: the agent shows a preview and submits only after you explicitly approve it. Feedback text and the generated title are sent; no account, URL, credential, or command output is added. Do not include secrets.
+
+Ask the agent to "submit feedback", or describe a DevKit issue/suggestion and confirm when the agent offers to send it.
+
 ## What It Does
 
 - **Guided cloud operations** — agents get step-by-step guidance for 20+ commonly used Huawei Cloud services (ECS, OBS, VPC, RDS, GaussDB, FunctionGraph, APIG, CCE, and more)

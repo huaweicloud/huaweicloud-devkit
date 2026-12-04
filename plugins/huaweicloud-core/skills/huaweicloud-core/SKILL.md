@@ -54,6 +54,7 @@ Do not rely on training data for facts. Huawei Cloud services, pricing, quotas, 
 | troubleshoot  | Troubleshooting Routing | error, bug, failed, AccessDenied, quota                                                                                                                                           | Handoff to huaweicloud-troubleshooting                                                                                                                                                                         |
 | api-sdk       | API/SDK Routing         | API call, SDK, REST, integration, code example                                                                                                                                    | Handoff to huaweicloud-api-and-sdk                                                                                                                                                                             |
 | report-issue  | Issue Reporting         | wrong service, you picked wrong, incorrect                                                                                                                                        | Read references/report-issue.md                                                                                                                                                                                |
+| feedback      | Feedback Submission     | 反馈, 意见, 建议, 吐槽, 不满意, 体验问题, feedback, suggestion, complaint                                                                                                         | Read references/feedback.md                                                                                                                                                                                    |
 | voucher       | Voucher Routing         | 领券, 代金券, 优惠券, 激励金, 领取, voucher, coupon, incentive, 华为开发者大赛, 小红书, skill创新赛, 实践赛, 华为开发者大赛实践赛, 实践赛代金券, 大赛代金券, 赛事代金券, 比赛领券 | Handoff to huawei-voucher                                                                                                                                                                                      |
 
 ## Service Map
@@ -130,6 +131,7 @@ Hard rules:
 - Use huaweicloud_get_regional_availability when unsure about service-region pairs
 - Use huaweicloud_run_readonly_command for read-only inspection
 - Use huaweicloud_run_approved_command only after exact-command approval
+- Use huaweicloud_submit_feedback only when the user explicitly asks to submit feedback or agrees after you offer it; show the preview first and submit with the confirm token only after explicit approval
 
 ## Quality Bar
 

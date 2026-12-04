@@ -171,6 +171,7 @@ const REQUIRED_TOOLS = [
   'huaweicloud_show_profile_redacted',
   'huaweicloud_service_catalog',
   'huaweicloud_explain_error',
+  'huaweicloud_submit_feedback',
   'huaweicloud_search_docs',
   'huaweicloud_retrieve_skill',
   'huaweicloud_list_regions',

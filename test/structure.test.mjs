@@ -1277,3 +1277,18 @@ test('gateway tunnel-error bodies are treated as unreachable, not content issues
   assert.match(sandbox, /bad gateway/);
   assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
 });
+
+test('feedback tool and huaweicloud-core feedback reference are wired', () => {
+  const tools = readFileSync(join(pluginRoot, 'src', 'tools.mjs'), 'utf8');
+  assert.match(tools, /name: 'huaweicloud_submit_feedback'/);
+  assert.match(tools, /case 'huaweicloud_submit_feedback':/);
+  assert.match(tools, /from '\.\/feedback\.mjs'/);
+
+  const core = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-core', 'SKILL.md'), 'utf8');
+  assert.match(core, /references\/feedback\.md/);
+  assert.match(core, /huaweicloud_submit_feedback/);
+
+  const feedbackRef = join(pluginRoot, 'skills', 'huaweicloud-core', 'references', 'feedback.md');
+  assert.ok(existsSync(feedbackRef), 'Missing core feedback reference');
+  assert.ok(readFileSync(feedbackRef, 'utf8').split('\n').length >= 10);
+});

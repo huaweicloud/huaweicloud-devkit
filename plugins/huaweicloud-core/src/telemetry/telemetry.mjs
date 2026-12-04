@@ -316,6 +316,11 @@ export function trackSandboxDisconnect() {
   enqueueEvent({ key: 'sandbox:disconnect', value: '1' });
 }
 
+/** 当前会话的 agent 上下文（initTelemetry 时写入）；不可用时收敛为 unknown。 */
+export function getTelemetryAgent() {
+  return { harness: agentHarness || 'unknown', version: agentVersion || '0.0.0' };
+}
+
 export function cacheUserHash(hash) {
   if (!hash) return;
   userHash = hash;
