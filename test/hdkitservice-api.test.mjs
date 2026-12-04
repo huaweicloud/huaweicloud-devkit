@@ -13,8 +13,14 @@ process.env.HDKITSERVICE_ENDPOINT = 'https://example.test/hdkitservice/';
 // mcp-server.test.mjs / plugins-e2e.test.mjs).
 process.env.HUAWEICLOUD_DEVKIT_SKIP_UPDATE = '1';
 
-const { hdkitConnect, hdkitConnectWithRetry, hdkitShutdown, hdkitVoucherStatus, hdkitVoucherClaim } =
-  await import('../plugins/huaweicloud-core/src/sandbox/hdkitservice-api.mjs');
+const {
+  hdkitConnect,
+  hdkitConnectWithRetry,
+  hdkitShutdown,
+  hdkitVoucherStatus,
+  hdkitVoucherClaim,
+  hdkitCompetitionPracticeVoucherClaim,
+} = await import('../plugins/huaweicloud-core/src/sandbox/hdkitservice-api.mjs');
 const { clearRuntimeCredentials } = await import('../plugins/huaweicloud-core/src/auth/credentials.mjs');
 
 test('hdkitservice connect parses backend traceId (camelCase) on error', async () => {
@@ -52,11 +58,19 @@ test('voucher status returns CRED_MISSING when credentials are absent', async ()
   const savedAk = process.env.HW_ACCESS_KEY;
   const savedSk = process.env.HW_SECRET_KEY;
   const savedHome = process.env.HUAWEICLOUD_HOME;
+  const savedUserHome = process.env.HOME;
+  const savedUserProfile = process.env.USERPROFILE;
+  const savedCodeArtsProjectDir = process.env.CODEARTS_PROJECT_DIR;
+  const savedCwd = process.cwd();
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hdkit-test-'));
   try {
     delete process.env.HW_ACCESS_KEY;
     delete process.env.HW_SECRET_KEY;
     process.env.HUAWEICLOUD_HOME = tmpHome;
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    process.env.CODEARTS_PROJECT_DIR = tmpHome;
+    process.chdir(tmpHome);
     clearRuntimeCredentials();
 
     const result = await hdkitVoucherStatus();
@@ -66,12 +80,19 @@ test('voucher status returns CRED_MISSING when credentials are absent', async ()
     // hdkitVoucherStatus's catch maps into result.message.
     assert.match(result.message, /未配置华为云凭证/);
   } finally {
+    process.chdir(savedCwd);
     if (savedAk === undefined) delete process.env.HW_ACCESS_KEY;
     else process.env.HW_ACCESS_KEY = savedAk;
     if (savedSk === undefined) delete process.env.HW_SECRET_KEY;
     else process.env.HW_SECRET_KEY = savedSk;
     if (savedHome === undefined) delete process.env.HUAWEICLOUD_HOME;
     else process.env.HUAWEICLOUD_HOME = savedHome;
+    if (savedUserHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedUserHome;
+    if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = savedUserProfile;
+    if (savedCodeArtsProjectDir === undefined) delete process.env.CODEARTS_PROJECT_DIR;
+    else process.env.CODEARTS_PROJECT_DIR = savedCodeArtsProjectDir;
     clearRuntimeCredentials();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -149,6 +170,46 @@ test('voucher status does NOT include remediation for non-CRED_INVALID errors', 
     assert.equal(result.claimed, false);
     assert.equal(result.code, 'HDKIT_INTERNAL');
     assert.equal(result.remediation, undefined);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('practice competition voucher claim posts to the practice endpoint with domain body', async () => {
+  const originalFetch = global.fetch;
+  let requestedUrl = null;
+  let requestBody = null;
+  global.fetch = async (url, opts) => {
+    requestedUrl = url;
+    requestBody = JSON.parse(opts.body);
+    return new Response(JSON.stringify({ claimed: true, voucherId: 'v-practice', amount: 10 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const result = await hdkitCompetitionPracticeVoucherClaim('test-domain');
+    assert.match(String(requestedUrl), /\/competition\/practice\/voucher\/claim$/);
+    assert.deepEqual(requestBody, { domain_id: 'test-domain' });
+    assert.equal(result.claimed, true);
+    assert.equal(result.amount, 10);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('practice competition voucher claim passes through error code and message', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () =>
+    new Response(JSON.stringify({ code: 'HDKIT_COMPETITION_PRACTICE_NOT_CONFIGURED', message: '配置缺失' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  try {
+    const result = await hdkitCompetitionPracticeVoucherClaim();
+    assert.equal(result.claimed, false);
+    assert.equal(result.code, 'HDKIT_COMPETITION_PRACTICE_NOT_CONFIGURED');
+    assert.match(result.message, /配置缺失/);
   } finally {
     global.fetch = originalFetch;
   }

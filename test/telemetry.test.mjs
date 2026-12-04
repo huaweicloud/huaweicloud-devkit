@@ -77,12 +77,13 @@ test('detectAgentHarness classifies MCP client names to canonical harness', () =
   const nameBackedAgents = AGENTS.filter((a) => a.clientNames?.length);
   const idNameAgents = AGENTS.filter((a) => a.envVars?.length);
   const cases = [
-    ...nameBackedAgents.flatMap((a) => a.clientNames.map((n) => [n, a.id])),
-    ...idNameAgents.map((a) => [a.id, a.id]),
+    ...nameBackedAgents.flatMap((a) => a.clientNames.map((n) => [n, a.id, a.clientVersion])),
+    ...idNameAgents.map((a) => [a.id, a.id, a.clientVersion]),
   ];
   withNoAgentEnv(() => {
-    for (const [name, expected] of cases) {
-      assert.equal(detectAgentHarness({ name }), expected, `name=${name}`);
+    for (const [name, expected, version] of cases) {
+      const clientInfo = version ? { name, version } : { name };
+      assert.equal(detectAgentHarness(clientInfo), expected, `name=${name}`);
     }
   });
 });
@@ -92,8 +93,10 @@ test('detectAgentHarness prefers real host env over clientInfo.name', () => {
   withNoAgentEnv(() => {
     for (const agent of hostBackedAgents) {
       process.env[agent.envVars[0]] = 'simulated';
+      const clientInfo = { name: 'unknown-mcp-client-probe' };
+      if (agent.clientVersion) clientInfo.version = agent.clientVersion;
       assert.equal(
-        detectAgentHarness({ name: 'unknown-mcp-client-probe' }),
+        detectAgentHarness(clientInfo),
         agent.id,
         `env ${agent.envVars[0]} should win over name for ${agent.id}`,
       );
