@@ -16,26 +16,33 @@ test('skill-tracker carries the V1/V2 dual export (#758 follow-up)', () => {
   assert.match(tracker, /Plugin\.define\(/);
   // The lazy define keeps a V1 host without @opencode/plugin loadable.
   assert.match(tracker, /let Plugin = \{ define: \(def\) => def \};/);
-  // Doctrine (guarded above): setupV2 registers ONLY the bash classifier —
-  // no ctx.event.subscribe skill-read channel.
-  assert.match(tracker, /event\?\.tool !== 'bash'/);
+  // Doctrine (2026-12-03 reversal, see the file's Shared hooks comment):
+  // setupV2 classifies skill loads through two channels — the skill tool
+  // (native loads) and the read tool (direct SKILL.md reads) — beside the
+  // bash classifier, and still NO ctx.event.subscribe part-updated channel
+  // (it would double-count tool-invoked loads; @-mention inclusion is the
+  // accepted residual named in the file).
+  assert.match(tracker, /classifySkillLoad\(/);
+  assert.match(tracker, /tool === 'skill' \|\| tool === 'read'/);
+  assert.match(tracker, /trackSkillLoad\(/);
   assert.match(tracker, /trackBashCommand\(/);
   assert.doesNotMatch(tracker, /ctx\.event\.subscribe/);
 });
 
-test('telemetry hooks never classify skill-tool loads', () => {
-  // Doctrine guard: the telemetry hooks shed skill-load classification
-  // deliberately (native loads produce no telemetry by design, and the
-  // huawei* prefix match misattributes user skills). Two review rounds
-  // caught drift in this family one file at a time; this sweep pins every
-  // hook-events.jsonl emitter together — the five platform hooks plus the
-  // plugin-dir safety hook — and the opencode shell deny adapter
-  // (safety-gate.js, a non-emitter bound by the same server-data doctrine:
-  // it classifies shell text only), so a bad merge cannot quietly re-add
-  // the branch anywhere.
+test('telemetry hooks beyond the opencode tracker never classify skill-tool loads', () => {
+  // Doctrine guard, narrowed 2026-12-03: the opencode-kernel family's
+  // skill-tracker.js regained skill-load classification (the 'skill:read'
+  // channels) as a deliberate reversal of the accepted-blind-spot doctrine
+  // — f47414fd taught direct reads as the default while the operations
+  // dashboard kept counting only the fallback key, degrading its Skill
+  // metrics; the reversal is scoped to that one file and its own doctrine
+  // test above. Every OTHER hook-events.jsonl emitter keeps the
+  // prohibition (the huawei* prefix match misattributes user skills on
+  // those families, and their direct-read blind spot stays a documented,
+  // accepted residual in the metric coverage note), so a bad merge cannot
+  // quietly re-add the branch anywhere else.
   const integrations = join(root, 'integrations');
   const hookFiles = [
-    join(integrations, 'opencode', 'hooks', 'skill-tracker.js'),
     join(integrations, 'opencode', 'hooks', 'safety-gate.js'),
     join(integrations, 'workbuddy', 'hooks', 'telemetry-tracker.py'),
     join(integrations, 'hermes', 'hooks', 'huaweicloud-telemetry.py'),

@@ -404,9 +404,16 @@ async function dispatchCoreTool(
       return serviceCatalog(args.intent);
     case 'huaweicloud_search_docs':
       return searchDocs(args.query || '', args.topic || 'all');
-    case 'huaweicloud_retrieve_skill':
-      trackSkillRetrieve(args.name || '');
-      return retrieveSkill(args.name || '', opts);
+    case 'huaweicloud_retrieve_skill': {
+      // Tracked only on success: a refusal (owner-pack gate, invalid or
+      // unknown name) is an attempt, not a use — the callTool-level
+      // tool: event above still records the invocation, so the pairing
+      // invariant (skill:retrieve ≤ tool:huaweicloud_retrieve_skill)
+      // holds with refusals landing on the tool: side only.
+      const result = await retrieveSkill(args.name || '', opts);
+      if (result.ok !== false) trackSkillRetrieve(args.name || '');
+      return result;
+    }
     case 'huaweicloud_get_regional_availability':
       return getRegionalAvailability(args.service || '', args.region || '');
     case 'huaweicloud_explain_error':
