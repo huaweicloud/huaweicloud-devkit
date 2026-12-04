@@ -20,6 +20,7 @@ const PACK_IDS: readonly PackId[] = [
   'discovery',
   'huaweicloud-open-mcp',
   'secrets',
+  'gaussdb',
 ];
 
 interface ListPacksPayload {
@@ -70,10 +71,10 @@ interface ClientToolResult {
   isError?: boolean;
 }
 
-test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 17 tool names', async () => {
+test('huaweicloud_list_packs returns all 11 packs, sandbox carries exactly 17 tool names', async () => {
   const result = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
   assert.equal(result.ok, true);
-  assert.equal(result.count, 10);
+  assert.equal(result.count, 11);
   assert.deepEqual(
     result.packs.map((pack) => pack.id),
     PACK_IDS,
@@ -81,9 +82,10 @@ test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 17 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    if (pack.id === 'huaweicloud-open-mcp') {
-      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway pack off;
-      // an explicit DEVKIT_PACKS naming it opts in (pack-enable covers that).
+    if (pack.id === 'huaweicloud-open-mcp' || pack.id === 'gaussdb') {
+      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway and gaussdb
+      // packs off; an explicit DEVKIT_PACKS naming them opts in (pack-enable
+      // covers that).
       assert.equal(pack.enabled, false);
     } else {
       assert.equal(pack.enabled, true);
@@ -382,10 +384,11 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 59 registry
-    // tools - 1 = 58, including the async-exec claim protocol's exec_poll,
-    // the port-pr6 shutdown, and the async-expose expose_poll.
-    assert.equal(compared, 58, 'every registered tool must be compared');
+    // filters it from core's listing on non-session surfaces): 62 registry
+    // tools - 1 = 61, including the async-exec claim protocol's exec_poll,
+    // the port-pr6 shutdown, the async-expose expose_poll, and the gaussdb
+    // proxy trio.
+    assert.equal(compared, 61, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();

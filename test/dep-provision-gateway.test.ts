@@ -57,7 +57,7 @@ test('uninstall gateway falls back to the resolved binary when the tier tool is 
   assert.equal(result.ok, true, result.message);
   assert.equal(runnerCalls, 0, 'no tier command runs when the tier tool is gone');
   assert.equal(existsSync(gatewayBin), false, 'the resolved candidate binary is removed directly');
-  assert.match(result.message, /uv is no longer installed.*removed the gateway binary directly/);
+  assert.match(result.message, /uv is no longer installed.*removed the binary directly/);
   assert.equal(readReceipt('open-mcp-gateway', dir), null);
 });
 

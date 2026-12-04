@@ -126,7 +126,7 @@ test('--packs all writes the full explicit list (unset means the default surface
     const entry = readEntry(home);
     assert.equal(
       entry.environment?.DEVKIT_PACKS,
-      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb',
       '--packs all writes the full explicit list (a true all-on posture)',
     );
     assert.equal(entry.command[0], 'node', 'entry itself must stay intact');
@@ -196,7 +196,7 @@ test('--packs all rewrites even a user-set DEVKIT_PACKS value (the reset hatch)'
     assert.equal(res.status, 0, res.stderr || res.stdout);
     assert.equal(
       readEntry(home).environment?.DEVKIT_PACKS,
-      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb',
       '--packs all is the reset hatch: it overwrites the user value with the full explicit list',
     );
   } finally {

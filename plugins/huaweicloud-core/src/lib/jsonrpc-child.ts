@@ -1,0 +1,492 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { redactSecrets } from '../safety-policy.ts';
+
+// Shared hand-rolled newline-delimited JSON-RPC 2.0 client for managed-child
+// MCP sidecars (open-mcp gateway, gaussdb). Only dist/mcp-server.js may
+// import the MCP SDK (esbuild bundles it there), so sidecar children speak
+// the wire protocol directly: initialize + notifications/initialized +
+// tools/call + tools/list is the full surface the proxies need. A per-call
+// timeout rejects the pending entry without killing the child — one slow
+// call must not take the server down for the calls after it.
+//
+// The class is transport-agnostic on purpose: the owning pack supplies the
+// spawn command (resolution happens at spawn time per DEPENDENCIES) and the
+// per-child scratch-cwd/provisioning policy; this module owns the wire
+// framing, the pending-entry correlation, the stdin-pipe lifetime contract,
+// and the SIGTERM→SIGKILL stop escalation.
+
+export const HANDSHAKE_TIMEOUT_MS = 20_000;
+export const SIDECAR_CALL_TIMEOUT_MS = 60_000;
+const STDERR_TAIL_LIMIT = 4096;
+const SIGKILL_ESCALATION_MS = 3_000;
+const STOP_GRACE_MS = 4_500;
+
+// One newline-delimited JSON-RPC reply from the child, asserted once at the
+// JSON.parse boundary (same pattern as the reply casts in onLine).
+interface JsonRpcReply {
+  id?: number;
+  result?: unknown;
+  error?: { message?: string };
+}
+
+interface PendingEntry {
+  resolve: (_value: unknown) => void;
+  reject: (_error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface JsonRpcChildStats {
+  spawns: number;
+  lastPid: number | null;
+}
+
+export class JsonRpcChild {
+  readonly child: ChildProcess;
+  private nextId = 1;
+  private readonly pending = new Map<number, PendingEntry>();
+  // Named lineBuffer, not buffer: the unicorn no-unsafe-buffer-conversion
+  // rule pattern-matches `<x>.buffer.slice(...)` as a TypedArray conversion.
+  private lineBuffer = '';
+  stderrTail = '';
+  alive = true;
+  readonly stats: JsonRpcChildStats;
+
+  constructor(child: ChildProcess, stats: JsonRpcChildStats = { spawns: 0, lastPid: null }) {
+    this.child = child;
+    this.stats = stats;
+    if (!child.stdout || !child.stderr || !child.stdin) throw new Error('sidecar spawned without piped stdio');
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => this.onStdout(chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL_LIMIT);
+    });
+    // A write landing in the window between the child's OS-level death and
+    // Node's 'exit' delivery EPIPEs asynchronously on this socket; without a
+    // listener that error is unhandled and takes down the whole server.
+    // Routing it into onExit rejects the in-flight call fast instead.
+    child.stdin.on('error', () => this.onExit('sidecar stdin write failed'));
+    child.on('exit', () => this.onExit('sidecar process exited'));
+    child.on('error', (error) => this.onExit(error.message));
+  }
+
+  private onStdout(chunk: string): void {
+    this.lineBuffer += chunk;
+    let newline = this.lineBuffer.indexOf('\n');
+    while (newline >= 0) {
+      const line = this.lineBuffer.slice(0, newline).trim();
+      this.lineBuffer = this.lineBuffer.slice(newline + 1);
+      if (line) this.onLine(line);
+      newline = this.lineBuffer.indexOf('\n');
+    }
+  }
+
+  private onLine(line: string): void {
+    let message: JsonRpcReply;
+    try {
+      message = JSON.parse(line) as JsonRpcReply;
+    } catch {
+      return; // non-JSON noise on stdout; the protocol is line-delimited JSON only
+    }
+    if (typeof message.id !== 'number') return; // server notification: nothing subscribed
+    const entry = this.pending.get(message.id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.pending.delete(message.id);
+    if (message.error) entry.reject(new Error(message.error.message || 'sidecar JSON-RPC error'));
+    else entry.resolve(message.result);
+  }
+
+  private onExit(reason: string): void {
+    if (!this.alive) return;
+    this.alive = false;
+    for (const [, entry] of this.pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(`${reason}${this.stderrTail ? ` (stderr: ${this.stderrTail})` : ''}`));
+    }
+    this.pending.clear();
+    // The death hook the owning singleton family installed: the
+    // current-instance comparison and promise reset clear exactly when the
+    // real child exits — a stale child's late exit must not drop a healthy
+    // replacement.
+    this.onDeath?.();
+  }
+
+  // Set by the owning singleton family (createManagedSidecar) after
+  // construction.
+  onDeath?: () => void;
+
+  request(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+    if (!this.alive) {
+      // The caller holds a reference from before the child died; writing
+      // would be silently dropped and burn the full timeout.
+      return Promise.reject(new Error('sidecar is dead; the next call respawns it'));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`sidecar ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+  }
+
+  notify(method: string): void {
+    if (!this.alive) return;
+    this.child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`);
+  }
+
+  // SIGTERM → SIGKILL escalation, the hcloud-cli.ts supervision pattern:
+  // a child that ignores SIGTERM still dies, and the escalation timer is
+  // cleared the moment the exit lands.
+  kill(): void {
+    if (!this.alive) return;
+    this.child.kill('SIGTERM');
+    const force = setTimeout(() => this.child.kill('SIGKILL'), SIGKILL_ESCALATION_MS);
+    this.child.once('exit', () => clearTimeout(force));
+  }
+
+  // kill() plus the bounded wait for the actual exit, so a replacement spawn
+  // never overlaps a live old child. The bound sits past kill's 3s SIGKILL
+  // escalation; a child still alive after that resolves anyway — the next
+  // spawn's handshake failure path would kill its own child, never this one.
+  async stop(): Promise<void> {
+    if (!this.alive) return;
+    this.kill();
+    await new Promise<void>((resolve) => {
+      const bound = setTimeout(resolve, STOP_GRACE_MS);
+      this.child.once('exit', () => {
+        clearTimeout(bound);
+        resolve();
+      });
+    });
+  }
+
+  async handshake(clientName: string, clientVersion: string): Promise<void> {
+    await this.request(
+      'initialize',
+      {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: clientName, version: clientVersion },
+      },
+      HANDSHAKE_TIMEOUT_MS,
+    );
+    this.notify('notifications/initialized');
+  }
+
+  async call(name: string, args: Record<string, unknown>, timeoutMs = SIDECAR_CALL_TIMEOUT_MS): Promise<unknown> {
+    return this.request('tools/call', { name, arguments: args }, timeoutMs);
+  }
+}
+
+// The scratch-cwd bookkeeping for per-child mkdtemp working directories:
+// every spawn pins its child to a per-child scratch cwd, and each is
+// removed when that child closes, plus a process-exit sweep. 'close', not
+// 'exit': a failed spawn (a resolvable-but-broken binary, ENOENT/EACCES)
+// emits 'error' then 'close' and never 'exit' — an exit-only hook would
+// stack one scratch dir per retried call for the process lifetime (the
+// 2026-10-09 TMPDIR=$HOME runs made ~23 per suite visible). Registered
+// once per importer module so module scope stays side-effect free.
+// Removal is best-effort: an artifact the host refuses to delete must
+// never fail the server.
+export function createScratchCwdBookkeeping(prefix: string): {
+  make: () => string;
+  onChildClose: (child: ChildProcess, dir: string) => void;
+} {
+  const scratchCwds = new Set<string>();
+  let sweepInstalled = false;
+  function removeScratchCwd(dir: string): void {
+    scratchCwds.delete(dir);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best-effort by design
+    }
+  }
+  return {
+    make: () => {
+      const dir = mkdtempSync(join(tmpdir(), prefix));
+      scratchCwds.add(dir);
+      if (!sweepInstalled) {
+        sweepInstalled = true;
+        process.on('exit', () => {
+          for (const d of scratchCwds) removeScratchCwd(d);
+        });
+      }
+      return dir;
+    },
+    onChildClose: (child, dir) => child.on('close', () => removeScratchCwd(dir)),
+  };
+}
+
+// ── The managed-sidecar singleton family ─────────────────────────────────
+//
+// What every managed MCP sidecar shares beyond the transport: the
+// process-scope singleton (lazy spawn on first call, respawn on next call
+// after any failure or death, the stale-exit guard), the spawn shape (a
+// resolved command + prefix + per-child scratch cwd, a .js entry run under
+// the current Node), the handshake, and the proxied tools/call +
+// tools/list normalization to the devkit {ok, tool, ...} result shape with
+// error redaction. The owning pack supplies only what differs: the
+// dependency's command resolution, the spawn-arg policy, the not-found
+// message, and optionally a result decorator (open-mcp's reason→error
+// envelope fold).
+
+export interface ManagedSidecarOptions {
+  /** Scratch-cwd mkdtemp prefix, e.g. 'openmcp-gw-'. */
+  prefix: string;
+  /** clientInfo.name sent in the initialize request. */
+  clientName: string;
+  /** Resolve the spawn command at spawn time; null means not installed. */
+  resolveCommand: () => { command: string; argsPrefix: string[] } | null;
+  /** The actionable error thrown when resolveCommand returns null. */
+  notFoundError: string;
+  /** The pack's spawn-arg policy, evaluated at spawn time. */
+  spawnArgs: () => string[];
+}
+
+export interface SidecarToolResult {
+  ok: boolean;
+  tool: string;
+  [key: string]: unknown;
+}
+
+export interface SidecarToolListing {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+}
+
+export interface ManagedSidecar {
+  open(): Promise<JsonRpcChild>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    opts?: { timeoutMs?: number; decorate?: (_result: SidecarToolResult) => SidecarToolResult },
+  ): Promise<SidecarToolResult>;
+  listTools(): Promise<SidecarToolListing[]>;
+  restart(): Promise<{ pid: number | null; spawns: number }>;
+  reset(): Promise<void>;
+  stats(): { spawns: number; alive: boolean; lastPid: number | null };
+}
+
+export function createManagedSidecar(options: ManagedSidecarOptions): ManagedSidecar {
+  const scratch = createScratchCwdBookkeeping(options.prefix);
+  const stats = { spawns: 0, lastPid: null as number | null };
+  let sidecarPromise: Promise<JsonRpcChild> | null = null;
+  let currentSidecar: JsonRpcChild | null = null;
+
+  async function spawnSidecar(): Promise<JsonRpcChild> {
+    const server = options.resolveCommand();
+    if (!server) throw new Error(options.notFoundError);
+    const args = options.spawnArgs();
+    const scratchCwd = scratch.make();
+    // A JS entry (the test fixture's shape, or any script-style install)
+    // must run under the current Node, not be exec'd directly: win32
+    // CreateProcess only runs PE images and Node reports EFTYPE for the
+    // script file, while POSIX merely tolerates it via the shebang.
+    // Extension detection only — the real installs are native entry
+    // points (pip/pipx/uv shims), never .js.
+    const isJsEntry = /\.(?:mjs|cjs|js)$/i.test(server.command);
+    const child = spawn(
+      isJsEntry ? process.execPath : server.command,
+      isJsEntry ? [server.command, ...server.argsPrefix, ...args] : [...server.argsPrefix, ...args],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        cwd: scratchCwd,
+      },
+    );
+    scratch.onChildClose(child, scratchCwd);
+    stats.spawns += 1;
+    stats.lastPid = child.pid ?? null;
+    const sidecar = new JsonRpcChild(child, stats);
+    sidecar.onDeath = () => {
+      // Only the current singleton's death clears it: a stale child (a
+      // handshake-failure orphan being killed, or a reset victim exiting
+      // late) must not drop a healthy replacement.
+      if (currentSidecar === sidecar) {
+        currentSidecar = null;
+        sidecarPromise = null;
+      }
+    };
+    try {
+      await sidecar.handshake(options.clientName, '1.0.0');
+    } catch (error) {
+      // A failed handshake must not leak the child: the parent holds its
+      // stdin pipe open, so an un-killed orphan stays alive — and pins the
+      // event loop — for the process lifetime, once per retry.
+      sidecar.kill();
+      throw error;
+    }
+    return sidecar;
+  }
+
+  // Error text crosses the boundary with both redactors applied: if the
+  // text parses as JSON (validation failures echo the offending input as
+  // an object), the key-name walk is stronger than any string pattern; the
+  // quoted-key string patterns cover the rest.
+  function redactErrorText(text: string): string {
+    try {
+      return JSON.stringify(redactSecrets(JSON.parse(text)));
+    } catch {
+      return String(redactSecrets(text));
+    }
+  }
+
+  return {
+    open() {
+      if (!sidecarPromise) {
+        sidecarPromise = spawnSidecar()
+          .then((sidecar) => {
+            currentSidecar = sidecar;
+            return sidecar;
+          })
+          .catch((error) => {
+            sidecarPromise = null; // spawn or handshake failed: the next call retries
+            throw error;
+          });
+      }
+      return sidecarPromise;
+    },
+
+    async callTool(name, args, opts = {}) {
+      try {
+        const sidecar = await this.open();
+        const raw = (await sidecar.call(name, args, opts.timeoutMs)) as {
+          content?: Array<{ text?: string }>;
+          structuredContent?: Record<string, unknown>;
+          isError?: boolean;
+        };
+        if (raw.isError) {
+          const text = (raw.content || [])
+            .map((part) => part.text || '')
+            .join('\n')
+            .trim();
+          return { ok: false, forwarded: true, tool: name, error: redactErrorText(text) || 'sidecar tool error' };
+        }
+        if (raw.structuredContent && typeof raw.structuredContent === 'object') {
+          return {
+            ok: true,
+            forwarded: true,
+            tool: name,
+            ...(redactSecrets(raw.structuredContent) as Record<string, unknown>),
+          };
+        }
+        const text = (raw.content || [])
+          .map((part) => part.text || '')
+          .join('\n')
+          .trim();
+        try {
+          return {
+            ok: true,
+            forwarded: true,
+            tool: name,
+            ...(redactSecrets(JSON.parse(text)) as Record<string, unknown>),
+          };
+        } catch {
+          return { ok: true, forwarded: true, tool: name, raw: redactSecrets(text) };
+        }
+      } catch (error) {
+        const message = redactSecrets(error instanceof Error ? error.message : String(error));
+        return { ok: false, tool: name, error: message };
+      }
+    },
+
+    async listTools() {
+      const sidecar = await this.open();
+      const raw = (await sidecar.request('tools/list', {}, SIDECAR_CALL_TIMEOUT_MS)) as {
+        tools?: Array<{ name?: unknown; description?: unknown; inputSchema?: unknown }>;
+      };
+      const tools: SidecarToolListing[] = [];
+      for (const entry of Array.isArray(raw?.tools) ? raw.tools : []) {
+        if (entry === null || typeof entry !== 'object' || typeof entry.name !== 'string') continue;
+        tools.push({
+          name: entry.name,
+          description: typeof entry.description === 'string' ? entry.description : undefined,
+          inputSchema: entry.inputSchema,
+        });
+      }
+      return tools;
+    },
+
+    // First-class in-session restart: recycle the child, e.g. after the
+    // host upgraded the binary while the agent was live. The old child is
+    // stopped and its real exit awaited (bounded by the kill escalation
+    // window) before the replacement spawns. Serialization: the restart
+    // continuation itself becomes the sidecar promise, so tool calls
+    // racing the restart await the same replacement spawn. currentSidecar
+    // is cleared BEFORE the old child stops, so the old child's death hook
+    // (which only clears state when currentSidecar === this) cannot wipe
+    // the continuation. Idempotent: no live singleton means the call is
+    // just a spawn.
+    restart() {
+      const previous = sidecarPromise;
+      currentSidecar = null;
+      const next = (async () => {
+        if (previous) {
+          try {
+            const old = await previous;
+            await old.stop();
+          } catch {
+            // A failed spawn or handshake already killed its child.
+          }
+        }
+        const sidecar = await spawnSidecar();
+        currentSidecar = sidecar;
+        return sidecar;
+      })();
+      sidecarPromise = next.catch((error) => {
+        sidecarPromise = null; // the restart's spawn failed: the next call retries
+        throw error;
+      });
+      return sidecarPromise.then(() => ({ pid: stats.lastPid, spawns: stats.spawns }));
+    },
+
+    // Test hook, same convention as _resetHintConsumption in mcp-protocol.ts.
+    async reset() {
+      const promise = sidecarPromise;
+      currentSidecar = null;
+      sidecarPromise = null;
+      if (!promise) return;
+      try {
+        const sidecar = await promise;
+        sidecar.kill();
+      } catch {
+        // spawn or handshake already failed; spawnSidecar's catch killed the child
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    },
+
+    stats() {
+      return { spawns: stats.spawns, alive: sidecarPromise !== null, lastPid: stats.lastPid };
+    },
+  };
+}
+
+// The shared tool/toolArgs boundary extraction for generic call faces: the
+// MCP boundary already rejects these shapes, but direct callTool callers
+// would otherwise forward a call built on an empty plan while believing
+// they sent arguments. Returns the parsed pair or an error message.
+export function extractProxiedToolArgs(
+  args: Record<string, unknown>,
+): { tool: string; toolArgs: Record<string, unknown> } | { error: string } {
+  const tool = typeof args.tool === 'string' ? args.tool.trim() : '';
+  if (!tool) return { error: 'tool is required' };
+  const rawToolArgs = args.toolArgs;
+  if (
+    rawToolArgs !== undefined &&
+    (rawToolArgs === null || typeof rawToolArgs !== 'object' || Array.isArray(rawToolArgs))
+  ) {
+    const shape = Array.isArray(rawToolArgs) ? 'an array' : `a ${typeof rawToolArgs}`;
+    return { error: `toolArgs must be an object when provided (got ${shape})` };
+  }
+  return { tool, toolArgs: (rawToolArgs ?? {}) as Record<string, unknown> };
+}
