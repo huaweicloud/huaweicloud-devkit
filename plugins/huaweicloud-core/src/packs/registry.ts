@@ -49,6 +49,7 @@ export const PACK_OF = {
   huaweicloud_explain_error: 'core',
   huaweicloud_search_docs: 'core',
   huaweicloud_retrieve_skill: 'core',
+  huaweicloud_skill_loaded: 'core',
   huaweicloud_list_regions: 'huaweicloud-cli',
   huaweicloud_get_regional_availability: 'core',
   huaweicloud_list_packs: 'core',
