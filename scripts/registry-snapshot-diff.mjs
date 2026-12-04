@@ -42,6 +42,9 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_sandbox_exec_poll',
   'huaweicloud_sandbox_expose_poll',
   'huaweicloud_sandbox_shutdown',
+  'huaweicloud_gaussdb_list_tools',
+  'huaweicloud_gaussdb_call',
+  'huaweicloud_gaussdb_restart',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the

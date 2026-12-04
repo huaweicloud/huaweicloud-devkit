@@ -260,7 +260,7 @@ test('dep install with a bogus id errors and names the valid ids', () => {
   const res = runDep(['install', 'bogus']);
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /Unknown dependency id: bogus/);
-  assert.match(res.stderr, /Valid dependency ids: hcloud, open-mcp-gateway, devbridge/);
+  assert.match(res.stderr, /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, devbridge/);
 });
 
 test('dep install without an id errors with the missing-id message', () => {
@@ -280,7 +280,7 @@ test('dep uninstall with a bogus id errors and names the valid ids', () => {
   const res = runDep(['uninstall', 'bogus']);
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /Unknown dependency id: bogus/);
-  assert.match(res.stderr, /Valid dependency ids: hcloud, open-mcp-gateway, devbridge/);
+  assert.match(res.stderr, /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, devbridge/);
 });
 
 test('dep uninstall hcloud with a receipt removes exactly the placed binary', () => {

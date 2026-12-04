@@ -22,7 +22,7 @@ test('MCP tools/list includes all required core tools with valid schemas', async
     // install above stays posture-free), so the pin is applied after it.
     const fullSurfaceEnv: NodeJS.ProcessEnv = {
       ...makeEnv(home, cwd),
-      DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb',
     };
     const responses = await invokeMcpSequence(mcpServerPath, fullSurfaceEnv, listTools);
     const tools = responses[1].result.tools;

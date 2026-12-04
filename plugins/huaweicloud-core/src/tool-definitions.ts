@@ -19,6 +19,7 @@ import { UPDATE_TOOLS } from './packs/update/tools.ts';
 import { HUAWEICLOUD_OPEN_MCP_TOOLS } from './packs/huaweicloud-open-mcp/tools.ts';
 import { HUAWEICLOUD_CLI_TOOLS } from './packs/huaweicloud-cli/tools.ts';
 import { SECRETS_TOOLS } from './packs/secrets/tools.ts';
+import { GAUSSDB_TOOLS } from './packs/gaussdb/tools.ts';
 // The pack tool arrays own the pack tools' names and descriptions; this
 // registry derives its pack entries from the same arrays (registry.ts
 // already pulls every pack module into this import graph for the handler
@@ -35,6 +36,7 @@ for (const tools of [
   HUAWEICLOUD_OPEN_MCP_TOOLS,
   HUAWEICLOUD_CLI_TOOLS,
   SECRETS_TOOLS,
+  GAUSSDB_TOOLS,
 ]) {
   for (const tool of tools) packToolDescriptions.set(tool.name, tool.description);
 }
@@ -293,6 +295,18 @@ export const TOOL_DEFINITIONS_LITERALS = [
   {
     name: 'huaweicloud_secret_delete',
     description: packDescription('huaweicloud_secret_delete'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_list_tools',
+    description: packDescription('huaweicloud_gaussdb_list_tools'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_call',
+    description: packDescription('huaweicloud_gaussdb_call'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_restart',
+    description: packDescription('huaweicloud_gaussdb_restart'),
   },
 ] as const;
 

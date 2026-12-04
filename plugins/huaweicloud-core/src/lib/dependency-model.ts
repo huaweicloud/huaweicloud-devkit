@@ -21,7 +21,7 @@ import { PACK_IDS, type PackId } from './pack-types.ts';
 //   - src/dep/provision.ts      (PACK_DEPENDENCIES — receipt-gated uninstall)
 //   - src/dep/receipts.ts       (DEPENDENCIES/DependencyId — receipt ids)
 
-export const DEPENDENCY_IDS = ['hcloud', 'open-mcp-gateway', 'devbridge'] as const;
+export const DEPENDENCY_IDS = ['hcloud', 'open-mcp-gateway', 'gaussdb-mcp', 'devbridge'] as const;
 export type DependencyId = (typeof DEPENDENCY_IDS)[number];
 
 // How a host process locates a binary. The resolution-chain implementation
@@ -123,6 +123,29 @@ export const DEPENDENCIES = {
     title: 'DevBridge',
     note: 'CDN-distributed binary that ships inside the cloud sandbox; the host never manages it.',
   },
+  'gaussdb-mcp': {
+    kind: 'managed-child',
+    title: 'GaussDB MCP Server',
+    note: 'GaussDB management proxied through a local child of the MCP server (pip package mcp-huaweicloud-gaussdb).',
+    resolution: {
+      envBin: 'GAUSSDB_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp_huaweicloud_gaussdb.exe'],
+        unix: ['~/.local/bin/mcp_huaweicloud_gaussdb'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp_huaweicloud_gaussdb'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install gaussdb-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
 } as const satisfies Record<DependencyId, DependencySpec>;
 
 // Pack → binary requirement edges. All ten packs are declared (an empty list
@@ -138,6 +161,7 @@ export const PACK_DEPENDENCIES = {
   update: [],
   discovery: [],
   'huaweicloud-open-mcp': ['open-mcp-gateway'],
+  gaussdb: ['gaussdb-mcp'],
   secrets: [],
 } as const satisfies Record<PackId, readonly DependencyId[]>;
 
@@ -211,10 +235,11 @@ export interface ParsedPacksEnv {
 // (env, `packs enable`, or the session-scoped packs_configure), so the pack
 // is disabled by default, never removed. huaweicloud-open-mcp carries a
 // local gateway sidecar and delegated authorization (its own policy file);
-// shipping it off by default keeps the out-of-box footprint lean while the
+// gaussdb spawns a Python child with write-capable cloud tools. Shipping
+// both off by default keeps the out-of-box footprint lean while the
 // explicit opt-in path stays one line away. Everything else keeps its
 // current default-on behavior.
-export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp'];
+export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp', 'gaussdb'];
 
 // The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
 // DEFAULT_OFF_PACKS, already closed (core is force-included by construction —

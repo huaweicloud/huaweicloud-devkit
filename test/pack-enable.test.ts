@@ -68,7 +68,7 @@ interface SearchDocsPayload {
 test('unset DEVKIT_PACKS enables the default surface: every pack minus DEFAULT_OFF_PACKS', () => {
   const enabled = resolveEnabledPacks({});
   for (const id of ALL_IDS) {
-    if (id === 'huaweicloud-open-mcp') {
+    if (id === 'huaweicloud-open-mcp' || id === 'gaussdb') {
       assert.ok(!enabled.has(id), `${id} must be disabled by default (DEFAULT_OFF_PACKS)`);
     } else {
       assert.ok(enabled.has(id), `${id} must be enabled by default`);
@@ -80,6 +80,7 @@ test('blank DEVKIT_PACKS behaves like unset (default surface)', () => {
   for (const value of ['', '   ']) {
     const enabled = resolveEnabledPacks({ DEVKIT_PACKS: value });
     assert.ok(!enabled.has('huaweicloud-open-mcp'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep open-mcp off`);
+    assert.ok(!enabled.has('gaussdb'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep gaussdb off`);
     assert.ok(enabled.has('sandbox'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep sandbox on`);
   }
 });
@@ -88,6 +89,8 @@ test('DEFAULT_OFF_PACKS ids opt in through an explicit DEVKIT_PACKS entry', () =
   const enabled = resolveEnabledPacks({ DEVKIT_PACKS: 'huaweicloud-open-mcp' });
   assert.ok(enabled.has('huaweicloud-open-mcp'), 'explicit opt-in must enable the default-off pack');
   assert.ok(enabled.has('core'), 'core is force-included alongside the opt-in');
+  const gaussdbEnabled = resolveEnabledPacks({ DEVKIT_PACKS: 'gaussdb' });
+  assert.ok(gaussdbEnabled.has('gaussdb'), 'explicit opt-in must enable the default-off gaussdb pack');
 });
 
 test('DEFAULT_OFF_PACKS never contains core (disclosure invariant)', () => {

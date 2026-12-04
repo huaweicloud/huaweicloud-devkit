@@ -119,7 +119,7 @@ export function serviceCatalog(intent: string = '') {
     },
     {
       keywords: ['gaussdb', 'distributed', 'sharding', 'opengauss', '高斯数据库', '分布式数据库'],
-      skills: ['huawei-cloud-gaussdb-instance-management'],
+      skills: ['huawei-cloud-gaussdb-instance-management', 'huawei-cloud-gaussdb-mcp'],
       services: ['GaussDB'],
     },
     {

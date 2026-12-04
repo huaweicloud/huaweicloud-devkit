@@ -61,6 +61,7 @@ export const PACK_IDS = [
   'discovery',
   'huaweicloud-open-mcp',
   'secrets',
+  'gaussdb',
 ] as const;
 export type PackId = (typeof PACK_IDS)[number];
 

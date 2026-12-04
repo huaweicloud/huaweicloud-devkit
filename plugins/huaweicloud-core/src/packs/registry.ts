@@ -9,6 +9,8 @@ import { discoveryPack } from './discovery/pack.ts';
 import { huaweicloudCliPack } from './huaweicloud-cli/pack.ts';
 import { huaweicloudOpenMcpPack } from './huaweicloud-open-mcp/pack.ts';
 import { secretsPack } from './secrets/pack.ts';
+import { gaussdbPack } from './gaussdb/pack.ts';
+import { GAUSSDB_TOOL_HANDLERS } from './gaussdb/tools.ts';
 import { UPDATE_TOOL_HANDLERS } from './update/tools.ts';
 import { SANDBOX_TOOL_HANDLERS } from './sandbox/tools.ts';
 import { AUTH_TOOL_HANDLERS } from './auth/tools.ts';
@@ -93,6 +95,9 @@ export const PACK_OF = {
   huaweicloud_secret_set: 'secrets',
   huaweicloud_secret_list: 'secrets',
   huaweicloud_secret_delete: 'secrets',
+  huaweicloud_gaussdb_list_tools: 'gaussdb',
+  huaweicloud_gaussdb_call: 'gaussdb',
+  huaweicloud_gaussdb_restart: 'gaussdb',
 } as const satisfies Record<ToolName, PackId>;
 
 // The pack-owned tool names: every PACK_OF key whose owner is not core.
@@ -123,6 +128,7 @@ export const PACK_TOOL_HANDLERS = {
   ...HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS,
   ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
   ...SECRETS_TOOL_HANDLERS,
+  ...GAUSSDB_TOOL_HANDLERS,
 } satisfies Record<PackToolName, PackToolDefinition['handler']>;
 
 // Runtime guard over the same table: true exactly for the PackToolName
@@ -201,4 +207,5 @@ export const PACKS: readonly Pack[] = [
   discoveryPack,
   huaweicloudOpenMcpPack,
   secretsPack,
+  gaussdbPack,
 ];

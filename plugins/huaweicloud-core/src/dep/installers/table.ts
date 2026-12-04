@@ -1,5 +1,6 @@
 import { HCLOUD_ESCAPE_HATCH, installKooCli, printKooCliManualInstructions, uninstallHcloud } from './hcloud.ts';
 import { GATEWAY_ESCAPE_HATCH, installGatewayTool, uninstallGateway } from './gateway.ts';
+import { GAUSSDB_ESCAPE_HATCH, installGaussdbTool, uninstallGaussdb } from './gaussdb.ts';
 import { probeHcloud } from '../../hcloud-probe.ts';
 import type {
   DepReceipt,
@@ -111,6 +112,13 @@ export const DEP_INSTALLERS: { [K in DependencyId]: InstallerFor<K> } = {
     confirmPromptSuffix: '(uv tool install / pipx / pip)',
     escapeHatch: GATEWAY_ESCAPE_HATCH,
     uninstall: uninstallGateway,
+  },
+  'gaussdb-mcp': {
+    kind: 'managed-child',
+    install: installGaussdbTool,
+    confirmPromptSuffix: '(uv tool install / pipx / pip)',
+    escapeHatch: GAUSSDB_ESCAPE_HATCH,
+    uninstall: uninstallGaussdb,
   },
   devbridge: null,
 };
