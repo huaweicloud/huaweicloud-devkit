@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, openSync, writeSync, closeSync, chmodSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -70,9 +70,8 @@ export function parseServerInstallArgs(argv = []) {
 
 export function randomPassword(length = 24) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = randomBytes(length);
   let out = '';
-  for (const b of bytes) out += alphabet[b % alphabet.length];
+  for (let i = 0; i < length; i++) out += alphabet[randomInt(alphabet.length)];
   return out;
 }
 
@@ -170,7 +169,7 @@ function resolveSystemNode() {
   if (res.ok) {
     const major = Number.parseInt(res.out.replace(/^v/, ''), 10);
     if (Number.isSafeInteger(major) && major >= 22) {
-      const where = run('bash', ['-c', 'command -v node']);
+      const where = run('node', ['-p', 'process.execPath']);
       if (where.ok && where.out && !where.out.includes('_npx')) return where.out.trim();
     }
   }
@@ -200,7 +199,7 @@ function installAppDir(installPath, user) {
   rmSync(app, { recursive: true, force: true });
   mkdirSync(app, { recursive: true });
   // copy the running package (bin/ + plugins/ + package.json + node_modules when present)
-  const res = run('bash', ['-c', `cp -a ${JSON.stringify(PACKAGE_ROOT)}/. ${JSON.stringify(app)}/`]);
+  const res = run('cp', ['-a', join(PACKAGE_ROOT, '.'), app]);
   if (!res.ok) {
     throw new Error(`copy package to ${app} failed: ${res.err || res.out}`);
   }
