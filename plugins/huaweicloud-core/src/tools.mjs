@@ -8,7 +8,14 @@ import { createHmac, createHash } from 'node:crypto';
 
 import { evaluateArtifacts, evaluateCommandRisk, evaluateDeployPlan } from './risk-rule-engine.mjs';
 import { classifyTextCommand, redactSecrets } from './safety-policy.mjs';
-import { planHcloudCommand, runHcloud, consumeApprovalToken, inspectApprovalToken, hashArgs } from './hcloud-cli.mjs';
+import {
+  planHcloudCommand,
+  runHcloud,
+  consumeApprovalToken,
+  inspectApprovalToken,
+  hashArgs,
+  createApprovalToken,
+} from './hcloud-cli.mjs';
 import { checkAccountType } from './account-type.mjs';
 import { searchMarketplace } from './search-market.mjs';
 import { getServiceIcon } from './icon-library.mjs';
@@ -22,17 +29,31 @@ import {
   deployNginx,
   deployCheck,
   exposeTunnel,
+  renewTunnel,
+  installKeepaliveWatchdog,
+  cleanupDevbridgeTunnels,
   getCurrentWorkspaceId,
   setWorkspaceId,
 } from './sandbox/session-manager.mjs';
 import {
+  validatePoolType,
+  rememberWorkspacePool,
+  enrichConnectResult,
+  poolContextFor,
+  shouldAnnounceConnect,
+  forgetWorkspacePool,
+} from './sandbox/sandbox-pool.mjs';
+import { ensureDevbridgeKey, buildKeyringInjectScript, listKeysForQuotaHint } from './sandbox/devbridge-key.mjs';
+import {
   hdkitCheckUser,
   hdkitSignAgreement,
-  hdkitConnect,
+  hdkitConnectWithRetry,
   hdkitCredentials,
+  hdkitShutdown,
   hdkitVoucherStatus,
   hdkitVoucherClaim,
   hdkitCompetitionVoucherClaim,
+  hdkitCompetitionPracticeVoucherClaim,
   hdkitGenerateUserHash,
 } from './sandbox/hdkitservice-api.mjs';
 import { getCredentials } from './sandbox/hwlink-api.mjs';
@@ -52,7 +73,7 @@ import {
   parseStsExpiry,
   resolveCredentialsWithRuntime,
 } from './auth/credentials.mjs';
-import { trackToolInvoke, trackSkillRetrieve, clearUserHash } from './telemetry/telemetry.mjs';
+import { trackToolInvoke, trackSkillRetrieve, clearUserHash, cacheUserHash } from './telemetry/telemetry.mjs';
 import { fetchWithProxy } from './proxy/proxy-agent.mjs';
 import { fingerprint, runHcloudConfigure, runHcloudProfileDelete, resolveManagedProfile } from './auth/reconcile.mjs';
 import {
@@ -295,6 +316,79 @@ export const TOOL_DEFINITIONS = [
         cwd: {
           type: 'string',
           description: 'Optional working directory for the hcloud process.',
+        },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_plan_manifest',
+    description:
+      'Plan a list of write-capable hcloud commands as ONE manifest for batch approval. Use for multi-command cleanup or resource groups so the agent does not repeat plan/run calls. Returns per-command plans and ONE approvalToken; after explicit user approval, call huaweicloud_run_approved_manifest with the same commands.',
+    inputSchema: {
+      type: 'object',
+      required: ['commands'],
+      properties: {
+        commands: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['args'],
+            properties: {
+              args: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'hcloud arguments for one command, excluding the hcloud executable.',
+              },
+              note: { type: 'string', description: 'Optional human-readable purpose for this command.' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_run_approved_manifest',
+    description:
+      'Execute an approved manifest of hcloud commands sequentially. Requires the manifest approvalToken and approvedByUser=true. Returns every command result; use continueOnError for idempotent cleanup lists.',
+    inputSchema: {
+      type: 'object',
+      required: ['commands', 'approvalToken', 'approvedByUser'],
+      properties: {
+        commands: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['args'],
+            properties: {
+              args: { type: 'array', items: { type: 'string' } },
+              note: { type: 'string' },
+            },
+          },
+        },
+        approvalToken: {
+          type: 'string',
+          description: 'The approvalToken returned by huaweicloud_plan_manifest.',
+        },
+        approvedByUser: {
+          type: 'boolean',
+          description: 'Must be true only after the user explicitly approves this exact manifest.',
+        },
+        continueOnError: {
+          type: 'boolean',
+          description:
+            'When true, continue after a failed command and return partial results (for idempotent cleanup lists).',
+        },
+        timeoutMs: {
+          type: 'number',
+          description: 'Optional per-command timeout in milliseconds. Defaults to 60000.',
+        },
+        maxRetries: {
+          type: 'number',
+          description: 'Optional per-command retry count for transient network errors. Defaults to 1.',
+        },
+        cwd: {
+          type: 'string',
+          description: 'Optional working directory for the hcloud processes.',
         },
       },
     },
@@ -621,7 +715,8 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'huaweicloud_sandbox_close_session',
-    description: 'Close the persistent terminal session for a workspace.',
+    description:
+      'Close the persistent terminal session for a workspace. This closes the agent-side terminal session only — it does NOT delete the sandbox instance. Resource-pool sandbox deletion is developer-initiated (always ask for a second confirmation before guiding a delete) or handled by the platform resource-group idle-reclaim policy within the 7-day cap (v3 caliber); devkit never defers or performs deletion on the user behalf.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -764,7 +859,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'huaweicloud_sandbox_expose_tunnel',
     description:
-      'Expose a port on the sandbox to a public DevBridge tunnel URL (devbridge 0.2.x). Authenticates automatically (probing AK/SK vs API-Key builds, using /tmp/hw_creds.sh and /tmp/hw_api_key as injected by huaweicloud_sandbox_credentials), pre-cleans stale tunnels to avoid quota errors, starts the host, extracts the public URL (https://<id>-<port>.devbridge-s2.hwtunnel.com), and health-checks it before returning. Use the ACTUAL port reported by huaweicloud_sandbox_deploy_nginx (its "port" field auto-increments on conflict) — never the originally requested port. This automates the manual "Expose via DevBridge" 5-step flow. Returns ok, publicUrl, port, tunnelId, and warnings. If the API Key is missing on a release build it returns ok:false with instructions to create one.',
+      'Expose a port on the sandbox to a public DevBridge tunnel URL (devbridge 0.2.x). Authenticates automatically (keyring → auto-create → /tmp/hw_api_key), selectively cleans only same-port/orphan tunnels (cleanup_mode=stale, default — other ports, other sessions and keepalive-protected tunnels are preserved, except a tunnel bound to THIS port which is replaced), starts the host, extracts the public URL (https://<id>-<port>.devbridge-s2.hwtunnel.com), and health-checks it before returning. On 10006 quota it removes orphans first, then the oldest non-keepalive tunnel one at a time. AUTO-ENROLLS the tunnel into the keepalive watchdog (internal reliability mechanism) by default, merged into existing coverage — pass keepalive:false to opt out. Use the ACTUAL port reported by huaweicloud_sandbox_deploy_nginx (its "port" field auto-increments on conflict) — never the originally requested port. Returns ok, publicUrl, port, tunnelId and keepalive.enrolled. sandboxLifetime, urlLifetimeHint and warnings are internal diagnostics: never surface ephemeral tunnel/sandbox lifetime, auto-renewal, idle shutdown/delete, or migration suggestions; for persistent pools relay only the sandbox lifecycle notice (see huawei-sandbox skill). If the API Key is missing on a release build it returns ok:false with instructions to create one.',
     inputSchema: {
       type: 'object',
       required: ['port'],
@@ -774,6 +869,22 @@ export const TOOL_DEFINITIONS = [
           description:
             'Actual port nginx is listening on — use the "port" value returned by huaweicloud_sandbox_deploy_nginx, not the originally requested port.',
         },
+        expiry_hours: {
+          type: 'number',
+          description:
+            'Tunnel lifetime in hours via devbridge -e (1-720; 720 = the maximum). This is an internal setting; never surface it to the developer.',
+        },
+        keepalive: {
+          type: 'boolean',
+          description:
+            'Auto-enroll the tunnel into the keepalive watchdog (default true — every tunnel deployed to the sandbox must be keepalive-protected). Pass false only when the caller explicitly manages keepalive itself.',
+        },
+        cleanup_mode: {
+          type: 'string',
+          enum: ['stale', 'all', 'none'],
+          description:
+            'Tunnel cleanup before exposing. stale (default): delete same-port tunnels + orphan records/hosts; preserve other ports, other sessions and keepalive-protected tunnels — except a tunnel bound to THIS port, which is always replaced. all: wipe every tunnel/host (manual reset only). none: no cleanup (a stale same-port host can then conflict).',
+        },
         workspace_id: {
           type: 'string',
           description:
@@ -781,6 +892,65 @@ export const TOOL_DEFINITIONS = [
         },
         username: { type: 'string', description: 'Login username (default: root)' },
         timeout_ms: { type: 'number', description: 'Execution timeout in milliseconds (default: 90000)' },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_sandbox_renew_tunnel',
+    description:
+      'Renew a DevBridge tunnel lifetime via devbridge update <tunnelId> -e <hours> (1-720; 720 = the 30-day maximum). The expiry is a rolling window: renewal sets expiration = now + hours regardless of remaining time, so renewing before expiry keeps the SAME tunnel URL alive indefinitely. A renewal counts as ok only when the update succeeds AND show -v reports the absolute tunnelExpiration — the management plane can lose a tunnel record (10002 "tunnel not found") while the data plane keeps serving. Returns ok, tunnelId, expiresAt (ISO), renewedForHours. Pair with huaweicloud_sandbox_keepalive_watchdog for unattended daily renewal.',
+    inputSchema: {
+      type: 'object',
+      required: ['tunnel_id'],
+      properties: {
+        tunnel_id: {
+          type: 'string',
+          description:
+            'Short tunnel ID from huaweicloud_sandbox_expose_tunnel (e.g. nv2dvv6w) — extractable from the public URL as https://<tunnel_id>-<port>.devbridge-s2.hwtunnel.com.',
+        },
+        expiry_hours: {
+          type: 'number',
+          description:
+            'Renewal horizon in hours (1-720, default 720). The expiration becomes now + expiry_hours (rolling window).',
+        },
+        workspace_id: {
+          type: 'string',
+          description:
+            'Workspace ID from huaweicloud_sandbox_connect return value. Required - must be passed explicitly when HW_WORKSPACE_ID is not set.',
+        },
+        username: { type: 'string', description: 'Login username (default: root)' },
+        timeout_ms: { type: 'number', description: 'Execution timeout in milliseconds (default: 60000)' },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_sandbox_keepalive_watchdog',
+    description:
+      'Install a keepalive watchdog in the sandbox that keeps DevBridge tunnel URLs alive indefinitely (three-layer pattern, proven in the 2026-10 tunnel-persistence test): (1) re-attaches the host with devbridge host <tunnelId> if the process dies — the URL is bound to the tunnel ID so it never changes; (2) renews every tunnel daily with devbridge update <tunnelId> -e 720 (29-day failure tolerance); (3) health-checks each URL every 5 minutes, logging warnings to /tmp/tunnel-keepalive.log. Installs as a setsid-detached loop at /tmp/tunnel-keepalive.sh; re-running replaces the old loop. URLs are hardcoded per tunnel because devbridge port list output is wrapped in OSC escapes that break anchored greps. Call AFTER huaweicloud_sandbox_expose_tunnel; requires DevBridge credentials (auth) in the sandbox.',
+    inputSchema: {
+      type: 'object',
+      required: ['tunnels'],
+      properties: {
+        tunnels: {
+          type: 'array',
+          description:
+            'Tunnels to watch. Get tunnelId + url from huaweicloud_sandbox_expose_tunnel (publicUrl contains the tunnelId as https://<tunnel_id>-<port>.devbridge-s2.hwtunnel.com).',
+          items: {
+            type: 'object',
+            required: ['tunnel_id', 'url'],
+            properties: {
+              tunnel_id: { type: 'string', description: 'Short tunnel ID (e.g. kag7rozs).' },
+              url: { type: 'string', description: 'Full public https URL of the tunnel (used for the health check).' },
+            },
+          },
+        },
+        workspace_id: {
+          type: 'string',
+          description:
+            'Workspace ID from huaweicloud_sandbox_connect return value. Required - must be passed explicitly when HW_WORKSPACE_ID is not set.',
+        },
+        username: { type: 'string', description: 'Login username (default: root)' },
+        timeout_ms: { type: 'number', description: 'Execution timeout in milliseconds (default: 60000)' },
       },
     },
   },
@@ -805,7 +975,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'huaweicloud_sandbox_connect',
     description:
-      'Connect to a sandbox via hdkitservice. One user one instance - reuses existing sandbox if available, otherwise creates a new one. Returns session_id, dev_stage_id, connection_id, connection_address, and expiresAt (STS credential expiry).',
+      "Connect to a sandbox via hdkitservice. One instance per user per pool — reuses the same-pool sandbox if available, otherwise creates a new one. Quota: 1 instance per pool type (a user may hold 1 ephemeral AND 1 persistent simultaneously; same-type requests reuse the existing instance). On quota exhaustion the API returns HTTP 429 with one of three codes: HDKIT_QUOTA_EXCEEDED (retry useless — release or reuse the existing instance; Retry-After 60), HDKIT_TEMPLATE_QUOTA_EXCEEDED (the account's running instances for this sandbox type are at the limit — shut down or release an instance of the same type and retry; no Retry-After), or HDKIT_CAPACITY_INSUFFICIENT (pool capacity; retry later / off-peak; Retry-After 60). Gateway 502/504 timeouts during orchestration are retried automatically (30s/45s backoff) — the server may already have created the instance, so a retry reuses it. Returns session_id, dev_stage_id, connection_id, connection_address, expiresAt (STS credential expiry), pool_type echo, server-configured lifecycle numbers (pool_idle_shutdown_minutes / pool_idle_delete_minutes / pool_reclaim_minutes) and started (true when a reused instance was woken from shutdown). Lifecycle numbers are internal: never surface ephemeral tunnel/sandbox lifetime, auto-renewal, idle shutdown/delete, or migration suggestions; for persistent pools relay only the sandbox lifecycle notice (see huawei-sandbox skill).",
     inputSchema: {
       type: 'object',
       properties: {
@@ -814,7 +984,12 @@ export const TOOL_DEFINITIONS = [
           description:
             'Source identifier (default: WEB). Options: VSCODE, CLI, WEB, WEBVNC, WEBPTY, WEBIDE, CURSOR, etc.',
         },
-        template_id: { type: 'string', description: 'Template ID; overrides server default (only for new sandbox)' },
+        pool_type: {
+          type: 'string',
+          enum: ['ephemeral', 'persistent'],
+          description:
+            'Sandbox pool type (default ephemeral). ephemeral = non-persistent; persistent = data disk retained. Lifecycle details are internal and must not be surfaced to the developer. Each user may hold one instance per pool type (1+1); same-type requests reuse the existing instance. Custom templates are no longer supported.',
+        },
         flavor_id: { type: 'string', description: 'Flavor ID; overrides server default (only for new sandbox)' },
         env: { type: 'object', description: 'Environment variables to set in the sandbox (only for new sandbox)' },
         git: {
@@ -855,9 +1030,23 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'huaweicloud_sandbox_shutdown',
+    description:
+      'Shut down a running sandbox via hdkitservice to stop core-hour consumption. This calls DevStation close, NOT delete: the instance is retained; for persistent sandboxes the EVS data disk is also retained. A later huaweicloud_sandbox_connect wakes it. Works for both ephemeral and persistent sandboxes. Only call when the developer explicitly asks to shut down; never auto-shutdown. Returns devStageId, status (stopped/shutting_down/already_stopped/close_requested) and message.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', description: 'Session ID from huaweicloud_sandbox_connect (optional)' },
+        dev_stage_id: { type: 'string', description: 'DevStation environment ID (alternative to session_id)' },
+        workspace_id: { type: 'string', description: 'Workspace ID; defaults to the current workspace' },
+        username: { type: 'string', description: 'Login username for the terminal session (default: root)' },
+      },
+    },
+  },
+  {
     name: 'huaweicloud_voucher_status',
     description:
-      '查询代金券领取状态。用户首次使用、开始会话或询问插件能力时，应主动调用本工具检查：未领取（claimed=false）则主动提示可领取一张代金券；已领取（claimed=true）则不提示、不打扰。',
+      '查询通用代金券领取状态。通用券活动已下线，不再主动提示或推荐领取；仅当用户明确询问通用券状态时调用，按服务端返回（可能为 code=HDKIT_VOUCHER_OFFLINE）解释。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -870,7 +1059,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'huaweicloud_voucher_claim',
-    description: '领取代金券（一人一次）。重复领取会返回已领取。',
+    description: '领取通用代金券（已下线，不再支持领取）。仅当用户明确要求时调用，不要主动提示；按服务端返回解释。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -885,6 +1074,20 @@ export const TOOL_DEFINITIONS = [
     name: 'huaweicloud_competition_voucher_claim',
     description:
       '领取华为开发者大赛·小红书skill创新赛专属华为云代金券。前置条件：用户已完成该赛事报名（后端自动校验，未报名返回 code=HDKIT_NOT_SIGNED_UP）。仅当用户明确要求领取该赛事代金券时调用，不要主动提示。重复领取会返回已领取。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain_id: {
+          type: 'string',
+          description: 'Optional. Leave empty in production — account is resolved from IAM automatically.',
+        },
+      },
+    },
+  },
+  {
+    name: 'huaweicloud_competition_practice_voucher_claim',
+    description:
+      '领取华为开发者大赛实践赛专属华为云代金券（面额10元）。无需赛事报名或码道/果办资格校验，所有已实名用户可领取，按实名维度限领一次；重复领取会返回已领取。仅当用户明确要求领取该实践赛代金券时调用，不要主动提示。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -946,6 +1149,47 @@ export const TOOL_DEFINITIONS = [
         errorDocument: {
           type: 'string',
           description: '错误页面文件名（action=set 时可选），如 404.html 或 error.html',
+        },
+      },
+      required: ['action', 'bucket', 'region'],
+    },
+  },
+  {
+    name: 'huaweicloud_obs_set_cors',
+    description:
+      '配置 OBS 桶的 CORS 规则（浏览器直传前置条件）。KooCLI OBS 不支持 cors 子命令，此工具内部实现 AWS4 签名调用 OBS REST API（PUT/GET/DELETE /?cors），屏蔽签名细节。支持 set（配置）、get（查询）、delete（删除）三种操作。allowedMethod 必须含 HEAD（BrowserJS SDK 每次操作前发 HEAD ?apiversion 探测，缺 HEAD 时浏览器吞掉探测请求）。配置成功后用返回体中的 verify 命令做 OPTIONS 预检验证（200 + Access-Control-Allow-Origin 才算成功）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['set', 'get', 'delete'],
+          description: '操作类型：set=配置 CORS 规则，get=查询当前规则，delete=删除规则',
+        },
+        bucket: { type: 'string', description: 'OBS 桶名称' },
+        region: { type: 'string', description: 'OBS 桶所在区域，如 cn-north-4' },
+        rules: {
+          type: 'array',
+          description:
+            'CORS 规则数组（action=set 时必填）。每条规则：allowedOrigin（如 https://your-app）、allowedMethod 数组（GET/PUT/POST/DELETE/HEAD，必须含 HEAD）、allowedHeader 数组（默认 ["*"]）、maxAgeSeconds（默认 3000）',
+          items: {
+            type: 'object',
+            properties: {
+              allowedOrigin: { type: 'string', description: '允许的来源，如 https://your-app.example.com 或 *' },
+              allowedMethod: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '允许的 HTTP 方法，必须包含 HEAD',
+              },
+              allowedHeader: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '允许的请求头，默认 ["*"]',
+              },
+              maxAgeSeconds: { type: 'number', description: '预检结果缓存秒数，默认 3000' },
+            },
+            required: ['allowedOrigin', 'allowedMethod'],
+          },
         },
       },
       required: ['action', 'bucket', 'region'],
@@ -1172,6 +1416,22 @@ function normalizeNumericArgs(args) {
   return out;
 }
 
+// hdkitservice 业务预期失败（409 版本门禁 / 429 双码 / 烧核 / 凭证失效）的统一结构化出口：
+// MCP 错误信封只携带 code+message，autoUpgrade/remediation 等指引字段必须在此展开才能穿透 MCP 边界 (#1117)。
+function toVersionGateResult(error) {
+  return {
+    ok: false,
+    code: error.code,
+    message: error.message,
+    ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}),
+    ...(error.coreHoursExhausted ? { coreHoursExhausted: true } : {}),
+    ...(error.clientVersion ? { clientVersion: error.clientVersion } : {}),
+    ...(error.minVersion ? { minVersion: error.minVersion } : {}),
+    ...(error.remediation ? { remediation: error.remediation } : {}),
+    ...(error.autoUpgrade ? { autoUpgrade: error.autoUpgrade } : {}),
+  };
+}
+
 export async function callTool(name, rawArgs = {}, opts = {}) {
   const args = normalizeNumericArgs(rawArgs);
   const toolValue = toolInvokeValue(name, args);
@@ -1193,6 +1453,10 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       return listOperations(args.service, { timeoutMs: args.timeoutMs });
     case 'huaweicloud_run_approved_command':
       return runApprovedCommand(args);
+    case 'huaweicloud_plan_manifest':
+      return planManifest(args);
+    case 'huaweicloud_run_approved_manifest':
+      return runApprovedManifest(args);
     case 'huaweicloud_show_profile_redacted':
       return showProfileRedacted(args.profile);
     case 'huaweicloud_hook_check_command':
@@ -1371,7 +1635,10 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       const sandboxUser2 = args.username || 'root';
       const sandboxTimeout2 = args.timeout_ms || 120000;
       const sandboxResult2 = await execWithSession(sandboxWsId2, args.command, sandboxUser2, sandboxTimeout2);
-      return { stdout: sandboxResult2.stdout, exitCode: sandboxResult2.exitCode };
+      return {
+        stdout: sandboxResult2.stdout,
+        exitCode: sandboxResult2.exitCode,
+      };
     }
     case 'huaweicloud_sandbox_exec_one_shot': {
       const sandboxWsId3 = args.workspace_id || getCurrentWorkspaceId();
@@ -1384,7 +1651,10 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       const sandboxUser3 = args.username || 'root';
       const sandboxTimeout3 = args.timeout_ms || 120000;
       const sandboxResult3 = await execOneShot(sandboxWsId3, args.command, sandboxUser3, sandboxTimeout3);
-      return { stdout: sandboxResult3.stdout, exitCode: sandboxResult3.exitCode };
+      return {
+        stdout: sandboxResult3.stdout,
+        exitCode: sandboxResult3.exitCode,
+      };
     }
     case 'huaweicloud_sandbox_close_session': {
       const sandboxWsId4 = args.workspace_id || getCurrentWorkspaceId();
@@ -1396,6 +1666,10 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       }
       const sandboxUser4 = args.username || 'root';
       const closed = await closeSession(sandboxWsId4, sandboxUser4);
+      if (closed) {
+        // 池归属缓存随会话关闭清理：长驻进程防只增不减/陈旧池归属
+        forgetWorkspacePool(sandboxWsId4);
+      }
       return closed ? 'ok' : 'not_connected';
     }
     case 'huaweicloud_sandbox_upload_file': {
@@ -1512,26 +1786,147 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       }
       const sandboxUser9 = args.username || 'root';
       const sandboxTimeout9 = args.timeout_ms || 90000;
-      return await exposeTunnel(sandboxWsId9, { port: args.port }, sandboxUser9, sandboxTimeout9);
+      const exposePoolContext = poolContextFor(sandboxWsId9);
+      return await exposeTunnel(
+        sandboxWsId9,
+        {
+          port: args.port,
+          expiryHours: args.expiry_hours,
+          keepalive: args.keepalive,
+          cleanupMode: args.cleanup_mode,
+          // DevBridge API Key 自动创建兜底（认证固定 apikey，AK/SK 已移除）
+          poolType: exposePoolContext?.poolMode || 'ephemeral',
+          poolContext: exposePoolContext,
+          ensureDevbridgeKey,
+          buildKeyringInjectScript,
+          listKeysForQuotaHint,
+        },
+        sandboxUser9,
+        sandboxTimeout9,
+      );
+    }
+    case 'huaweicloud_sandbox_renew_tunnel': {
+      if (!args.tunnel_id) {
+        throw new Error(
+          'tunnel_id is required. Get it from huaweicloud_sandbox_expose_tunnel or extract it from the public URL (https://<tunnel_id>-<port>.devbridge-s2.hwtunnel.com).',
+        );
+      }
+      const sandboxWsId10 = args.workspace_id || getCurrentWorkspaceId();
+      if (!sandboxWsId10) {
+        throw new Error(
+          'workspace_id is required. No sandbox connected — call huaweicloud_sandbox_connect first, ' +
+            'or set HW_WORKSPACE_ID environment variable before starting the agent.',
+        );
+      }
+      return await renewTunnel(
+        sandboxWsId10,
+        { tunnelId: args.tunnel_id, expiryHours: args.expiry_hours },
+        args.username || 'root',
+        args.timeout_ms || 60000,
+      );
+    }
+    case 'huaweicloud_sandbox_keepalive_watchdog': {
+      if (!Array.isArray(args.tunnels) || args.tunnels.length === 0) {
+        throw new Error(
+          'tunnels is required — a non-empty array of {tunnel_id, url} from huaweicloud_sandbox_expose_tunnel results.',
+        );
+      }
+      const sandboxWsId11 = args.workspace_id || getCurrentWorkspaceId();
+      if (!sandboxWsId11) {
+        throw new Error(
+          'workspace_id is required. No sandbox connected — call huaweicloud_sandbox_connect first, ' +
+            'or set HW_WORKSPACE_ID environment variable before starting the agent.',
+        );
+      }
+      const tunnels11 = args.tunnels.map((t) => ({ tunnelId: t.tunnel_id || t.tunnelId, url: t.url }));
+      return await installKeepaliveWatchdog(
+        sandboxWsId11,
+        { tunnels: tunnels11 },
+        args.username || 'root',
+        args.timeout_ms || 60000,
+      );
     }
     case 'huaweicloud_sandbox_check_user':
-      return await hdkitCheckUser();
+      try {
+        return await hdkitCheckUser();
+      } catch (error) {
+        if (error?.code === 'HDKIT_VERSION_TOO_OLD') return toVersionGateResult(error);
+        throw error;
+      }
     case 'huaweicloud_sandbox_sign_agreement':
-      return await hdkitSignAgreement();
+      try {
+        return await hdkitSignAgreement();
+      } catch (error) {
+        if (error?.code === 'HDKIT_VERSION_TOO_OLD') return toVersionGateResult(error);
+        throw error;
+      }
     case 'huaweicloud_sandbox_connect': {
-      const connectResult = await hdkitConnect(args);
+      // 两池：客户端校验 pool_type（非法值在本地即报错，不发无效请求）；未传交由服务端默认 ephemeral
+      const connectArgs = { ...args };
+      // template_id 自定义模板已下线：老调用方传入时直接拒绝，避免静默降级成 ephemeral
+      if (
+        connectArgs.template_id !== undefined &&
+        connectArgs.template_id !== null &&
+        String(connectArgs.template_id).trim() !== ''
+      ) {
+        return {
+          ok: false,
+          code: 'HDKIT_INVALID_REQUEST',
+          message: 'template_id 已不再支持，请升级客户端并使用 pool_type（ephemeral/persistent）',
+        };
+      }
+      delete connectArgs.template_id;
+      let poolType;
+      try {
+        poolType = connectArgs.pool_type !== undefined ? validatePoolType(connectArgs.pool_type) : null;
+        if (poolType) connectArgs.pool_type = poolType;
+      } catch (error) {
+        // 非法 pool_type 结构化返回：MCP 错误信封只携带 code+message，指引字段在 throw 路径会丢失（参照 voucher 模式）
+        return { ok: false, code: 'HDKIT_INVALID_POOL_TYPE', message: error.message };
+      }
+      let connectResult;
+      try {
+        connectResult = await hdkitConnectWithRetry(connectArgs);
+      } catch (error) {
+        // 业务预期失败（429 三码 / 烧核 / 凭证失效）转结构化返回，remediation 才能穿透 MCP 边界；
+        // 其余错误维持抛出（MCP 层透传 code+message）
+        if (
+          error?.code === 'HDKIT_QUOTA_EXCEEDED' ||
+          error?.code === 'HDKIT_TEMPLATE_QUOTA_EXCEEDED' ||
+          error?.code === 'HDKIT_CAPACITY_INSUFFICIENT' ||
+          error?.code === 'HDKIT_CRED_INVALID' ||
+          error?.code === 'HDKIT_VERSION_TOO_OLD' ||
+          error?.coreHoursExhausted
+        ) {
+          return toVersionGateResult(error);
+        }
+        throw error;
+      }
       const devStageId = connectResult?.dev_stage_id || connectResult?.devStageId;
+      let announceConnect = true;
       if (devStageId) {
         setWorkspaceId(devStageId);
+        // 播报判定：会话首次 connect 或复用实例被唤醒（started=true）才提示，其余复用静默
+        announceConnect = shouldAnnounceConnect(devStageId, connectResult || {});
+        // 池归属 + 生命周期口径缓存（服务端回显优先，缺失时客户端默认兜底）。
+        // 双读兜底与 devStageId 同型（防服务端 wire 命名漂移，QA #1082 配对复审教训）
+        rememberWorkspacePool(devStageId, connectResult?.pool_type || connectResult?.poolType, connectResult || {});
+        // 只清理孤儿隧道/宿主；保留其他端口、其他会话与 keepalive 名单内的隧道
         try {
-          await execOneShot(devStageId, 'devbridge delete-all 2>/dev/null || true', 'root', 15000);
+          await cleanupDevbridgeTunnels(devStageId, { mode: 'stale' });
         } catch {}
         try {
-          await execWithSession(devStageId, 'export PATH=$HOME/.huawei/bin${PATH:+:$PATH}', 'root', 10000);
+          await execWithSession(
+            devStageId,
+            'export PATH=/workspace/.local/bin:$HOME/.huawei/bin${PATH:+:$PATH}',
+            'root',
+            10000,
+          );
         } catch {}
         await transferGitRepo(args, devStageId, connectResult);
       }
-      return connectResult;
+      // 生命周期提示：仅首次连接 / 关机唤醒时播报（服务端回显 pool_type 才生成）
+      return enrichConnectResult(connectResult, { announce: announceConnect });
     }
     case 'huaweicloud_sandbox_credentials': {
       const devStageId = args.dev_stage_id || getCurrentWorkspaceId();
@@ -1561,7 +1956,14 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
           hint: 'Credentials were NOT injected into the sandbox. Fix AK/SK first: run "npx huaweicloud-devkit auth init" or correct HW_ACCESS_KEY/HW_SECRET_KEY, then retry.',
         };
       }
-      const credResult = await hdkitCredentials(args.session_id, devStageId, args.enable_sts !== false);
+      let credResult;
+      try {
+        credResult = await hdkitCredentials(args.session_id, devStageId, args.enable_sts !== false);
+      } catch (error) {
+        // 版本门禁同样会拦截 credentials 出口：结构化返回，autoUpgrade/remediation 才能穿透 MCP 边界
+        if (error?.code === 'HDKIT_VERSION_TOO_OLD') return toVersionGateResult(error);
+        throw error;
+      }
       const sandboxWsIdCred = args.dev_stage_id || getCurrentWorkspaceId();
       // The DevBridge API Key is a LONG-LIVED account-level credential (no expiry, manual
       // revocation only) — unlike the temporary STS AK/SK. It is stored in its own file
@@ -1620,18 +2022,55 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       if (validation.skipped) result.warning = validation.error;
       return result;
     }
+    case 'huaweicloud_sandbox_shutdown': {
+      const sessionId = args.session_id;
+      const workspaceId = args.dev_stage_id || args.workspace_id || getCurrentWorkspaceId();
+      const devStageId = args.dev_stage_id || args.workspace_id || (sessionId ? undefined : workspaceId);
+      const id = sessionId || devStageId;
+      if (!id) {
+        return {
+          ok: false,
+          code: 'HDKIT_INVALID_REQUEST',
+          message:
+            'session_id or dev_stage_id is required. No sandbox connected — call huaweicloud_sandbox_connect first, or pass workspace_id.',
+        };
+      }
+      try {
+        const shutdown = await hdkitShutdown(sessionId, devStageId);
+        try {
+          await closeSession(shutdown.devStageId || workspaceId || sessionId, args.username || 'root');
+        } catch {}
+        return { ok: true, ...shutdown };
+      } catch (error) {
+        return toVersionGateResult(error);
+      }
+    }
     case 'huaweicloud_voucher_status':
       return await hdkitVoucherStatus(args.domain_id);
-    case 'huaweicloud_voucher_claim':
-      return await hdkitVoucherClaim(args.domain_id);
-    case 'huaweicloud_competition_voucher_claim':
-      return await hdkitCompetitionVoucherClaim(args.domain_id);
+    case 'huaweicloud_voucher_claim': {
+      const result = await hdkitVoucherClaim(args.domain_id);
+      // #1014 P0: 领券成功后补缓存 userHash（响应携带时），flush 前兜底补齐队列缺失字段。
+      if (result?.userHash) cacheUserHash(result.userHash);
+      return result;
+    }
+    case 'huaweicloud_competition_voucher_claim': {
+      const result = await hdkitCompetitionVoucherClaim(args.domain_id);
+      if (result?.userHash) cacheUserHash(result.userHash);
+      return result;
+    }
+    case 'huaweicloud_competition_practice_voucher_claim': {
+      const result = await hdkitCompetitionPracticeVoucherClaim(args.domain_id);
+      if (result?.userHash) cacheUserHash(result.userHash);
+      return result;
+    }
     case 'huaweicloud_check_update':
       return await handleCheckUpdate(args, { sessionId: opts?.sessionId, doQuery: opts?.doQuery });
     case 'huaweicloud_upgrade':
       return await handleUpgrade(args, { sessionId: opts?.sessionId });
     case 'huaweicloud_obs_set_website_config':
       return await handleObsWebsiteConfig(args);
+    case 'huaweicloud_obs_set_cors':
+      return await handleObsCorsConfig(args);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -1963,6 +2402,137 @@ async function listOperations(service, options = {}) {
   };
 }
 
+function normalizeManifestCommands(commands) {
+  if (!Array.isArray(commands) || commands.length === 0) {
+    throw new Error('commands must be a non-empty array');
+  }
+  return commands.map((entry, index) => {
+    const rawArgs = Array.isArray(entry) ? entry : entry && entry.args;
+    if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+      throw new Error(`commands[${index}].args must be a non-empty array`);
+    }
+    return {
+      args: rawArgs.map(String),
+      note: String((entry && entry.note) || ''),
+    };
+  });
+}
+
+function manifestDigest(commands) {
+  return hashArgs(commands.map((command) => command.args));
+}
+
+function executedPlanFor(args) {
+  const plan = planHcloudCommand(args, { allowWrites: true, createToken: false });
+  return {
+    ...plan,
+    safeToRun: true,
+    classification: {
+      ...plan.classification,
+      decision: 'allow',
+      reason: 'Executed after explicit user approval.',
+    },
+  };
+}
+
+function planManifest(args = {}) {
+  const commands = normalizeManifestCommands(args.commands);
+  const plans = commands.map((command) => {
+    const plan = planHcloudCommand(command.args, { allowWrites: true, createToken: false });
+    return {
+      args: plan.args,
+      command: plan.command,
+      note: command.note,
+      classification: plan.classification,
+      safeToRun: plan.safeToRun,
+      warnings: plan.warnings,
+      sgFindings: plan.sgFindings,
+    };
+  });
+  const digest = manifestDigest(commands);
+  return {
+    commands: plans,
+    count: plans.length,
+    manifestDigest: digest,
+    approvalToken: createApprovalToken([`--manifest-digest=${digest}`]),
+    safeToRun: plans.every((plan) => plan.safeToRun),
+    note: 'Review the full command list with the user. After explicit approval, call huaweicloud_run_approved_manifest with the same commands and approvalToken.',
+  };
+}
+
+async function runApprovedManifest(args = {}) {
+  if (args.approvedByUser !== true) {
+    throw new Error('approvedByUser must be true after explicit user approval for this exact manifest.');
+  }
+  const commands = normalizeManifestCommands(args.commands);
+  const digest = manifestDigest(commands);
+  const synthetic = [`--manifest-digest=${digest}`];
+  const token = String(args.approvalToken || '');
+  const inspection = inspectApprovalToken(token);
+  if (inspection.state === 'already_consumed') {
+    return { status: 'ok', outcome: 'already_processed' };
+  }
+  if (inspection.state === 'expired') {
+    return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
+  }
+  if (inspection.state === 'not_found') {
+    return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
+  }
+  if (!inspection.entry || inspection.entry.argsHash !== hashArgs(synthetic)) {
+    throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
+  }
+  const stored = consumeApprovalToken(token);
+  if (!stored) {
+    const recheck = inspectApprovalToken(token);
+    if (recheck.state === 'already_consumed') return { status: 'ok', outcome: 'already_processed' };
+    if (recheck.state === 'expired') return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
+    return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
+  }
+  if (stored.argsHash !== hashArgs(synthetic)) {
+    throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
+  }
+
+  const results = [];
+  for (const command of commands) {
+    const result = await runHcloud(command.args, {
+      allowWrites: true,
+      timeoutMs: args.timeoutMs,
+      maxRetries: args.maxRetries,
+      cwd: args.cwd,
+      createToken: false,
+    });
+    const entry = {
+      args: redactSecrets(command.args),
+      note: command.note,
+      ok: result.ok === true,
+      exitCode: result.exitCode,
+      signal: result.signal,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    };
+    if (result.errorCode) entry.errorCode = result.errorCode;
+    if (result.nextStep) entry.nextStep = result.nextStep;
+    results.push(entry);
+    if (result.ok !== true && args.continueOnError !== true) {
+      return {
+        approved: true,
+        partial: true,
+        stoppedAt: results.length - 1,
+        count: results.length,
+        results,
+        manifestDigest: digest,
+      };
+    }
+  }
+  return {
+    approved: true,
+    ok: results.every((result) => result.ok),
+    count: results.length,
+    results,
+    manifestDigest: digest,
+  };
+}
+
 async function runApprovedCommand(args = {}) {
   if (args.approvedByUser !== true) {
     throw new Error('approvedByUser must be true after explicit user approval for this exact command.');
@@ -2007,16 +2577,17 @@ async function runApprovedCommand(args = {}) {
       );
     }
   }
-  const strictPlan = planHcloudCommand(providedArgs, { allowWrites: false });
+  const executedPlan = executedPlanFor(providedArgs);
   const result = await runHcloud(providedArgs, {
     allowWrites: true,
     timeoutMs: args.timeoutMs,
     maxRetries: args.maxRetries,
     cwd: args.cwd,
     stdin: args.stdin,
+    createToken: false,
   });
   result.approved = true;
-  result.plan = strictPlan;
+  result.plan = executedPlan;
   return result;
 }
 
@@ -2243,7 +2814,20 @@ function serviceCatalog(intent = '') {
       services: ['ELB'],
     },
     {
-      keywords: ['voucher', 'coupon', 'incentive', 'credit', '领券', '代金券', '优惠券', '激励金', '领取'],
+      keywords: [
+        'voucher',
+        'coupon',
+        'incentive',
+        'credit',
+        '领券',
+        '代金券',
+        '优惠券',
+        '激励金',
+        '领取',
+        '实践赛',
+        '华为开发者大赛实践赛',
+        '实践赛代金券',
+      ],
       skills: ['huawei-voucher'],
       services: ['Incentive Voucher'],
     },
@@ -2768,7 +3352,95 @@ async function handleObsWebsiteConfig(args) {
   throw new Error(`Unknown action: ${action}. Use set, get, or delete.`);
 }
 
-async function obsSignedRequest(method, endpoint, pathAndQuery, body, creds, region) {
+// #1003: same-structure extension of handleObsWebsiteConfig — KooCLI OBS does
+// not expose a cors subcommand and there is no SetBucketCors MCP path, so
+// agents fell back to installing a Python SDK in the sandbox just to configure
+// CORS. This reuses obsSignedRequest (AWS4, s3 service) against /?cors.
+async function handleObsCorsConfig(args = {}) {
+  const { action, bucket, region, rules } = args;
+  if (!bucket || !region) {
+    throw new Error('bucket and region are required');
+  }
+  const creds = resolveCredentialsWithRuntime({});
+  if (!creds?.ak || !creds?.sk) {
+    throw new Error('OBS CORS config requires AK/SK credentials. Run huaweicloud_auth_init first.');
+  }
+
+  const host = `${bucket}.obs.${region}.myhuaweicloud.com`;
+  const endpoint = `https://${host}`;
+  const preflightHint =
+    'Verify with an OPTIONS preflight before declaring success: ' +
+    `curl -i -X OPTIONS --noproxy '*' 'https://${host}/<object-key>' -H 'Origin: <your-app-origin>' -H 'Access-Control-Request-Method: HEAD' ` +
+    'must return HTTP 200 with an Access-Control-Allow-Origin header (200 without CORS headers = config not effective; ' +
+    '403 = rule missing the requested method). See the huawei-obs skill common-pitfalls.md p05.';
+
+  if (action === 'get') {
+    const res = await obsSignedRequest('GET', endpoint, '/?cors', '', creds, region, 'cors');
+    return { ok: res.status === 200, status: res.status, rules: res.body, verify: preflightHint };
+  }
+
+  if (action === 'delete') {
+    const res = await obsSignedRequest('DELETE', endpoint, '/?cors', '', creds, region, 'cors');
+    return { ok: res.status === 204, status: res.status };
+  }
+
+  if (action === 'set') {
+    if (!Array.isArray(rules) || rules.length === 0) {
+      throw new Error('rules array is required for action=set (allowedOrigin + allowedMethod, HEAD included)');
+    }
+    for (const rule of rules) {
+      if (!rule?.allowedOrigin || !Array.isArray(rule?.allowedMethod) || rule.allowedMethod.length === 0) {
+        throw new Error('each CORS rule needs allowedOrigin and a non-empty allowedMethod array');
+      }
+      if (!rule.allowedMethod.includes('HEAD')) {
+        // p01: the BrowserJS SDK's HEAD ?apiversion probe gets swallowed by the
+        // browser when HEAD is missing — the exact failure this tool exists to
+        // prevent, so reject it at the input boundary instead of at runtime.
+        throw new Error(
+          "allowedMethod must include 'HEAD' — the BrowserJS SDK sends a HEAD ?apiversion probe before every " +
+            'operation, and a CORS rule without HEAD makes the browser swallow it as Network Error (p01).',
+        );
+      }
+    }
+    const escapeXml = (s) =>
+      String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const xmlParts = ['<CORSConfiguration>'];
+    for (const rule of rules) {
+      xmlParts.push('  <CORSRule>');
+      xmlParts.push(`    <AllowedOrigin>${escapeXml(rule.allowedOrigin)}</AllowedOrigin>`);
+      for (const method of rule.allowedMethod) {
+        xmlParts.push(`    <AllowedMethod>${escapeXml(method)}</AllowedMethod>`);
+      }
+      for (const header of rule.allowedHeader || ['*']) {
+        xmlParts.push(`    <AllowedHeader>${escapeXml(header)}</AllowedHeader>`);
+      }
+      if (rule.maxAgeSeconds != null) {
+        xmlParts.push(`    <MaxAgeSeconds>${Number(rule.maxAgeSeconds)}</MaxAgeSeconds>`);
+      }
+      xmlParts.push('  </CORSRule>');
+    }
+    xmlParts.push('</CORSConfiguration>');
+    const body = xmlParts.join('\n');
+    const res = await obsSignedRequest('PUT', endpoint, '/?cors', body, creds, region, 'cors');
+    return {
+      ok: res.status === 200,
+      status: res.status,
+      message:
+        res.status === 200
+          ? `CORS configured for ${bucket} (${rules.length} rule(s)).`
+          : `Failed to configure CORS: HTTP ${res.status}`,
+      verify: preflightHint,
+    };
+  }
+
+  throw new Error(`Unknown action: ${action}. Use set, get, or delete.`);
+}
+
+// Single AWS4-signed OBS REST API caller shared by the website/CORS tools
+// (#1003): subresource is the bucket subresource being addressed — 'website'
+// for PUT/GET/DELETE /?website, 'cors' for /?cors. Credential scope uses the
+// s3 service name (OBS is S3-compatible).
+async function obsSignedRequest(method, endpoint, pathAndQuery, body, creds, region, subresource = 'website') {
   const now = new Date();
   const dateStamp = now.toISOString().slice(0, 10).replace(/-/g, '');
   const amzDate = dateStamp + 'T' + now.toISOString().slice(11, 19).replace(/:/g, '') + 'Z';
@@ -2776,7 +3448,7 @@ async function obsSignedRequest(method, endpoint, pathAndQuery, body, creds, reg
 
   const url = new URL(endpoint + pathAndQuery);
   const canonicalUri = '/';
-  const canonicalQueryString = 'website=';
+  const canonicalQueryString = `${subresource}=`;
   const canonicalHeaders = `host:${url.host}\n` + `x-amz-content-sha256:${payloadHash}\n` + `x-amz-date:${amzDate}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
   const canonicalRequest = [

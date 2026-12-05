@@ -10,6 +10,10 @@ const selfPath = (() => {
   }
 })();
 
+/**
+ * #1040: 安装位置段——仅用于遥测的独立安装位置字段（telemetry 事件 installSegment），
+ * 不进入 agent 名/harness；AGENTS 白名单与 matchAgent 规则不受安装位置影响。
+ */
 export function installSegment() {
   const parts = selfPath.split('/').filter(Boolean);
   const srcIdx = parts.lastIndexOf('src');
@@ -28,6 +32,13 @@ export const AGENTS = [
     version: { type: 'codearts' },
   },
   {
+    id: 'codearts-web',
+    pathPatterns: null,
+    envVars: ['CODEARTS_WEB'],
+    clientNames: ['codearts-web'],
+    version: null,
+  },
+  {
     id: 'opencode',
     pathPatterns: ['/.config/opencode/'],
     envVars: ['OPENCODE_SESSION_ID', 'OPENCODE_CONFIG_PATH'],
@@ -44,6 +55,13 @@ export const AGENTS = [
     pathPatterns: null,
     envVars: ['CODEX_SESSION_ID', 'CODEX_CLI_VERSION', 'CODEX_SANDBOX', 'CODEX_THREAD_ID'],
     clientNames: ['codex-mcp-client'],
+    version: null,
+  },
+  {
+    id: 'codearts-work-npx',
+    pathPatterns: ['/roaming/codearts/npm-cache/'],
+    envVars: ['AGENT_KERNEL_HOME', 'CODEAGENT_ENV'],
+    clientVersion: '1.8.0',
     version: null,
   },
   {
@@ -166,6 +184,7 @@ export const AGENTS = [
 ];
 
 export function matchAgent(agent, clientInfo = {}) {
+  if (agent.clientVersion && String(clientInfo.version || '') !== agent.clientVersion) return false;
   if (agent.pathPatterns && agent.pathPatterns.some((p) => selfPath.includes(p))) return true;
   if (agent.envVars && agent.envVars.some((v) => process.env[v])) return true;
   const name = clientInfo.name;

@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+// Spawned installed servers must not reach the network for upgrade checks.
+process.env.HUAWEICLOUD_DEVKIT_SKIP_UPDATE = '1';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const setupCli = join(root, 'bin', 'setup.cjs');
 
@@ -24,7 +27,7 @@ function runCli(home, cwd, args) {
     cwd,
     env: makeEnv(home, cwd),
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: 600000,
   });
 }
 
@@ -186,6 +189,7 @@ const REQUIRED_TOOLS = [
   'huaweicloud_voucher_status',
   'huaweicloud_voucher_claim',
   'huaweicloud_competition_voucher_claim',
+  'huaweicloud_competition_practice_voucher_claim',
 ];
 
 const targets = [

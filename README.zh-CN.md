@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml/badge.svg)](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/huaweicloud-devkit)](https://www.npmjs.com/package/huaweicloud-devkit)
-[![Beta](https://img.shields.io/badge/beta-v1.1.10-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
+[![Beta](https://img.shields.io/badge/beta-v1.1.19-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
 
 **中文 | [English](README.md)**
 
@@ -14,7 +14,7 @@
 
 ## 前置条件
 
-- Node.js >= 22
+- Node.js >= 22.19（Node 23 请使用 23.4+）
 
 > **国内用户**：使用默认 npm 镜像时可能遇到下载缓慢或连接失败的问题，建议配置华为云 npm 镜像：
 >
@@ -295,6 +295,25 @@ npx --yes huaweicloud-devkit-mcp --transport remote
 
 > 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器不内置鉴权，请勿匿名暴露到公网。
 
+### 服务器模式（systemd，Linux）
+
+以一对加固的 systemd 服务运行 MCP server：专用 OS 用户 + 自动生成的鉴权密码，适合无人值守/运维环境。
+
+```bash
+sudo npx --yes huaweicloud-devkit install-server            # 默认：/opt/kunpeng，业务端口 8088，工具端口 7088，用户 devkit
+sudo npx --yes huaweicloud-devkit install-server --install-path /opt/kunpeng --port 8088 --tool-port 7088 --user devkit
+sudo npx --yes huaweicloud-devkit uninstall-server          # 追加 --remove-user 可删除服务用户
+```
+
+它会创建：
+
+- 专用系统用户（默认 `devkit`，nologin shell），两个服务均以该用户运行
+- `huaweicloud-devkit.service`（业务端口，默认 8088）与 `huaweicloud-devkit-tool.service`（工具端口，默认 7088）
+- 自动生成的鉴权密码 `<install-path>/devkit/server/.auth-password`（0600，属主为服务用户）；所有 RPC 需携带 `Authorization: Bearer <密码>` 或 `x-devkit-password: <密码>` —— `GET /health` 保持开放供探活
+- 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22+ 时自动下载）
+- 幂等可重跑；追加 `--rotate-password` 可重新生成密码
+- 重跑或轮换密码会使两个服务各重启一次（短暂停机窗口）；重启完成后旧密码立即失效
+
 ### 安装 KooCLI
 
 ```bash
@@ -340,6 +359,18 @@ npx --yes huaweicloud-devkit@latest update --target all
 ```
 
 `update` 是增量更新——只刷新已安装的文件，不动配置文件。请务必保留 `@latest`，确保 npm 获取最新版本而非本地缓存的旧版本。
+
+### 自动升级
+
+插件默认在后台自动安装升级，不弹确认框：
+
+- 会话启动时拉取 `HDKITSERVICE_ENDPOINT/upgrade/policy`；若服务端启用最低版本且当前版本低于该值，立即升级（跳过冷却）。
+- 普通新版本需在 npm 发布满 24 小时，才会在之后的会话启动时自动安装。
+- 任意 hdkitservice 接口返回 `409 HDKIT_VERSION_TOO_OLD` 时立即触发升级。
+- 自动升级只作用于 `update` 命令会重写的目录（各 Agent 插件目录，如 `~/.config/opencode/huaweicloud-plugins`）。插件市场/缓存类安装（Claude Code、Codex CLI 插件缓存）与解包目录不在范围内，409 响应会直接给出对应的手动升级指引。
+- 安装完成后必须重启会话；当前会话仍运行旧代码，并继续被版本门禁拦截。
+- 升级前备份运行目录的 `src/`、`package.json` 与全部版本 manifest；校验失败自动整体恢复。
+- 内部保护：`HUAWEICLOUD_DEVKIT_SKIP_UPDATE=1`、CI 环境、git 仓库开发态会自动跳过。
 
 ### 配置代理
 
