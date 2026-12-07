@@ -94,6 +94,7 @@ import { dirname, join } from 'node:path';
 
 import { devkitStateBase } from './lib/state-dir.ts';
 import { withDepLock } from './dep/receipts.ts';
+import { sleepSync } from './payload-utils.ts';
 import type { ConsentDeliveryOutcome, ConsentEvent, ConsentEvidence } from './approval-types.ts';
 
 function ledgerFilePath(): string {
@@ -1666,6 +1667,60 @@ function writeStoreArrayAtomic(tmpPath: string, batches: unknown[][]): void {
 // treat any exception from withDepLock as an acquisition failure, and lets
 // the ledger honor its contract: an internal failure degrades the audit
 // trail, never the approved call (trunk recorded no consent at all).
+
+// The transient-handle rename retry (round 27, the Windows flake fix):
+// renameSync over the store lands on Windows as MoveFileExW(REPLACE_
+// EXISTING), and a target momentarily held open by Defender/AV scanning
+// the just-written store throws EPERM/EACCES — the classic GH Windows
+// runner shape. Linux renames over an open file natively, which is why
+// every Linux leg is green while the windows legs flake 58~59/60. The
+// retry family: EPERM, EACCES, EEXIST, EBUSY (the Windows rename-error
+// family; anything else — ENOSPC, EIO — is not transient and returns
+// false immediately so the caller takes the spool degradation). AV
+// handles release in tens of milliseconds; three attempts at 50ms
+// backoff covers the observed window.
+function renameSyncRetry(from: string, to: string): boolean {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 2 || !(code === 'EPERM' || code === 'EACCES' || code === 'EEXIST' || code === 'EBUSY')) {
+        return false;
+      }
+      sleepSync(50);
+    }
+  }
+}
+
+// The concurrent-write guard's identity probe: the store's size and
+// mtime at a given moment. Two calls bracket the write section — the
+// baseline after this section's read/quarantine is complete, the re-check
+// immediately before the rename. A mismatch between the two means another
+// writer's store landed between this section's read and its rename —
+// the Windows lock-race shape (withDepLock's directory identity check
+// degrades to a no-op on some Windows filesystems, letting two writers
+// into the critical section at once; the second rename clobbers the
+// first's events — the 58~59/60 loss). O(1), no content read.
+function storeIdentity(path: string): { size: number; mtimeMs: number } | undefined {
+  try {
+    const s = statSync(path);
+    return { size: s.size, mtimeMs: s.mtimeMs };
+  } catch {
+    return undefined; // absent — the first write or post-quarantine
+  }
+}
+
+// Compare two identity probes: true when the store changed (or appeared/
+// vanished) between them — the concurrent-write signal.
+function storeChangedSince(path: string, baseline: { size: number; mtimeMs: number } | undefined): boolean {
+  const current = storeIdentity(path);
+  if (baseline === undefined && current === undefined) return false; // both absent — no concurrent write
+  if (baseline === undefined || current === undefined) return true; // appeared or vanished — someone else acted
+  return baseline.size !== current.size || baseline.mtimeMs !== current.mtimeMs;
+}
+
 function lockedAppend(events: ConsentEvent[]): void {
   try {
     const path = ledgerFilePath();
@@ -1700,13 +1755,53 @@ function lockedAppend(events: ConsentEvent[]): void {
     // floor keeps the r14 durability guarantee (no source the reader can
     // see is invisible to the floor) at zero whole-file string reads.
     assignSeqsLocked(events, existing, spool.events, spool.folded);
+    // Round 28 (the Windows lock-race guard): the store's identity at the
+    // moment this section's read/quarantine is complete. The rename below
+    // is the LAST point this append can detect a rival store landing in
+    // the read-to-rename window — a mismatch means withDepLock failed to
+    // serialize (the Windows no-op identity check) and a rival's rename is
+    // already on disk. Proceeding would clobber the rival's events with
+    // this stale-read version — the exact 58~59/60 loss — so the guard
+    // degrades to spool instead. On a working lock (Linux, healthy
+    // Windows) no rival can write inside the hold and the probe always
+    // reads identical — zero behavioral change, one O(1) statSync.
+    const writeBaseline = storeIdentity(path);
     try {
       mkdirSync(dirname(path), { recursive: true });
       const tmp = `${path}.${process.pid}.tmp`;
       // Round 21, finding 1: the streamed per-element write (bounded
       // memory by construction) — see writeStoreArrayAtomic above.
       writeStoreArrayAtomic(tmp, [existing, spool.events, events]);
-      renameSync(tmp, path);
+      // Round 28: a concurrent writer's store landed between the read
+      // and this rename — the lock failed to serialize. This append's
+      // version is built on a stale read and would erase the rival's
+      // events: degrade to spool (seqs are assignment-side, already
+      // complete inside this hold) and let the next compaction merge.
+      if (storeChangedSince(path, writeBaseline)) {
+        try {
+          rmSync(tmp);
+        } catch {
+          // the orphan tmp is harmless — the next writer overwrites it
+        }
+        spoolAppend(events);
+        return; // the taken files stay for the next compaction either way
+      }
+      // Round 27 (the Windows flake fix): the rename over the store is
+      // retried on the transient-handle family (AV/Defender scanning the
+      // just-written target) before this append degrades — see
+      // renameSyncRetry above for the family and the backoff rationale.
+      if (!renameSyncRetry(tmp, path)) {
+        // The rename stayed refused after the retries: the seqs were
+        // assigned inside this lock's hold (assignSeqsLocked above), so
+        // spooling the events now is seq-safe — the next compaction folds
+        // them and the reader's seq order holds (the round-14 no-duplicate
+        // guarantee is assignment-side, already complete). This replaces
+        // the old bare return, which let the in-flight events evaporate
+        // while the taken spool files stayed behind — the exact
+        // 58~59/60 loss the nightly Windows leg kept flaking on.
+        spoolAppend(events);
+        return; // the taken files stay for the next compaction either way
+      }
     } catch {
       // same degradation contract as writeApprovals in approval-tokens.ts
       return; // the main write failed: keep the taken files for the next compaction
