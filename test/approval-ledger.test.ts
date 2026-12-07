@@ -18,6 +18,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
@@ -4063,3 +4064,56 @@ test(
     assert.equal(events[0]!.evidence, 'posture');
   }),
 );
+
+// ── Round 27: the Windows rename flake fix (structure pin) ──────────────
+//
+// The concurrent-writers flake (58~59/60 on windows-latest, Linux always
+// green) was root-caused to renameSync over the store failing with
+// EPERM/EACCES — the Defender/AV transient-handle class — inside
+// lockedAppend's main write section, where the old bare `return` let the
+// in-flight events evaporate while the taken spool files stayed. The fix
+// is two-sided: renameSyncRetry (3 attempts, 50ms backoff, the EPERM/
+// EACCES/EEXIST/EBUSY family only) and, on exhaustion, spoolAppend(events)
+// — the seq was already assigned inside the lock, so the spool lines are
+// seq-safe and the next compaction folds them. Linux renames over an open
+// file natively, so the behavioral reach is the Windows CI legs; this
+// structure pin keeps every platform honest that the fix stays in place.
+test('round 27 structure pin: the rename retry family and the spool fallback cannot silently regress', () => {
+  const source = readFileSync(
+    join(
+      dirname(fileURLToPath(new URL(import.meta.url))),
+      '..',
+      'plugins',
+      'huaweicloud-core',
+      'src',
+      'approval-ledger.ts',
+    ),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /function renameSyncRetry\(from: string, to: string\): boolean/,
+    'renameSyncRetry must stay a function (the AV transient-handle retry)',
+  );
+  // The retryable family: EPERM, EACCES, EEXIST, EBUSY — no more, no less.
+  const familyMatch = source.match(
+    /code === 'EPERM' \|\| code === 'EACCES' \|\| code === 'EEXIST' \|\| code === 'EBUSY'/,
+  );
+  assert.ok(familyMatch, 'the retry family must stay exactly EPERM|EACCES|EEXIST|EBUSY');
+  // The spool fallback after rename exhaustion — not a bare return.
+  assert.match(
+    source,
+    /if \(!renameSyncRetry\(tmp, path\)\) \{\s*\n\s*\/\/ The rename stayed refused[\s\S]*?spoolAppend\(events\);/,
+    'the spoolAppend(events) fallback must follow renameSyncRetry exhaustion (the anti-evaporation guarantee)',
+  );
+  // The old bare return is gone from the rename path — it may only remain
+  // in the outer catch (the non-renameable write failures).
+  const renameSection = source.match(/writeStoreArrayAtomic\(tmp[^)]*\);[\s\S]*?spool\.folded/s);
+  assert.ok(renameSection, 'the lockedAppend main write section is locatable');
+  const section = renameSection![0];
+  assert.doesNotMatch(
+    section,
+    /renameSync\(tmp, path\);\s*\n\s*\} catch/,
+    'a bare renameSync followed by catch is the pre-fix shape — the retry must wrap it',
+  );
+});
