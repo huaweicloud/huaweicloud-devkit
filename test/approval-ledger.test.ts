@@ -4078,8 +4078,12 @@ test(
 // seq-safe and the next compaction folds them. Linux renames over an open
 // file natively, so the behavioral reach is the Windows CI legs; this
 // structure pin keeps every platform honest that the fix stays in place.
-test('round 27 structure pin: the rename retry family and the spool fallback cannot silently regress', () => {
-  const source = readFileSync(
+
+// The structure pins' shared source reader: reads approval-ledger.ts from
+// the source tree (the tests below pin CODE SHAPE, not behavior — the
+// Windows-only failure modes are unreproducible on Linux CI).
+function readLedgerSource(): string {
+  return readFileSync(
     join(
       dirname(fileURLToPath(new URL(import.meta.url))),
       '..',
@@ -4090,6 +4094,10 @@ test('round 27 structure pin: the rename retry family and the spool fallback can
     ),
     'utf8',
   );
+}
+
+test('round 27 structure pin: the rename retry family and the spool fallback cannot silently regress', () => {
+  const source = readLedgerSource();
   assert.match(
     source,
     /function renameSyncRetry\(from: string, to: string\): boolean/,
@@ -4115,5 +4123,41 @@ test('round 27 structure pin: the rename retry family and the spool fallback can
     section,
     /renameSync\(tmp, path\);\s*\n\s*\} catch/,
     'a bare renameSync followed by catch is the pre-fix shape — the retry must wrap it',
+  );
+});
+
+// Round 28 structure pin: the concurrent-write guard (the lock-race
+// defense). The withDepLock directory identity check is a no-op on some
+// Windows filesystems (receipts.ts's own comment names it), so two writers
+// can enter lockedAppend simultaneously — the second rename clobbers the
+// first's events (the 58~59/60 shape). The guard brackets the write with
+// two O(1) identity probes (storeIdentity: size + mtimeMs) and degrades
+// to spoolAppend on mismatch. On a working lock the probes are identical
+// and the guard is inert — zero behavioral change on Linux.
+test('round 28 structure pin: the concurrent-write guard brackets the rename and degrades to spool', () => {
+  const source = readLedgerSource();
+  assert.match(
+    source,
+    /function storeIdentity\(path: string\): \{ size: number; mtimeMs: number \} \| undefined/,
+    'storeIdentity must stay the O(1) identity probe (size + mtimeMs)',
+  );
+  assert.match(
+    source,
+    /function storeChangedSince\(path: string, baseline/,
+    'storeChangedSince must stay the bracket comparator',
+  );
+  // The baseline must be taken inside lockedAppend, after the read and
+  // before the write — not outside the function.
+  assert.match(
+    source,
+    /const writeBaseline = storeIdentity\(path\);/,
+    'the write baseline must be captured inside lockedAppend',
+  );
+  // The guard must fire BEFORE renameSyncRetry — a mismatch degrades to
+  // spool, never clobbers the rival's landed store.
+  assert.match(
+    source,
+    /if \(storeChangedSince\(path, writeBaseline\)\) \{[\s\S]*?spoolAppend\(events\);/,
+    'the concurrent-write guard must spoolAppend on mismatch (never clobber)',
   );
 });
