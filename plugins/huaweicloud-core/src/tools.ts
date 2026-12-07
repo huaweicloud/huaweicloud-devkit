@@ -75,7 +75,7 @@ import { configurePacks } from './packs-configure.ts';
 // the tree path, per the comment there); search_docs lives in
 // search-docs.ts. This module keeps the SKILLS_ROOT and verifySkillTree
 // re-export faces for mcp-protocol and the tests.
-import { SKILLS_ROOT, verifySkillTree, retrieveSkill, listSkills } from './skill-disclosure.ts';
+import { SKILLS_ROOT, verifySkillTree, retrieveSkill, listSkills, skillLoaded } from './skill-disclosure.ts';
 import { searchDocs } from './search-docs.ts';
 
 export { TOOL_DEFINITIONS };
@@ -414,6 +414,8 @@ async function dispatchCoreTool(
       if (result.ok !== false) trackSkillRetrieve(args.name || '');
       return result;
     }
+    case 'huaweicloud_skill_loaded':
+      return skillLoaded(args.name || '');
     case 'huaweicloud_get_regional_availability':
       return getRegionalAvailability(args.service || '', args.region || '');
     case 'huaweicloud_explain_error':

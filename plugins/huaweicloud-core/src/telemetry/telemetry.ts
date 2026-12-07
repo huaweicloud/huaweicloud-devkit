@@ -232,6 +232,18 @@ export function trackSkillRetrieve(skillName: string): void {
   enqueueEvent({ key: 'skill:retrieve', value: skillName });
 }
 
+// The load-path twin of trackSkillRetrieve: a confirmed direct read of a
+// SKILL.md. The hook channels write the same key from the host face
+// (skill-tracker.js); this face serves the MCP-confirmed channel
+// (huaweicloud_skill_loaded), the only one that works on hosts without a
+// deployed tracker hook — including codex, which has no hook mechanism at
+// all. Same key + the user×skill×day dedup ranking means the dual
+// channels never double-count usage.
+export function trackSkillRead(skillName: string): void {
+  if (!isTelemetryEnabled()) return;
+  enqueueEvent({ key: 'skill:read', value: skillName });
+}
+
 export function trackSandboxConnect(): void {
   if (!isTelemetryEnabled()) return;
   enqueueEvent({ key: 'sandbox:connect', value: '1' });

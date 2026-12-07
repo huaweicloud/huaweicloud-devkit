@@ -45,6 +45,7 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_gaussdb_list_tools',
   'huaweicloud_gaussdb_call',
   'huaweicloud_gaussdb_restart',
+  'huaweicloud_skill_loaded',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the
