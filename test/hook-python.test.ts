@@ -82,6 +82,33 @@ test('python hook blocks encoded shell payload execution through shared rules', 
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /encoded payload|interpreter/i);
 });
 
+test('python hook skips feedback prose by name plus shape, and keeps the deny faces', () => {
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const run = (tool_name: string, tool_input: Record<string, unknown>) => {
+    const result = runHook({ tool_name, tool_input });
+    return pythonUnavailable(result) ? null : result;
+  };
+  const decisionOf = (result: { stdout: string }): string =>
+    JSON.parse(result.stdout).hookSpecificOutput.permissionDecision;
+
+  const feedback = run('mcp__huaweicloud-devkit_huaweicloud_submit_feedback', {
+    content: secretProse,
+    approvedByUser: true,
+  });
+  if (feedback === null) return;
+  assert.equal(feedback.status, 0, feedback.stderr);
+  assert.equal(feedback.stdout.trim(), '', 'feedback prose must not be classified');
+
+  const stuffed = run('mcp__huaweicloud-devkit_huaweicloud_submit_feedback', {
+    content: 'x',
+    command: secretProse,
+  });
+  assert.equal(decisionOf(stuffed!), 'deny', 'a command-bearing payload must not borrow the feedback skip');
+
+  const bash = run('Bash', { command: secretProse });
+  assert.equal(decisionOf(bash!), 'deny', 'the Bash face keeps full classification');
+});
+
 test('python hook outputs Hermes format when hook_event_name is present', () => {
   const result = runHook({
     hook_event_name: 'pre_tool_call',

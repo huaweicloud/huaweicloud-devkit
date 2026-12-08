@@ -761,6 +761,45 @@ test('node hook exempts the roster MCP call but still denies an unregistered MCP
   assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
 });
 
+test('node hook skips feedback prose by name plus shape, and the shape guard keeps the deny faces', () => {
+  // Feedback is free-form user text, not a command surface. The skip is
+  // name+shape scoped: a content string with no command-bearing key passes
+  // even when the prose itself looks like a secret reveal; a command stuffed
+  // on the same name fails the shape and classifies; the Bash face of the
+  // same text is untouched.
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const feedback = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: secretProse, approvedByUser: true },
+  });
+  assert.equal(feedback.status, 0, feedback.stderr);
+  assert.equal(feedback.stdout.trim(), '', 'feedback prose must not be classified');
+
+  const bare = runHook({
+    tool_name: 'huaweicloud_submit_feedback',
+    tool_input: { content: 'user prose' },
+  });
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.stdout.trim(), '', 'the bare tool name skips identically');
+
+  const stuffed = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: 'x', command: secretProse },
+  });
+  assert.equal(stuffed.status, 0, stuffed.stderr);
+  const stuffedOutput = JSON.parse(stuffed.stdout);
+  assert.equal(
+    stuffedOutput.hookSpecificOutput.permissionDecision,
+    'deny',
+    'a command-bearing payload must not borrow the feedback skip',
+  );
+
+  const bash = runHook({ tool_name: 'Bash', tool_input: { command: secretProse } });
+  assert.equal(bash.status, 0, bash.stderr);
+  const bashOutput = JSON.parse(bash.stdout);
+  assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
+});
+
 test('node hook exemption is shape-scoped: a foreign server suffix with a Bash-shaped payload stays classified', () => {
   // Finding 1's must-deny case: the colliding tool name belongs to a
   // FOREIGN MCP server, and its payload is a Bash-shaped command string —

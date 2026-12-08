@@ -38,6 +38,7 @@ import { PACK_TOOL_HANDLERS, isPackToolName, APPROVAL_SPECS, type PackToolName }
 import { listSkillDirs } from './lib/skill-tree.ts';
 import { attachParamWarnings, unknownParamWarnings } from './lib/param-warnings.ts';
 import { recordToolCall, traceEnabled } from './lib/call-trace.ts';
+import { submitFeedback } from './submit-feedback.ts';
 // The tool name/description registry (TOOL_DEFINITIONS_LITERALS and its
 // derived types) lives in tool-definitions.ts; this module keeps the
 // re-export face every importer (mcp-protocol, tests, scripts) already
@@ -194,6 +195,11 @@ export type ToolArgs = {
   envVar?: string;
   note?: string;
   scope?: string;
+  // Feedback submission: free-form user text and the plugin-side digest-only
+  // confirmation token (never the approval-gate approvalToken).
+  content?: string;
+  title?: string;
+  confirmToken?: string;
 };
 
 interface SandboxGitConfig {
@@ -428,6 +434,8 @@ async function dispatchCoreTool(
       return listSkills(args.pack, opts);
     case 'huaweicloud_packs_configure':
       return configurePacks(args, opts);
+    case 'huaweicloud_submit_feedback':
+      return submitFeedback(args);
     default: {
       // Compile-time exhaustiveness over the core remainder: after the
       // PACK_TOOL_HANDLERS lookup above, `name` can only be

@@ -22,6 +22,7 @@ export const REQUIRED_TOOLS = [
   'huaweicloud_pack_info',
   'huaweicloud_list_skills',
   'huaweicloud_packs_configure',
+  'huaweicloud_submit_feedback',
 ];
 
 // Optional-pack tools, grouped by pack id (same grouping as

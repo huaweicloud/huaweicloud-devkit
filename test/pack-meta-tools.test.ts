@@ -391,13 +391,12 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 69 registry
-    // tools - 1 = 68, including the async-exec claim protocol's exec_poll,
+    // filters it from core's listing on non-session surfaces): 70 registry
+    // tools - 1 = 69, including the async-exec claim protocol's exec_poll,
     // the port-pr6 shutdown, the async-expose expose_poll, the gaussdb
-    // proxy trio, the skill_loaded confirm channel, and the two supabase
-    // proxy trios.
-    assert.equal(compared, 68, 'every registered tool must be compared');
+    // proxy trio, the skill_loaded confirm channel, the feedback submit
+    // tool, and the two supabase proxy trios.
+    assert.equal(compared, 69, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();
