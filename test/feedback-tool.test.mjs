@@ -13,6 +13,7 @@ const { callTool } = await import('../plugins/huaweicloud-core/src/tools.mjs');
 
 let server;
 let port;
+let failOnce = true;
 const requests = [];
 
 before(async () => {
@@ -23,6 +24,18 @@ before(async () => {
       const body = Buffer.concat(chunks).toString('utf8');
       requests.push({ url: req.url, headers: req.headers, body });
       const parsed = body ? JSON.parse(body) : {};
+      if (String(parsed.content || '').includes('FAIL_ONCE') && failOnce) {
+        failOnce = false;
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 'HDKIT_FEEDBACK_UNAVAILABLE',
+            message: 'upstream down',
+            traceId: 'trace-fail',
+          }),
+        );
+        return;
+      }
       if (String(parsed.content || '').includes('RATE')) {
         res.writeHead(429, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ code: 'HDKIT_FEEDBACK_RATE_LIMITED', message: 'too many', traceId: 'trace-rate' }));
@@ -117,6 +130,31 @@ test('approved submit sends once and the token is single-use', async () => {
   });
   assert.equal(reused.outcome, 'already_processed');
   assert.equal(requests.length, 1);
+});
+
+test('failed submit keeps the confirm token usable for retry', async () => {
+  requests.length = 0;
+  const content = 'FAIL_ONCE 上报失败后重试';
+  const preview = await callTool('huaweicloud_submit_feedback', { content });
+
+  const first = await callTool('huaweicloud_submit_feedback', {
+    content,
+    confirmToken: preview.confirmToken,
+    approvedByUser: true,
+  });
+  assert.equal(first.status, 'error');
+  assert.equal(first.code, 'HDKIT_FEEDBACK_UNAVAILABLE');
+  assert.equal(requests.length, 1);
+
+  const second = await callTool('huaweicloud_submit_feedback', {
+    content,
+    confirmToken: preview.confirmToken,
+    approvedByUser: true,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(second.outcome, 'submitted');
+  assert.equal(second.voiceId, 'VDBS202612030001');
+  assert.equal(requests.length, 2);
 });
 
 test('server error is surfaced with code and traceId', async () => {

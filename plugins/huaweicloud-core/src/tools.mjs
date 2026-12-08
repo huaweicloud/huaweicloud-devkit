@@ -1517,7 +1517,12 @@ async function submitFeedback(args = {}) {
   const token = String(args.confirmToken || '');
   const inspection = inspectApprovalToken(token);
   if (inspection.state === 'already_consumed') {
-    return { status: 'ok', outcome: 'already_processed', ok: true, message: '该确认令牌已使用。' };
+    return {
+      status: 'ok',
+      outcome: 'already_processed',
+      ok: true,
+      message: '该确认令牌已使用；若此前未拿到回执，请重新预览并提交以获取幂等回执。',
+    };
   }
   if (inspection.state === 'expired') {
     return {
@@ -1546,18 +1551,12 @@ async function submitFeedback(args = {}) {
     };
   }
 
-  const stored = consumeApprovalToken(token);
-  if (!stored || stored.argsHash !== expectedHash) {
-    return {
-      status: 'rejected',
-      ok: false,
-      code: 'CONFIRM_TOKEN_NOT_FOUND',
-      message: '确认令牌无效，请重新预览。',
-    };
-  }
-
   try {
     const result = await postFeedback(preview);
+    // Consume only after a successful receipt: a failed hdkitservice/VOD call must
+    // leave the approval usable so the same token can retry. VOD dedup makes a
+    // lost-response retry safe (it returns skipped with the original receipt).
+    consumeApprovalToken(token);
     return {
       ok: true,
       outcome: 'submitted',
