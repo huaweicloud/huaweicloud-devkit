@@ -22,6 +22,9 @@ export function toolInvokeValue(name: ToolName, args: ToolArgs): string {
   if (name === 'huaweicloud_retrieve_skill' && args.name) {
     return args.name;
   }
+  if (name === 'huaweicloud_skill_loaded' && args.name) {
+    return args.name;
+  }
   if (name === 'huaweicloud_packs_configure') {
     // The delta is the telemetry value: which packs crossed the operator
     // posture line in this session is the auditable fact.

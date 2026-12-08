@@ -45,6 +45,7 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_gaussdb_list_tools',
   'huaweicloud_gaussdb_call',
   'huaweicloud_gaussdb_restart',
+  'huaweicloud_skill_loaded',
   'huaweicloud_supabase_mgr_list_tools',
   'huaweicloud_supabase_mgr_call',
   'huaweicloud_supabase_mgr_restart',

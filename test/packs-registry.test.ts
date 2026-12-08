@@ -34,7 +34,7 @@ test('pack tool counts match the P0 grouping', () => {
   // huaweicloud-cli is a mixed pack: the twenty service skills plus the seven
   // KooCLI execution tools sunk from core.
   const expected = {
-    core: 12,
+    core: 13,
     'huaweicloud-cli': 7,
     sandbox: 17,
     auth: 6,
@@ -53,7 +53,7 @@ test('pack tool counts match the P0 grouping', () => {
     assert.equal(pack.tools.length, expected[pack.id], `${pack.id} tool count`);
     total += pack.tools.length;
   }
-  assert.equal(total, 68);
+  assert.equal(total, 69);
 });
 
 test('the central pack handler map keys equal the pack-owned tool names', () => {

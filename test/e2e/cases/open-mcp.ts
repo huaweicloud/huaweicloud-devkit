@@ -1,5 +1,6 @@
 import type { E2eCase } from '../types.ts';
 import { PACK_OF } from '../../../plugins/huaweicloud-core/src/packs/registry.ts';
+import { DEFAULT_OFF_PACKS } from '../../../plugins/huaweicloud-core/src/lib/dependency-model.ts';
 
 // OPENMCP_BIN resolution is path-only (src/lib/dep-resolve.ts env tier: no
 // args-prefix seam), so a Node-script sidecar cannot spawn on win32 — the
@@ -17,8 +18,13 @@ const WIN32_SKIP = [
 // it through the session-scoped packs_configure, then use the gateway face
 // — which is exactly the enablement path that PR promised to keep working.
 // FULL_TOOLS stays derived from PACK_OF (the roster-fact doctrine): after
-// the enable the refreshed toolsList must carry the full explicit registry.
-const FULL_TOOLS = Object.keys(PACK_OF).length;
+// the enable the refreshed toolsList must carry the default surface PLUS
+// the opted-in gateway pack — NOT the full registry (gaussdb is also
+// default-off since its pack landed, so the registry total is unreachable
+// from this journey). The number is "default-on packs + open-mcp".
+const FULL_TOOLS = Object.values(PACK_OF).filter(
+  (owner) => owner === 'huaweicloud-open-mcp' || !(DEFAULT_OFF_PACKS as readonly string[]).includes(owner),
+).length;
 
 // The pack-enable pre-authorization. packs_configure is always-gated
 // (flavor: 'always') and in a headless run the ASK_CONFIRMATION_REQUIRED

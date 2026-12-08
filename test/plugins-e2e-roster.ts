@@ -16,6 +16,7 @@ export const REQUIRED_TOOLS = [
   'huaweicloud_explain_error',
   'huaweicloud_search_docs',
   'huaweicloud_retrieve_skill',
+  'huaweicloud_skill_loaded',
   'huaweicloud_get_regional_availability',
   'huaweicloud_list_packs',
   'huaweicloud_pack_info',
