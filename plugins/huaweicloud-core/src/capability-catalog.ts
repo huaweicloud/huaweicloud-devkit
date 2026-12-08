@@ -124,7 +124,12 @@ export function serviceCatalog(intent: string = '') {
     },
     {
       keywords: ['supabase', 'rds supabase', 'supabase应用', 'supabase应用管理', 'baas', 'postgrest', 'gotrue'],
-      skills: ['huawei-cloud-supabase-mgr', 'huawei-cloud-supabase-data'],
+      skills: [
+        'huawei-cloud-rds-supabase-mgr',
+        'huawei-cloud-rds-supabase',
+        'huawei-cloud-rds-supabase-usage',
+        'huawei-cloud-rds-supabase-best-practices',
+      ],
       services: ['RDS Supabase'],
     },
     {
