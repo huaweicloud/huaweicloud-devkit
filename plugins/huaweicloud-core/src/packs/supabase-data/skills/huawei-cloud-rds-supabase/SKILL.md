@@ -1,8 +1,6 @@
 ---
 name: huawei-cloud-rds-supabase
-description:
-  '华为云 RDS Supabase 管理技能：管理部署在华为云 RDS PostgreSQL 上的全托管 Supabase 平台（Kong 网关、PostgREST、GoTrue、Storage、Realtime）。Web 应用开发中，后端代码以 init.sql 迁移脚本（DDL、GRANT 等初始化 SQL）形式存在，经本技能部署为数据库层定义，前端经 REST API 直接消费。Use when：RDS Supabase 应用创建完成或选定后，通过 devkit 的 huaweicloud_supabase_data_call 调用面操作数据面（绑定档案 supabase-bindings.json 提供 URL 与 Key，密钥不进对话）；开发中执行后端代码 init.sql 迁移脚本（建表、授权、RLS、函数）；查询数据库结构与数据；管理登录用户；配置存储桶；检查行级安全（RLS）与安全建议；排查连接与执行计划。本 MCP 服务器基于 HenkDz/selfhosted-supabase-mcp 改进。
-  English triggers: install supabase mcp server, run init.sql migration, execute_sql deployment, read_only query, manage auth users, rls advisors security check, storage bucket config, troubleshoot slow queries.'
+description: '华为云 RDS Supabase 管理技能：管理部署在华为云 RDS PostgreSQL 上的全托管 Supabase 平台（Kong 网关、PostgREST、GoTrue、Storage、Realtime）。Web 应用开发中，后端代码以 init.sql 迁移脚本（DDL、GRANT 等初始化 SQL）形式存在，经本技能部署为数据库层定义，前端经 REST API 直接消费。Use when：RDS Supabase 应用创建完成或选定后，通过 devkit 的 huaweicloud_supabase_data_call 调用面操作数据面（绑定档案 supabase-bindings.json 提供 URL 与 Key，密钥不进对话）；开发中执行后端代码 init.sql 迁移脚本（建表、授权、RLS、函数）；查询数据库结构与数据；管理登录用户；配置存储桶；检查行级安全（RLS）与安全建议；排查连接与执行计划。本 MCP 服务器基于 HenkDz/selfhosted-supabase-mcp 改进。 English triggers: install supabase mcp server, run init.sql migration, execute_sql deployment, read_only query, manage auth users, rls advisors security check, storage bucket config, troubleshoot slow queries.'
 license: MIT
 version: '2.8.0'
 tags: [huawei-cloud, rds, supabase, postgresql, mcp]
