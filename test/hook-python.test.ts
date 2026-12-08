@@ -12,7 +12,7 @@ const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
 interface HookPayload {
   hook_event_name?: string;
   tool_name: string;
-  tool_input: { command: string };
+  tool_input: Record<string, unknown>;
   session_id?: string;
   cwd?: string;
 }
