@@ -28,27 +28,43 @@ The run step validates:
 
 If all checks pass, the stored args are used to execute `runHcloud`.
 
-#### Token lifecycle states (D4-24 precise JSON contract, #745)
+#### Token lifecycle states (D4-24 precise JSON contract, #745; deferred consumption #1227)
 
 A token transitions through these states. Non-success states return a
 structured JSON result (they do **not** throw a generic Error) so clients
 can machine-assert each case:
 
-| State              | Trigger                                                                 | Result shape                                              |
-| ------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------- |
-| `valid`            | token exists, not expired, not yet consumed                             | normal execution result                                   |
-| `expired`          | `createdAt` is past `APPROVAL_TTL_MS` (5 min)                           | `{ status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' }`   |
-| `already_consumed` | same token submitted a second time                                      | `{ status: 'ok', outcome: 'already_processed' }`          |
-| `not_found`        | token was never created (typo / unknown / pruned past tombstone window) | `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }` |
+| State              | Trigger                                                                 | Result shape                                                                                                                                                |
+| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `valid`            | token exists, not expired, not yet claimed                              | normal execution result                                                                                                                                     |
+| `inflight`         | the token is executing right now (concurrent submission)                | same-process: the first run's result with `outcome: 'already_processed'`; cross-process: `{ status: 'error', code: 'SUBMIT_IN_PROGRESS', retriable: true }` |
+| `expired`          | `createdAt` is past `APPROVAL_TTL_MS` (5 min)                           | `{ status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' }`                                                                                                     |
+| `already_consumed` | token already succeeded; a repeat submission replays the result         | `{ status: 'ok', outcome: 'already_processed', ...first result }`                                                                                           |
+| `not_found`        | token was never created (typo / unknown / pruned past tombstone window) | `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }`                                                                                                   |
 
-A consumed token leaves a **tombstone** (`{ consumedAt, createdAt }`) in the
-approval store so a second submission is classified as `already_consumed`
-rather than `not_found`. Tombstones age out past `APPROVAL_TTL_MS` via the
-normal prune sweep.
+Consumption is **deferred until the side effect succeeded** (#1227). The run
+first claims the token (an `inflightAt` lock, no tombstone), and only a
+successful execution writes the tombstone (`{ consumedAt, createdAt, outcome: 'succeeded', replay }`).
+A failed execution calls `releaseApprovalToken`, which clears the lock and
+records `lastFailure`, so the same token stays retryable — retrying a failed
+submission re-executes it instead of returning `already_processed` with no
+result. Failure results carry `retriable: true` and `approvalTokenRetained: true`.
+
+The tombstone's `replay` holds a non-sensitive summary (`ok`, `exitCode`,
+`signal`, `errorCode`, `completedAt`) so a repeat never reports success with
+nothing to show. Full command output is replayed from an in-process cache only:
+it is never written to the approval file, which would persist credentials the
+redactor does not recognise. A repeat handled by another process therefore
+returns the recorded summary plus `replayUnavailable: true`.
+
+Tombstones age out past `APPROVAL_TTL_MS` via the normal prune sweep.
 
 `huaweicloud_auth_confirm` follows the same contract: a repeat call with an
-already-consumed `confirmToken` returns `{ status: 'ok', outcome: 'already_processed' }`,
-and an unknown token returns `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }`.
+already-consumed `confirmToken` replays the recorded result with
+`outcome: 'already_processed'`, and an unknown token returns
+`{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }`. A retryable
+`partial` persist keeps the token pending (`retriable: true`) instead of
+burning it.
 
 ## Implementation
 
@@ -62,19 +78,23 @@ const APPROVAL_TTL_MS = 5 * 60_000; // 5 minutes
 ```
 
 - Token is a UUID v4
-- Tokens are single-use (consumed on first retrieval)
+- Tokens are claimed for one execution at a time (`inflightAt`), consumed only
+  after success, and released after failure so the retry path stays open
 - Tokens expire after 5 minutes
 - Periodic cleanup runs every 20 stored tokens
 
 ### Key Functions
 
-| Function                       | Location         | Purpose                                     |
-| ------------------------------ | ---------------- | ------------------------------------------- |
-| `createApprovalToken(rawArgs)` | `hcloud-cli.mjs` | Stores args, returns token                  |
-| `inspectApprovalToken(token)`  | `hcloud-cli.mjs` | Classifies token state without consuming it |
-| `consumeApprovalToken(token)`  | `hcloud-cli.mjs` | Validates, returns args, writes tombstone   |
-| `planHcloudCommand()`          | `hcloud-cli.mjs` | Returns `approvalToken` in result           |
-| `runApprovedCommand()`         | `tools.mjs`      | Validates token, executes with stored args  |
+| Function                       | Location         | Purpose                                               |
+| ------------------------------ | ---------------- | ----------------------------------------------------- |
+| `createApprovalToken(rawArgs)` | `hcloud-cli.mjs` | Stores args, returns token                            |
+| `inspectApprovalToken(token)`  | `hcloud-cli.mjs` | Classifies token state without taking the lock        |
+| `claimApprovalToken(token)`    | `hcloud-cli.mjs` | Validates and takes the execution lock (no tombstone) |
+| `completeApprovalToken(...)`   | `hcloud-cli.mjs` | Writes the tombstone plus replay summary on success   |
+| `releaseApprovalToken(...)`    | `hcloud-cli.mjs` | Clears the lock and records the failure on failure    |
+| `consumeApprovalToken(token)`  | `hcloud-cli.mjs` | Legacy single-use consume, kept for back-compat       |
+| `planHcloudCommand()`          | `hcloud-cli.mjs` | Returns `approvalToken` in result                     |
+| `runApprovedCommand()`         | `tools.mjs`      | Claims, executes, then completes or releases          |
 
 ## Why Token Instead of String Comparison
 
