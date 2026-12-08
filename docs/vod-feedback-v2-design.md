@@ -101,9 +101,11 @@ Rate/configuration/upstream failures surface as `HDKIT_*` codes and are passed t
   invariant; a separate test commit completes that roster to 70 (the pre-existing
   sandbox expose_poll/secrets/gaussdb gap plus upstream's supabase-mgr/supabase-data).
 - Local E2E: hdkitservice test profile + VOD test key, with `HDKITSERVICE_ENDPOINT` at
-  `http://127.0.0.1:3101/rest/developer/server/hdkitservice/`; success, failure-then-same-
-  token retry, `already_processed`, VOD query by `sourceId`, and the VOD-created test
-  issue closed.
+  `http://127.0.0.1:3101/rest/developer/server/hdkitservice/`; success returned
+  `voiceId=VDBS202612080025`, `sourceId=76575`; the same token retry returned
+  `already_processed`; VOD query by `sourceId` showed `status=待采纳`, `productId=671`,
+  `issueId=null` (no test issue was created). The failure-then-same-token retry path is
+  covered by unit tests; a live repeat was not completed.
 - Production E2E: after #186 deploys with the production VOD key in app-secrets and the
   VOD product is registered, send a `[DevKit v2 生产联调]` feedback and close the test
   issue. The production key never enters the agent environment.
