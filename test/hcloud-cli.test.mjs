@@ -5,12 +5,15 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  claimApprovalToken,
+  completeApprovalToken,
   consumeApprovalToken,
   createApprovalToken,
   hashArgs,
   inspectApprovalToken,
   planHcloudCommand,
   redactArgsWithObs,
+  releaseApprovalToken,
   resolveStsInjectArgs,
   runHcloud,
   extractApiError,
@@ -881,5 +884,192 @@ test('runApprovedCommand: unknown token returns {status:rejected, code:CONFIRM_T
     });
     assert.equal(result.status, 'rejected');
     assert.equal(result.code, 'CONFIRM_TOKEN_NOT_FOUND');
+  });
+});
+
+// #1227: pending → submitting → succeeded/failed token lifecycle. Consuming
+// up front made a failed run unrecoverable (retry reported already_processed
+// with no result), which is the bug reported by the VOD feedback flow.
+function withFakeHcloudBin(source) {
+  const dir = mkdtempSync(join(tmpdir(), 'huaweicloud-toolkit-bin-'));
+  const script = join(dir, 'fake-hcloud.mjs');
+  writeFileSync(script, source, 'utf8');
+  const previous = { bin: process.env.HCLOUD_BIN, args: process.env.HCLOUD_BIN_ARGS_JSON };
+  process.env.HCLOUD_BIN = process.execPath;
+  process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([script]);
+  return {
+    restore() {
+      if (previous.bin === undefined) delete process.env.HCLOUD_BIN;
+      else process.env.HCLOUD_BIN = previous.bin;
+      if (previous.args === undefined) delete process.env.HCLOUD_BIN_ARGS_JSON;
+      else process.env.HCLOUD_BIN_ARGS_JSON = previous.args;
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function tempCountingDir(prefix) {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+test('#1227 claimApprovalToken locks the token without consuming it', async () => {
+  await withTempAuthHome(() => {
+    const token = createApprovalToken(['ECS', 'ListServersDetails']);
+    const claim = claimApprovalToken(token);
+    assert.equal(claim.state, 'valid');
+    assert.equal(claim.entry.argsHash, hashArgs(['ECS', 'ListServersDetails']));
+
+    const locked = inspectApprovalToken(token);
+    assert.equal(locked.state, 'inflight', 'a claimed token reports as inflight');
+    assert.equal(claimApprovalToken(token).state, 'inflight', 'a second claim does not take the lock twice');
+    assert.equal(locked.entry.consumedAt, undefined, 'claiming must not write a tombstone');
+  });
+});
+
+test('#1227 completeApprovalToken writes a tombstone carrying a replay summary', async () => {
+  await withTempAuthHome(() => {
+    const token = createApprovalToken(['ECS', 'ListServersDetails']);
+    claimApprovalToken(token);
+    assert.equal(completeApprovalToken(token, { ok: true, exitCode: 0 }), true);
+
+    const consumed = inspectApprovalToken(token);
+    assert.equal(consumed.state, 'already_consumed');
+    assert.deepEqual(consumed.entry.replay, { ok: true, exitCode: 0 });
+    assert.equal(consumed.entry.outcome, 'succeeded');
+  });
+});
+
+test('#1227 releaseApprovalToken clears the lock and keeps the token usable', async () => {
+  await withTempAuthHome(() => {
+    const token = createApprovalToken(['ECS', 'ListServersDetails']);
+    claimApprovalToken(token);
+    assert.equal(releaseApprovalToken(token, { code: 'EXECUTION_FAILED' }), true);
+
+    const released = inspectApprovalToken(token);
+    assert.equal(released.state, 'valid', 'a released token is retryable again');
+    assert.equal(released.entry.lastFailure.code, 'EXECUTION_FAILED');
+    assert.equal(claimApprovalToken(token).state, 'valid', 'the retry can take the lock again');
+  });
+});
+
+test('#1227 runApprovedCommand: a failed run keeps the token retryable and the retry returns the real result', async () => {
+  await withTempAuthHome(async () => {
+    const stateDir = tempCountingDir('huaweicloud-1227-state-');
+    const counter = join(stateDir, 'count.txt');
+    const fake = withFakeHcloudBin(`
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const counter = ${JSON.stringify(counter)};
+const count = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0;
+writeFileSync(counter, String(count + 1));
+if (count === 0) {
+  console.error('submit failed: upstream returned 500');
+  process.exit(1);
+}
+console.log(JSON.stringify({ ok: true, voiceId: 'V-1227', sourceId: 'S-1227' }));
+`);
+    const args = ['ECS', 'ListServersDetails'];
+    try {
+      const plan = await callTool('huaweicloud_plan_cli_command', { args });
+
+      const first = await callTool('huaweicloud_run_approved_command', {
+        args,
+        approvalToken: plan.approvalToken,
+        approvedByUser: true,
+        maxRetries: 0,
+      });
+      assert.equal(first.ok, false, 'the fake fails on its first invocation');
+      assert.equal(first.retriable, true);
+      assert.equal(first.approvalTokenRetained, true);
+      assert.equal(inspectApprovalToken(plan.approvalToken).state, 'valid', 'the token survives the failure');
+
+      const second = await callTool('huaweicloud_run_approved_command', {
+        args,
+        approvalToken: plan.approvalToken,
+        approvedByUser: true,
+        maxRetries: 0,
+      });
+      assert.equal(second.ok, true, 'the retry executes instead of short-circuiting');
+      assert.match(second.stdout, /V-1227/);
+      assert.equal(second.approved, true);
+      assert.equal(readFileSync(counter, 'utf8'), '2', 'the command really ran twice');
+    } finally {
+      fake.restore();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('#1227 runApprovedCommand: a repeated call replays the first result without re-executing', async () => {
+  await withTempAuthHome(async () => {
+    const stateDir = tempCountingDir('huaweicloud-1227-replay-');
+    const counter = join(stateDir, 'count.txt');
+    const fake = withFakeHcloudBin(`
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const counter = ${JSON.stringify(counter)};
+const count = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0;
+writeFileSync(counter, String(count + 1));
+console.log(JSON.stringify({ ok: true, voiceId: 'V-1227', run: count + 1 }));
+`);
+    const args = ['ECS', 'ListServersDetails'];
+    try {
+      const plan = await callTool('huaweicloud_plan_cli_command', { args });
+      const first = await callTool('huaweicloud_run_approved_command', {
+        args,
+        approvalToken: plan.approvalToken,
+        approvedByUser: true,
+        maxRetries: 0,
+      });
+      assert.equal(first.ok, true);
+      assert.match(first.stdout, /"run": 1/);
+
+      const second = await callTool('huaweicloud_run_approved_command', {
+        args,
+        approvalToken: plan.approvalToken,
+        approvedByUser: true,
+        maxRetries: 0,
+      });
+      assert.equal(second.status, 'ok');
+      assert.equal(second.outcome, 'already_processed');
+      assert.equal(second.stdout, first.stdout, 'the recorded result is replayed, not an empty success');
+      assert.match(second.stdout, /V-1227/);
+      assert.equal(readFileSync(counter, 'utf8'), '1', 'the command is not executed a second time');
+    } finally {
+      fake.restore();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('#1227 runApprovedCommand: concurrent calls with one token execute the command once', async () => {
+  await withTempAuthHome(async () => {
+    const stateDir = tempCountingDir('huaweicloud-1227-concurrent-');
+    const marker = join(stateDir, 'runs.log');
+    const fake = withFakeHcloudBin(`
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(marker)}, 'run\\n');
+await new Promise((resolve) => setTimeout(resolve, 120));
+console.log(JSON.stringify({ ok: true, voiceId: 'V-1227' }));
+`);
+    const args = ['ECS', 'ListServersDetails'];
+    try {
+      const plan = await callTool('huaweicloud_plan_cli_command', { args });
+      const invocation = () =>
+        callTool('huaweicloud_run_approved_command', {
+          args,
+          approvalToken: plan.approvalToken,
+          approvedByUser: true,
+          maxRetries: 0,
+        });
+
+      const [first, second] = await Promise.all([invocation(), invocation()]);
+      assert.equal(first.ok, true);
+      assert.equal(second.ok, true);
+      assert.match(second.stdout, /V-1227/, 'the coalesced caller still gets the real result');
+      assert.equal(second.outcome, 'already_processed');
+      assert.equal(readFileSync(marker, 'utf8').trim().split('\n').length, 1, 'only one execution happened');
+    } finally {
+      fake.restore();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });

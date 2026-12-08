@@ -339,6 +339,8 @@ test('10c auth_confirm: same token submitted twice returns {status:ok, outcome:a
     const second = await callTool('huaweicloud_auth_confirm', { token: switched.confirmToken, decision: 's1' });
     assert.equal(second.status, 'ok');
     assert.equal(second.outcome, 'already_processed');
+    // #1227: the repeat must replay the recorded result, not a bare success.
+    assert.equal(second.message, first.message);
   });
 });
 

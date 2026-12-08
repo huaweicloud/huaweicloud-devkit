@@ -200,6 +200,88 @@ test('plan_manifest and run_approved_manifest execute an approved batch once', a
   }
 });
 
+// #1227: a partially failed manifest must not burn the approval token — the
+// retry has to re-execute the batch and return real results, and only a fully
+// successful batch may leave the already_processed tombstone.
+test('#1227 run_approved_manifest: a partial failure keeps the token retryable', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'huaweicloud-manifest-home-'));
+  const bin = mkdtempSync(join(tmpdir(), 'huaweicloud-manifest-bin-'));
+  const script = join(bin, 'fake-hcloud.mjs');
+  const runs = join(bin, 'runs.log');
+  const gate = join(bin, 'allow.txt');
+  writeFileSync(
+    script,
+    `
+import { appendFileSync, existsSync } from 'node:fs';
+const argv = process.argv.slice(2).join(' ');
+appendFileSync(${JSON.stringify(runs)}, argv + '\\n');
+if (argv.includes('two.svg') && !existsSync(${JSON.stringify(gate)})) {
+  console.error('delete failed');
+  process.exit(1);
+}
+console.log(JSON.stringify({ argv: process.argv.slice(2) }));
+`,
+    'utf8',
+  );
+  const previous = {
+    home: process.env.HUAWEICLOUD_HOME,
+    bin: process.env.HCLOUD_BIN,
+    args: process.env.HCLOUD_BIN_ARGS_JSON,
+  };
+  process.env.HUAWEICLOUD_HOME = home;
+  process.env.HCLOUD_BIN = process.execPath;
+  process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([script]);
+  try {
+    const commands = [
+      { args: ['OBS', 'rm', 'obs://bucket/one.svg', '-f'], note: 'object one' },
+      { args: ['OBS', 'rm', 'obs://bucket/two.svg', '-f'], note: 'object two' },
+    ];
+    const plan = await callTool('huaweicloud_plan_manifest', { commands });
+
+    const first = await callTool('huaweicloud_run_approved_manifest', {
+      commands,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(first.partial, true);
+    assert.equal(first.stoppedAt, 1);
+    assert.equal(first.retriable, true);
+    assert.equal(first.approvalTokenRetained, true);
+    assert.equal(first.results[0].ok, true);
+    assert.equal(first.results[1].ok, false);
+
+    // Unblock the second command and retry with the same token.
+    writeFileSync(gate, 'go', 'utf8');
+    const second = await callTool('huaweicloud_run_approved_manifest', {
+      commands,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(second.approved, true);
+    assert.equal(second.ok, true, 'the retry re-executes the batch instead of returning already_processed');
+    assert.equal(second.count, 2);
+
+    const third = await callTool('huaweicloud_run_approved_manifest', {
+      commands,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(third.status, 'ok');
+    assert.equal(third.outcome, 'already_processed');
+    assert.equal(third.ok, true, 'the replay carries the recorded outcome');
+    assert.equal(third.results.length, 2);
+  } finally {
+    if (previous.home === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = previous.home;
+    if (previous.bin === undefined) delete process.env.HCLOUD_BIN;
+    else process.env.HCLOUD_BIN = previous.bin;
+    if (previous.args === undefined) delete process.env.HCLOUD_BIN_ARGS_JSON;
+    else process.env.HCLOUD_BIN_ARGS_JSON = previous.args;
+    rmSync(home, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
 test('run_approved_manifest rejects commands that do not match the approved manifest', async () => {
   const env = withManifestTestEnv();
   try {
