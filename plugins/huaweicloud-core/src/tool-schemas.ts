@@ -21,6 +21,8 @@ import { DISCOVERY_TOOL_SCHEMAS } from './packs/discovery/tools.ts';
 import { SANDBOX_TOOL_SCHEMAS } from './packs/sandbox/tools.ts';
 import { SECRETS_TOOL_SCHEMAS } from './packs/secrets/tools.ts';
 import { GAUSSDB_TOOL_SCHEMAS } from './packs/gaussdb/tools.ts';
+import { SUPABASE_MGR_TOOL_SCHEMAS } from './packs/supabase-mgr/tools.ts';
+import { SUPABASE_DATA_TOOL_SCHEMAS } from './packs/supabase-data/tools.ts';
 
 // LooseToolSchema now lives in src/lib/pack-types.ts (shared pack vocabulary);
 // re-exported here so existing import sites keep working.
@@ -141,6 +143,10 @@ const TOOL_SCHEMAS = {
   // The gaussdb pack owns its tool schemas (src/packs/gaussdb/tools.ts);
   // same spread contract.
   ...GAUSSDB_TOOL_SCHEMAS,
+  // The supabase-mgr / supabase-data packs own their tool schemas (their
+  // packs' tools.ts); same spread contract.
+  ...SUPABASE_MGR_TOOL_SCHEMAS,
+  ...SUPABASE_DATA_TOOL_SCHEMAS,
   huaweicloud_list_packs: z.looseObject({}),
   huaweicloud_pack_info: z.looseObject({
     pack: z

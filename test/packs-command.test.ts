@@ -196,12 +196,12 @@ test('enable/disable/all lifecycle on the stored seed', () => {
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       readPacks(home),
-      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb',
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
       'all writes the full explicit list (unset would mean the default surface)',
     );
     assert.match(
       runCli(home, ['packs', 'status']).stdout,
-      /Packs \(OpenCode\): core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp, secrets, gaussdb/,
+      /Packs \(OpenCode\): core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp, secrets, gaussdb, supabase-mgr, supabase-data/,
     );
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -270,7 +270,7 @@ test('packs all rewrites even a value with unknown ids (the fix hint points here
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       readPacks(home),
-      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb',
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
       'all overwrites the unreadable value with the full explicit list (never removes the key)',
     );
   } finally {
@@ -399,7 +399,7 @@ test('hermes: the managed block carries, floors, and drops the DEVKIT_PACKS line
     cfg = readFileSync(cfgPath, 'utf8');
     assert.match(
       cfg,
-      /DEVKIT_PACKS: "core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb"/,
+      /DEVKIT_PACKS: "core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data"/,
       'all carries the full explicit list — the line stays (unset would mean the default surface)',
     );
     assert.match(cfg, /, "--user-flag"\]/);
@@ -426,7 +426,7 @@ test('dsh: the managed patch block carries and drops DEVKIT_PACKS', () => {
     patch = readFileSync(patchPath, 'utf8');
     assert.match(
       patch,
-      /DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb'/,
+      /DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data'/,
       'all carries the full explicit list — the line stays (unset would mean the default surface)',
     );
     assert.match(patch, /# HuaweiCloud DevKit DSH integration start/, 'the managed block itself survives');

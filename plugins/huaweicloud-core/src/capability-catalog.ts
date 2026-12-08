@@ -123,6 +123,11 @@ export function serviceCatalog(intent: string = '') {
       services: ['GaussDB'],
     },
     {
+      keywords: ['supabase', 'rds supabase', 'supabase应用', 'supabase应用管理', 'baas', 'postgrest', 'gotrue'],
+      skills: ['huawei-cloud-supabase-mgr', 'huawei-cloud-supabase-data'],
+      services: ['RDS Supabase'],
+    },
+    {
       keywords: [
         'iam',
         'permission',
