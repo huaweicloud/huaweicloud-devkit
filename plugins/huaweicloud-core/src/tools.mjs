@@ -11,8 +11,9 @@ import { classifyTextCommand, redactSecrets } from './safety-policy.mjs';
 import {
   planHcloudCommand,
   runHcloud,
-  consumeApprovalToken,
-  inspectApprovalToken,
+  claimApprovalToken,
+  completeApprovalToken,
+  releaseApprovalToken,
   hashArgs,
   createApprovalToken,
 } from './hcloud-cli.mjs';
@@ -1607,21 +1608,31 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
       // D4-24 precise JSON contract (#745): a missing or already-consumed
       // confirm token returns a structured result instead of throwing a
       // generic Error string, mirroring runApprovedCommand's contract.
-      const pending = pendingConfirms.get(args.token);
+      // #1227: the tombstone is written only after a non-retryable verdict. A
+      // retryable 'partial' persist keeps the token pending, so a retry can
+      // finish the mirror writes instead of reporting already_processed with
+      // no result. A consumed token replays its recorded result.
+      const token = args.token;
+      const pending = pendingConfirms.get(token);
       if (!pending) {
-        if (args.token && consumedConfirms.has(args.token)) {
-          return { status: 'ok', outcome: 'already_processed' };
-        }
+        const consumed = token ? consumedConfirms.get(token) : undefined;
+        if (consumed) return { ...consumed.result, outcome: 'already_processed' };
         return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
       }
-      pendingConfirms.delete(args.token);
-      consumedConfirms.set(args.token, { consumedAt: Date.now() });
       if (args.decision === 's1') {
-        return { status: 'ok', outcome: 'aborted', message: '保持 S1 现有账号，未覆盖。' };
+        const aborted = { status: 'ok', outcome: 'aborted', message: '保持 S1 现有账号，未覆盖。' };
+        pendingConfirms.delete(token);
+        consumedConfirms.set(token, { consumedAt: Date.now(), result: aborted });
+        return aborted;
       }
       const confirmed = persistCredentials(pending.newAk, pending.newSk, pending.newSecurityToken, pending.newRegion);
       if (pending.fromImport && confirmed.status !== 'partial') clearImportFile();
       refreshUserHashAfterAuthChange();
+      if (confirmed.status === 'partial') {
+        return { ...confirmed, retriable: true, confirmTokenRetained: true };
+      }
+      pendingConfirms.delete(token);
+      consumedConfirms.set(token, { consumedAt: Date.now(), result: confirmed });
       return confirmed;
     }
     case 'huaweicloud_sandbox_exec_with_session': {
@@ -2460,6 +2471,99 @@ function planManifest(args = {}) {
   };
 }
 
+// #1227: in-process caches for idempotent replay, keyed by approval token.
+// Full results stay in memory only — the on-disk tombstone carries a
+// non-sensitive summary — so command output (which may embed credentials the
+// redactor does not recognise) is never written to approvals.json.
+const completedApprovedRuns = new Map();
+const completedApprovedManifests = new Map();
+const inflightApprovedRuns = new Map(); // token → { run, argsCommitted }
+const APPROVED_ARGS_MISMATCH =
+  'Provided args do not match the approved plan. Use the exact args from the plan. ' +
+  'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in approvedCommand.';
+const MANIFEST_MISMATCH = 'Provided commands do not match the approved manifest. Re-plan and re-approve the list.';
+
+function matchesApprovedArgs(args, entry) {
+  if (!entry || entry.argsHash === undefined) return true;
+  if (hashArgs(args) === entry.argsHash) return true;
+  // Plan args may be redacted for display; the redacted comparison keeps the
+  // documented "<redacted> → real value" path working.
+  return entry.argsRedacted !== undefined && JSON.stringify(entry.argsRedacted) === JSON.stringify(redactSecrets(args));
+}
+
+// Non-sensitive replay summary persisted in the tombstone. Deliberately omits
+// stdout/stderr and the executed plan args.
+function replaySummary(result) {
+  const summary = { ok: result.ok === true, completedAt: Date.now() };
+  if (result.exitCode !== undefined) summary.exitCode = result.exitCode;
+  if (result.signal !== undefined) summary.signal = result.signal;
+  if (result.errorCode) summary.errorCode = result.errorCode;
+  return summary;
+}
+
+const REPLAY_UNAVAILABLE_NOTE =
+  'This approval token already succeeded. Full output is replayable only inside the process that executed it; ' +
+  're-plan if the payload is still needed.';
+
+function replayApprovedRun(token, entry, providedArgs) {
+  // A replayed result belongs to the args that produced it — never hand it to a
+  // caller that submitted something else under the same token.
+  if (!matchesApprovedArgs(providedArgs, entry)) throw new Error(APPROVED_ARGS_MISMATCH);
+  const cached = completedApprovedRuns.get(token);
+  if (cached) {
+    return { ...cached, status: 'ok', outcome: 'already_processed', plan: executedPlanFor(providedArgs) };
+  }
+  const replay = entry?.replay || {};
+  return {
+    ...replay,
+    status: 'ok',
+    outcome: 'already_processed',
+    approved: true,
+    plan: executedPlanFor(providedArgs),
+    replayUnavailable: true,
+    note: REPLAY_UNAVAILABLE_NOTE,
+  };
+}
+
+function replayApprovedManifest(token, entry, digest) {
+  if (entry?.argsHash !== undefined && entry.argsHash !== hashArgs([`--manifest-digest=${digest}`])) {
+    throw new Error(MANIFEST_MISMATCH);
+  }
+  const cached = completedApprovedManifests.get(token);
+  if (cached) {
+    return { ...cached, status: 'ok', outcome: 'already_processed' };
+  }
+  return {
+    ...(entry?.replay || {}),
+    approved: true,
+    count: entry?.replay?.count ?? 0,
+    status: 'ok',
+    outcome: 'already_processed',
+    manifestDigest: digest,
+    replayUnavailable: true,
+    note: REPLAY_UNAVAILABLE_NOTE,
+  };
+}
+
+// Same token, same process: wait for the in-flight run instead of starting a
+// second one. A lock owned by another process cannot be awaited here, so the
+// caller gets a retryable error rather than a duplicate submission.
+async function inflightApprovedRun(token, entry, argsCommitted, mismatchMessage) {
+  if (!matchesApprovedArgs(argsCommitted, entry)) throw new Error(mismatchMessage);
+  const inflight = inflightApprovedRuns.get(token);
+  if (!inflight) {
+    return {
+      status: 'error',
+      code: 'SUBMIT_IN_PROGRESS',
+      retriable: true,
+      message:
+        'Another caller is executing this approval token right now. Retry after it finishes to receive the recorded result.',
+    };
+  }
+  const result = await inflight.run;
+  return { ...result, status: 'ok', outcome: 'already_processed', coalesced: true };
+}
+
 async function runApprovedManifest(args = {}) {
   if (args.approvedByUser !== true) {
     throw new Error('approvedByUser must be true after explicit user approval for this exact manifest.');
@@ -2468,69 +2572,101 @@ async function runApprovedManifest(args = {}) {
   const digest = manifestDigest(commands);
   const synthetic = [`--manifest-digest=${digest}`];
   const token = String(args.approvalToken || '');
-  const inspection = inspectApprovalToken(token);
-  if (inspection.state === 'already_consumed') {
-    return { status: 'ok', outcome: 'already_processed' };
+
+  // #1227: lock first, consume only after the whole batch succeeded. Burning
+  // the token up front let a failed batch short-circuit to already_processed
+  // on retry with no results at all.
+  const claim = claimApprovalToken(token);
+  if (claim.state === 'already_consumed') {
+    return replayApprovedManifest(token, claim.entry, digest);
   }
-  if (inspection.state === 'expired') {
+  if (claim.state === 'expired') {
     return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
   }
-  if (inspection.state === 'not_found') {
+  if (claim.state === 'not_found') {
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
-  if (!inspection.entry || inspection.entry.argsHash !== hashArgs(synthetic)) {
-    throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
+  if (claim.state === 'inflight') {
+    return inflightApprovedRun(token, claim.entry, synthetic, MANIFEST_MISMATCH);
   }
-  const stored = consumeApprovalToken(token);
-  if (!stored) {
-    const recheck = inspectApprovalToken(token);
-    if (recheck.state === 'already_consumed') return { status: 'ok', outcome: 'already_processed' };
-    if (recheck.state === 'expired') return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
-    return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
-  }
-  if (stored.argsHash !== hashArgs(synthetic)) {
-    throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
+  if (claim.entry.argsHash !== hashArgs(synthetic)) {
+    releaseApprovalToken(token);
+    throw new Error(MANIFEST_MISMATCH);
   }
 
-  const results = [];
-  for (const command of commands) {
-    const result = await runHcloud(command.args, {
-      allowWrites: true,
-      timeoutMs: args.timeoutMs,
-      maxRetries: args.maxRetries,
-      cwd: args.cwd,
-      createToken: false,
-    });
-    const entry = {
-      args: redactSecrets(command.args),
-      note: command.note,
-      ok: result.ok === true,
-      exitCode: result.exitCode,
-      signal: result.signal,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    };
-    if (result.errorCode) entry.errorCode = result.errorCode;
-    if (result.nextStep) entry.nextStep = result.nextStep;
-    results.push(entry);
-    if (result.ok !== true && args.continueOnError !== true) {
-      return {
-        approved: true,
-        partial: true,
-        stoppedAt: results.length - 1,
-        count: results.length,
-        results,
-        manifestDigest: digest,
+  const run = (async () => {
+    const results = [];
+    for (const command of commands) {
+      let result;
+      try {
+        result = await runHcloud(command.args, {
+          allowWrites: true,
+          timeoutMs: args.timeoutMs,
+          maxRetries: args.maxRetries,
+          cwd: args.cwd,
+          createToken: false,
+        });
+      } catch (error) {
+        releaseApprovalToken(token, { code: 'EXECUTION_THREW', message: String(error?.message || error) });
+        throw error;
+      }
+      const entry = {
+        args: redactSecrets(command.args),
+        note: command.note,
+        ok: result.ok === true,
+        exitCode: result.exitCode,
+        signal: result.signal,
+        stdout: result.stdout,
+        stderr: result.stderr,
       };
+      if (result.errorCode) entry.errorCode = result.errorCode;
+      if (result.nextStep) entry.nextStep = result.nextStep;
+      results.push(entry);
+      if (result.ok !== true && args.continueOnError !== true) {
+        releaseApprovalToken(token, {
+          code: result.errorCode || 'MANIFEST_STEP_FAILED',
+          stoppedAt: results.length - 1,
+        });
+        return {
+          approved: true,
+          partial: true,
+          stoppedAt: results.length - 1,
+          count: results.length,
+          results,
+          manifestDigest: digest,
+          retriable: true,
+          approvalTokenRetained: true,
+          note: 'Approval token retained after this failure; a retry re-executes the whole manifest.',
+        };
+      }
     }
+    const final = {
+      approved: true,
+      ok: results.every((result) => result.ok),
+      count: results.length,
+      results,
+      manifestDigest: digest,
+    };
+    if (final.ok) {
+      completeApprovalToken(token, { ok: true, count: results.length, manifestDigest: digest });
+      completedApprovedManifests.set(token, final);
+      return final;
+    }
+    // continueOnError collected failures: the batch did not succeed, so keep
+    // the token usable and say so.
+    releaseApprovalToken(token, { code: 'MANIFEST_STEPS_FAILED', count: results.length });
+    final.retriable = true;
+    final.approvalTokenRetained = true;
+    final.note = 'Approval token retained after this failure; a retry re-executes the whole manifest.';
+    return final;
+  })();
+
+  inflightApprovedRuns.set(token, { run, argsCommitted: synthetic });
+  try {
+    return await run;
+  } finally {
+    inflightApprovedRuns.delete(token);
   }
-  return {
-    approved: true,
-    ok: results.every((result) => result.ok),
-    count: results.length,
-    results,
-    manifestDigest: digest,
-  };
 }
 
 async function runApprovedCommand(args = {}) {
@@ -2538,57 +2674,90 @@ async function runApprovedCommand(args = {}) {
     throw new Error('approvedByUser must be true after explicit user approval for this exact command.');
   }
   const token = String(args.approvalToken || '');
+  const providedArgs = Array.isArray(args.args) ? args.args.map(String) : [];
+
+  // #1227: take the execution lock before running, but do NOT consume the
+  // token yet. Consuming up front made a failed execution unrecoverable: the
+  // retry hit the tombstone and returned {outcome:'already_processed'} with no
+  // result at all. The token is now completed only after the command actually
+  // succeeded, and released after a failure so the same token stays retryable.
+  const claim = claimApprovalToken(token);
 
   // D4-24 precise JSON contract (#745): expired and already-consumed tokens
   // return a structured result instead of throwing a generic Error string, so
   // clients can machine-assert the two non-success states.
-  const inspection = inspectApprovalToken(token);
-  if (inspection.state === 'already_consumed') {
-    return { status: 'ok', outcome: 'already_processed' };
+  if (claim.state === 'already_consumed') {
+    return replayApprovedRun(token, claim.entry, providedArgs);
   }
-  if (inspection.state === 'expired') {
+  if (claim.state === 'expired') {
     return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
   }
-  if (inspection.state === 'not_found') {
+  if (claim.state === 'not_found') {
     // A token that was never created (typo / unknown / pruned beyond the
     // tombstone window) is still a rejection, but carries no expired/already
     // semantics — surface a distinct code so clients can tell the cases apart.
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
-
-  const stored = consumeApprovalToken(token);
-  if (!stored) {
-    // Defensive: inspectApprovalToken said 'valid' but consume returned null
-    // (e.g. raced and pruned between the two reads). Re-classify so we never
-    // return a misleading success.
-    const recheck = inspectApprovalToken(token);
-    if (recheck.state === 'expired') return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
-    if (recheck.state === 'already_consumed') return { status: 'ok', outcome: 'already_processed' };
-    return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
+  if (claim.state === 'inflight') {
+    // Concurrent call with the same token: coalesce onto the in-process run so
+    // only one submission happens. A lock held by another process cannot be
+    // awaited here — surface it as a retryable error instead of duplicating.
+    return inflightApprovedRun(token, claim.entry, providedArgs);
   }
-  const providedArgs = Array.isArray(args.args) ? args.args.map(String) : [];
+
+  const stored = claim.entry;
   if (hashArgs(providedArgs) !== stored.argsHash) {
     const redactedStored = JSON.stringify(stored.argsRedacted);
     const redactedProvided = JSON.stringify(redactSecrets(providedArgs));
     if (redactedStored !== redactedProvided) {
-      throw new Error(
-        'Provided args do not match the approved plan. Use the exact args from the plan. ' +
-          'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in approvedCommand.',
-      );
+      // Not an execution failure: drop the lock so the caller can retry with
+      // the exact approved args while the token is still valid.
+      releaseApprovalToken(token);
+      throw new Error(APPROVED_ARGS_MISMATCH);
     }
   }
   const executedPlan = executedPlanFor(providedArgs);
-  const result = await runHcloud(providedArgs, {
-    allowWrites: true,
-    timeoutMs: args.timeoutMs,
-    maxRetries: args.maxRetries,
-    cwd: args.cwd,
-    stdin: args.stdin,
-    createToken: false,
-  });
-  result.approved = true;
-  result.plan = executedPlan;
-  return result;
+
+  const run = (async () => {
+    let result;
+    try {
+      result = await runHcloud(providedArgs, {
+        allowWrites: true,
+        timeoutMs: args.timeoutMs,
+        maxRetries: args.maxRetries,
+        cwd: args.cwd,
+        stdin: args.stdin,
+        createToken: false,
+      });
+    } catch (error) {
+      // Thrown execution (blocked classification, spawn failure, ...): keep the
+      // token usable and record why, then rethrow unchanged.
+      releaseApprovalToken(token, { code: 'EXECUTION_THREW', message: String(error?.message || error) });
+      throw error;
+    }
+    result.approved = true;
+    result.plan = executedPlan;
+    if (result.ok === true) {
+      completeApprovalToken(token, replaySummary(result));
+      completedApprovedRuns.set(token, result);
+      return result;
+    }
+    releaseApprovalToken(token, {
+      code: result.errorCode || 'EXECUTION_FAILED',
+      exitCode: result.exitCode ?? null,
+    });
+    result.retriable = true;
+    result.approvalTokenRetained = true;
+    result.note = 'Approval token retained after this failure; retry with the same approvalToken to re-execute.';
+    return result;
+  })();
+
+  inflightApprovedRuns.set(token, { run, providedArgs });
+  try {
+    return await run;
+  } finally {
+    inflightApprovedRuns.delete(token);
+  }
 }
 
 function serviceCatalog(intent = '') {

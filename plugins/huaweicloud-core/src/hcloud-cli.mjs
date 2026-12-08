@@ -72,10 +72,12 @@ function pruneStale(map, now = Date.now()) {
 // Approval token lifecycle states, surfaced to callers so they can emit the
 // precise JSON contract required by D4-24 (#745):
 //   'valid'            — token exists, not expired, not yet consumed
+//   'inflight'         — a caller is executing with this token right now (#1227)
 //   'expired'          — token exists but createdAt is past APPROVAL_TTL_MS
-//   'already_consumed' — token was consumed on a prior call (tombstone kept)
+//   'already_consumed' — token was consumed on a prior successful call (tombstone kept)
 //   'not_found'        — token was never created (unknown / typo / pruned)
 const TOKEN_STATE_VALID = 'valid';
+const TOKEN_STATE_INFLIGHT = 'inflight';
 const TOKEN_STATE_EXPIRED = 'expired';
 const TOKEN_STATE_ALREADY_CONSUMED = 'already_consumed';
 const TOKEN_STATE_NOT_FOUND = 'not_found';
@@ -101,9 +103,66 @@ export function inspectApprovalToken(token) {
   const map = readApprovals();
   const entry = map[token];
   if (!entry) return { state: TOKEN_STATE_NOT_FOUND };
-  if (entry.consumedAt !== undefined) return { state: TOKEN_STATE_ALREADY_CONSUMED };
+  if (entry.consumedAt !== undefined) return { state: TOKEN_STATE_ALREADY_CONSUMED, entry };
   if (Date.now() - entry.createdAt > APPROVAL_TTL_MS) return { state: TOKEN_STATE_EXPIRED };
+  if (entry.inflightAt !== undefined) return { state: TOKEN_STATE_INFLIGHT, entry };
   return { state: TOKEN_STATE_VALID, entry };
+}
+
+// #1227 phase 1 of the pending → submitting → succeeded/failed machine: take
+// the execution lock WITHOUT consuming the token. Consuming up front is what
+// turned a failed submission into a false "already_processed" on retry. The
+// caller completes the token only after the side effect succeeded, or releases
+// it after a failure so the same token stays retryable.
+export function claimApprovalToken(token) {
+  const map = readApprovals();
+  const entry = map[token];
+  if (!entry) return { state: TOKEN_STATE_NOT_FOUND };
+  if (entry.consumedAt !== undefined) return { state: TOKEN_STATE_ALREADY_CONSUMED, entry };
+  if (Date.now() - entry.createdAt > APPROVAL_TTL_MS) {
+    delete map[token];
+    writeApprovals(map);
+    return { state: TOKEN_STATE_EXPIRED };
+  }
+  if (entry.inflightAt !== undefined) return { state: TOKEN_STATE_INFLIGHT, entry };
+  const claimed = { ...entry, inflightAt: Date.now() };
+  map[token] = claimed;
+  writeApprovals(map);
+  return { state: TOKEN_STATE_VALID, entry: claimed };
+}
+
+// #1227 phase 2 (success): write the tombstone only now, carrying a
+// non-sensitive replay summary. Command output never lands in the approval
+// file — it may hold credentials the redactor does not recognise.
+export function completeApprovalToken(token, replay = null) {
+  const map = readApprovals();
+  const entry = map[token];
+  if (!entry || entry.consumedAt !== undefined) return false;
+  const tombstone = { createdAt: entry.createdAt, consumedAt: Date.now(), outcome: 'succeeded' };
+  if (entry.argsHash !== undefined) tombstone.argsHash = entry.argsHash;
+  if (entry.argsRedacted !== undefined) tombstone.argsRedacted = entry.argsRedacted;
+  if (replay && typeof replay === 'object' && !Array.isArray(replay)) tombstone.replay = replay;
+  map[token] = tombstone;
+  writeApprovals(map);
+  return true;
+}
+
+// #1227 phase 2 (failure): clear the inflight lock and record why, so the same
+// token can be retried instead of short-circuiting to already_processed. The
+// entry keeps its original TTL — a retry after expiry is still rejected.
+export function releaseApprovalToken(token, failure = null) {
+  const map = readApprovals();
+  const entry = map[token];
+  if (!entry || entry.consumedAt !== undefined) return false;
+  const released = { ...entry };
+  delete released.inflightAt;
+  if (failure && typeof failure === 'object') {
+    released.lastFailureAt = Date.now();
+    released.lastFailure = failure;
+  }
+  map[token] = released;
+  writeApprovals(map);
+  return true;
 }
 
 // Backward-compatible single-use consume. Returns the stored entry on first
