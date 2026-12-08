@@ -12,6 +12,6 @@ export const supabaseMgrPack: Pack = {
   title: 'Supabase MCP (Mgr)',
   description:
     'RDS Supabase application lifecycle management through the official mcp_huaweicloud_rds_supabase_mgr server proxied as a local child process: creation orchestration and scenario-based creation (new or linked PostgreSQL instance), EIP purchase/bind, SSL certificates, OBS storage attach, auth/login config, API key delivery, prepaid orders, app & managed-instance start/stop/restart, security groups, deletion with four-layer protection and residual cleanup — all through one generic call face. Credentials reuse the devkit S1 store automatically; every write runs two-phase (plan_id preview → confirm) under the server-side security model.',
-  skills: ['huawei-cloud-supabase-mgr'],
+  skills: ['huawei-cloud-rds-supabase-mgr'],
   tools: SUPABASE_MGR_TOOLS.map((tool) => tool.name),
 };
