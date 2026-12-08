@@ -21,6 +21,8 @@ const PACK_IDS: readonly PackId[] = [
   'huaweicloud-open-mcp',
   'secrets',
   'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
 ];
 
 interface ListPacksPayload {
@@ -71,10 +73,10 @@ interface ClientToolResult {
   isError?: boolean;
 }
 
-test('huaweicloud_list_packs returns all 11 packs, sandbox carries exactly 17 tool names', async () => {
+test('huaweicloud_list_packs returns all 13 packs, sandbox carries exactly 17 tool names', async () => {
   const result = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
   assert.equal(result.ok, true);
-  assert.equal(result.count, 11);
+  assert.equal(result.count, 13);
   assert.deepEqual(
     result.packs.map((pack) => pack.id),
     PACK_IDS,
@@ -82,7 +84,12 @@ test('huaweicloud_list_packs returns all 11 packs, sandbox carries exactly 17 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    if (pack.id === 'huaweicloud-open-mcp' || pack.id === 'gaussdb') {
+    if (
+      pack.id === 'huaweicloud-open-mcp' ||
+      pack.id === 'gaussdb' ||
+      pack.id === 'supabase-mgr' ||
+      pack.id === 'supabase-data'
+    ) {
       // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway and gaussdb
       // packs off; an explicit DEVKIT_PACKS naming them opts in (pack-enable
       // covers that).
@@ -388,7 +395,7 @@ test('pack_info schema output matches the tools/list rendering after stripping i
     // tools - 1 = 61, including the async-exec claim protocol's exec_poll,
     // the port-pr6 shutdown, the async-expose expose_poll, and the gaussdb
     // proxy trio.
-    assert.equal(compared, 61, 'every registered tool must be compared');
+    assert.equal(compared, 67, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();

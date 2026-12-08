@@ -20,6 +20,8 @@ import { HUAWEICLOUD_OPEN_MCP_TOOLS } from './packs/huaweicloud-open-mcp/tools.t
 import { HUAWEICLOUD_CLI_TOOLS } from './packs/huaweicloud-cli/tools.ts';
 import { SECRETS_TOOLS } from './packs/secrets/tools.ts';
 import { GAUSSDB_TOOLS } from './packs/gaussdb/tools.ts';
+import { SUPABASE_MGR_TOOLS } from './packs/supabase-mgr/tools.ts';
+import { SUPABASE_DATA_TOOLS } from './packs/supabase-data/tools.ts';
 // The pack tool arrays own the pack tools' names and descriptions; this
 // registry derives its pack entries from the same arrays (registry.ts
 // already pulls every pack module into this import graph for the handler
@@ -37,6 +39,8 @@ for (const tools of [
   HUAWEICLOUD_CLI_TOOLS,
   SECRETS_TOOLS,
   GAUSSDB_TOOLS,
+  SUPABASE_MGR_TOOLS,
+  SUPABASE_DATA_TOOLS,
 ]) {
   for (const tool of tools) packToolDescriptions.set(tool.name, tool.description);
 }
@@ -307,6 +311,30 @@ export const TOOL_DEFINITIONS_LITERALS = [
   {
     name: 'huaweicloud_gaussdb_restart',
     description: packDescription('huaweicloud_gaussdb_restart'),
+  },
+  {
+    name: 'huaweicloud_supabase_mgr_list_tools',
+    description: packDescription('huaweicloud_supabase_mgr_list_tools'),
+  },
+  {
+    name: 'huaweicloud_supabase_mgr_call',
+    description: packDescription('huaweicloud_supabase_mgr_call'),
+  },
+  {
+    name: 'huaweicloud_supabase_mgr_restart',
+    description: packDescription('huaweicloud_supabase_mgr_restart'),
+  },
+  {
+    name: 'huaweicloud_supabase_data_list_tools',
+    description: packDescription('huaweicloud_supabase_data_list_tools'),
+  },
+  {
+    name: 'huaweicloud_supabase_data_call',
+    description: packDescription('huaweicloud_supabase_data_call'),
+  },
+  {
+    name: 'huaweicloud_supabase_data_restart',
+    description: packDescription('huaweicloud_supabase_data_restart'),
   },
 ] as const;
 

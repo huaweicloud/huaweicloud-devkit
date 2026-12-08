@@ -11,6 +11,10 @@ import { huaweicloudOpenMcpPack } from './huaweicloud-open-mcp/pack.ts';
 import { secretsPack } from './secrets/pack.ts';
 import { gaussdbPack } from './gaussdb/pack.ts';
 import { GAUSSDB_TOOL_HANDLERS } from './gaussdb/tools.ts';
+import { supabaseMgrPack } from './supabase-mgr/pack.ts';
+import { SUPABASE_MGR_TOOL_HANDLERS } from './supabase-mgr/tools.ts';
+import { supabaseDataPack } from './supabase-data/pack.ts';
+import { SUPABASE_DATA_TOOL_HANDLERS } from './supabase-data/tools.ts';
 import { UPDATE_TOOL_HANDLERS } from './update/tools.ts';
 import { SANDBOX_TOOL_HANDLERS } from './sandbox/tools.ts';
 import { AUTH_TOOL_HANDLERS } from './auth/tools.ts';
@@ -98,6 +102,12 @@ export const PACK_OF = {
   huaweicloud_gaussdb_list_tools: 'gaussdb',
   huaweicloud_gaussdb_call: 'gaussdb',
   huaweicloud_gaussdb_restart: 'gaussdb',
+  huaweicloud_supabase_mgr_list_tools: 'supabase-mgr',
+  huaweicloud_supabase_mgr_call: 'supabase-mgr',
+  huaweicloud_supabase_mgr_restart: 'supabase-mgr',
+  huaweicloud_supabase_data_list_tools: 'supabase-data',
+  huaweicloud_supabase_data_call: 'supabase-data',
+  huaweicloud_supabase_data_restart: 'supabase-data',
 } as const satisfies Record<ToolName, PackId>;
 
 // The pack-owned tool names: every PACK_OF key whose owner is not core.
@@ -129,6 +139,8 @@ export const PACK_TOOL_HANDLERS = {
   ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
   ...SECRETS_TOOL_HANDLERS,
   ...GAUSSDB_TOOL_HANDLERS,
+  ...SUPABASE_MGR_TOOL_HANDLERS,
+  ...SUPABASE_DATA_TOOL_HANDLERS,
 } satisfies Record<PackToolName, PackToolDefinition['handler']>;
 
 // Runtime guard over the same table: true exactly for the PackToolName
@@ -208,4 +220,6 @@ export const PACKS: readonly Pack[] = [
   huaweicloudOpenMcpPack,
   secretsPack,
   gaussdbPack,
+  supabaseMgrPack,
+  supabaseDataPack,
 ];

@@ -161,6 +161,14 @@ export const PACK_DEPENDENCIES = {
   discovery: [],
   'huaweicloud-open-mcp': ['open-mcp-gateway'],
   gaussdb: ['gaussdb-mcp'],
+  // Source-mode integration: the supabase children run from the local
+  // checkout announced by HUAWEICLOUD_SUPABASE_REPO (uv --directory), so
+  // there is no installable binary dependency to declare — the empty list
+  // is the declaration. When the upstream PyPI packages catch up, add the
+  // DEPENDENCIES entries + pip-tool installers and edge these packs onto
+  // them (the gaussdb precedent).
+  'supabase-mgr': [],
+  'supabase-data': [],
   secrets: [],
 } as const satisfies Record<PackId, readonly DependencyId[]>;
 
@@ -234,11 +242,18 @@ export interface ParsedPacksEnv {
 // (env, `packs enable`, or the session-scoped packs_configure), so the pack
 // is disabled by default, never removed. huaweicloud-open-mcp carries a
 // local gateway sidecar and delegated authorization (its own policy file);
-// gaussdb spawns a Python child with write-capable cloud tools. Shipping
-// both off by default keeps the out-of-box footprint lean while the
-// explicit opt-in path stays one line away. Everything else keeps its
-// current default-on behavior.
-export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp', 'gaussdb'];
+// gaussdb spawns a Python child with write-capable cloud tools; the two
+// supabase packs each spawn a Python child (mgr: account-level cloud writes
+// under a two-phase confirmation model; data: per-app data-plane binding
+// with a bypasses-RLS service-role key). Shipping all four off by default
+// keeps the out-of-box footprint lean while the explicit opt-in path stays
+// one line away. Everything else keeps its current default-on behavior.
+export const DEFAULT_OFF_PACKS: readonly PackId[] = [
+  'huaweicloud-open-mcp',
+  'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
+];
 
 // The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
 // DEFAULT_OFF_PACKS, already closed (core is force-included by construction —
