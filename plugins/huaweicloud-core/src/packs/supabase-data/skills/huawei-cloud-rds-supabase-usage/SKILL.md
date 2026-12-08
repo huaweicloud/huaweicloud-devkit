@@ -1,14 +1,15 @@
 ---
 name: huawei-cloud-rds-supabase-usage
-description: '华为云 RDS Supabase 平台开发技能（全托管 Supabase 栈：Kong 网关、PostgREST、GoTrue 认证、Storage、Realtime、pgvector）。Use when：使用 supabase-js / @supabase/ssr 客户端库或 Next.js、React、SvelteKit、Astro、Remix 集成；认证问题（login、logout、sessions、JWT、cookies、getSession、getUser、RLS）；schema 变更与 init.sql 部署；REST/Data API 行为异常（permission denied、schema cache、42501、超时、表不可见）；Postgres 错误与性能问题（慢查询、索引、连接、锁）；Storage 故障、Realtime 断连；向量检索；服务端计算与定时任务。不适用于：MCP 服务器安装配置与实例管理、SQL 与 schema 质量规则库。
+description:
+  '华为云 RDS Supabase 平台开发技能（全托管 Supabase 栈：Kong 网关、PostgREST、GoTrue 认证、Storage、Realtime、pgvector）。Use when：使用 supabase-js / @supabase/ssr 客户端库或 Next.js、React、SvelteKit、Astro、Remix 集成；认证问题（login、logout、sessions、JWT、cookies、getSession、getUser、RLS）；schema 变更与 init.sql 部署；REST/Data API 行为异常（permission denied、schema cache、42501、超时、表不可见）；Postgres 错误与性能问题（慢查询、索引、连接、锁）；Storage 故障、Realtime 断连；向量检索；服务端计算与定时任务。不适用于：MCP 服务器安装配置与实例管理、SQL 与 schema 质量规则库。
   English triggers: supabase-js client, ssr integration, auth login session jwt, rls permission denied, 42501 schema cache, realtime storage, pgvector search, pg_cron jobs.'
 license: MIT
-version: "0.2.5"
+version: '0.2.5'
 tags: [huawei-cloud, rds, supabase, client, debugging]
 metadata:
-  version: "0.2.5"
+  version: '0.2.5'
   author: fitz-liujian
-  derived-from: "supabase/agent-skills@c9be0e9 (MIT)"
+  derived-from: 'supabase/agent-skills@c9be0e9 (MIT)'
 ---
 
 # 华为云 RDS Supabase 开发
@@ -31,11 +32,11 @@ metadata:
 
 本技能只管**应用开发与平台排错**。以下任务不在本技能范围内，如实告知用户另寻通道，不硬干：
 
-| 任务 | 边界外原因 |
-|---|---|
-| 数据面 MCP 服务器的安装配置与工具清单 | 服务器文档与安装规程属服务器仓（见上节链接），本技能只按已接入的工具调用 |
-| 实例开通、EIP、SSL、安全组等云资源管理 | 云控制台或管理面通道 |
-| SQL 编写质量与 schema 设计规则库、索引选型 | 通用 Postgres 规范与官方文档 |
+| 任务                                       | 边界外原因                                                               |
+| ------------------------------------------ | ------------------------------------------------------------------------ |
+| 数据面 MCP 服务器的安装配置与工具清单      | 服务器文档与安装规程属服务器仓（见上节链接），本技能只按已接入的工具调用 |
+| 实例开通、EIP、SSL、安全组等云资源管理     | 云控制台或管理面通道                                                     |
+| SQL 编写质量与 schema 设计规则库、索引选型 | 通用 Postgres 规范与官方文档                                             |
 
 ## 核心原则
 
@@ -82,15 +83,15 @@ alter default privileges for role postgres in schema public
 
 平台操作经 `mcp-huaweicloud-rds-supabase`（38 工具）。**以工具注册表为准，不凭记忆猜测工具名或参数。**
 
-| 分组 | 代表工具 |
-|---|---|
-| SQL 执行 | execute_sql（整批单事务，失败自动回滚；read_only 白名单） |
-| 结构查询 | list_tables、list_table_columns、list_indexes、list_constraints、get_function_definition |
-| 安全检查 | get_rls_status、list_rls_policies、get_advisors |
-| 用户管理 | list/get/create/update/delete_auth_user（GoTrue admin API） |
-| 运行排查 | get_database_connections、explain_query |
-| 扩展 | list_extensions、list_available_extensions |
-| 存储与平台 | get_storage_config、update_storage_config、verify_jwt_secret |
+| 分组       | 代表工具                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| SQL 执行   | execute_sql（整批单事务，失败自动回滚；read_only 白名单）                                |
+| 结构查询   | list_tables、list_table_columns、list_indexes、list_constraints、get_function_definition |
+| 安全检查   | get_rls_status、list_rls_policies、get_advisors                                          |
+| 用户管理   | list/get/create/update/delete_auth_user（GoTrue admin API）                              |
+| 运行排查   | get_database_connections、explain_query                                                  |
+| 扩展       | list_extensions、list_available_extensions                                               |
+| 存储与平台 | get_storage_config、update_storage_config、verify_jwt_secret                             |
 
 完整清单与安装配置见服务器文档：https://github.com/huaweicloud/rds-supabase-fullstack/blob/main/server/mcp_huaweicloud_rds_supabase/README.md
 
@@ -126,14 +127,14 @@ alter default privileges for role postgres in schema public
 
 收到平台错误先按症状定位层，再修复：
 
-| 症状 | 首查 |
-|---|---|
-| PostgREST `42501` permission denied | 报错信息自带精确 GRANT 提示，直接按提示补授权 |
-| 接口返回空结果但数据存在 | RLS 策略（`get_rls_status` + `list_rls_policies`）；注意 UPDATE 无 SELECT 策略时静默 0 行 |
-| `prepared statement "..." does not exist` | 连接池 transaction 模式与预备语句冲突（改用简单查询协议或 session 池化） |
-| 新建表 403 / 不可见 | 先查 GRANT（两层机制），再查 RLS |
-| 慢查询 / 超时 | 数据库层：`explain (analyze, buffers)`；pg_stat_statements 需经 RDS 参数模板启用（本部署无 ALTER SYSTEM 权限）；Kong 网关约 60 秒超时 |
-| 服务级错误 | Kong / PostgREST / GoTrue / Realtime 容器日志（部署方运维通道）→ RDS 控制台日志 |
+| 症状                                      | 首查                                                                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgREST `42501` permission denied       | 报错信息自带精确 GRANT 提示，直接按提示补授权                                                                                         |
+| 接口返回空结果但数据存在                  | RLS 策略（`get_rls_status` + `list_rls_policies`）；注意 UPDATE 无 SELECT 策略时静默 0 行                                             |
+| `prepared statement "..." does not exist` | 连接池 transaction 模式与预备语句冲突（改用简单查询协议或 session 池化）                                                              |
+| 新建表 403 / 不可见                       | 先查 GRANT（两层机制），再查 RLS                                                                                                      |
+| 慢查询 / 超时                             | 数据库层：`explain (analyze, buffers)`；pg_stat_statements 需经 RDS 参数模板启用（本部署无 ALTER SYSTEM 权限）；Kong 网关约 60 秒超时 |
+| 服务级错误                                | Kong / PostgREST / GoTrue / Realtime 容器日志（部署方运维通道）→ RDS 控制台日志                                                       |
 
 组件错误码语义可查 supabase 调试文档（忽略云日志部分）。
 

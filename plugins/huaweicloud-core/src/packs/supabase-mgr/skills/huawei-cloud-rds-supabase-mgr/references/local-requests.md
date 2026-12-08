@@ -8,9 +8,9 @@
 
 ### 改应用密码（change_supabase_application_password）
 
-| 字段 | 规则 | 秘密 |
-|---|---|---|
-| application_password | 唯一允许的字段；非空、≤2048、无控制字符 | 是 |
+| 字段                 | 规则                                    | 秘密 |
+| -------------------- | --------------------------------------- | ---- |
+| application_password | 唯一允许的字段；非空、≤2048、无控制字符 | 是   |
 
 只改应用密码，不接受 instance_password（数据库密码另管）。后端密码策略仍权威；改完由用户实际登录验证。
 
@@ -18,14 +18,14 @@
 
 顶层八选一或多选，**全部可选但值不得为空**；省略=不变，没有"传空值清空"：
 
-| 字段 | 规则 | 秘密 |
-|---|---|---|
-| enable_account_sign_up / enable_anonymous_users | 布尔 | 否 |
-| site_url / api_external_url | 合法 URL（http/https，不允许内嵌账号密码/片段） | 否 |
-| allow_redirect_urls | 逗号分隔，最多 10 个 URL | 否 |
-| github_oauth_provider | 见下 | 部分 |
-| email_oauth_provider | 见下 | 部分 |
-| email_template_config | 见下 | 否 |
+| 字段                                            | 规则                                            | 秘密 |
+| ----------------------------------------------- | ----------------------------------------------- | ---- |
+| enable_account_sign_up / enable_anonymous_users | 布尔                                            | 否   |
+| site_url / api_external_url                     | 合法 URL（http/https，不允许内嵌账号密码/片段） | 否   |
+| allow_redirect_urls                             | 逗号分隔，最多 10 个 URL                        | 否   |
+| github_oauth_provider                           | 见下                                            | 部分 |
+| email_oauth_provider                            | 见下                                            | 部分 |
+| email_template_config                           | 见下                                            | 否   |
 
 **api_external_url 跟着公网地址走**：EIP 绑定成功后必须同步更新为拼装的公网访问地址（场景四的强制步骤）；解绑后旧值失效，与用户确认改回内网地址还是等重新绑定。
 
@@ -37,13 +37,13 @@
 
 ### 存储对接（update_supabase_storage）
 
-| 字段 | 规则 | 秘密 |
-|---|---|---|
-| enabled | 必填，布尔 | 否 |
-| type | 固定 `obs` | 否 |
-| bucket_name | 启用时必填；`[a-zA-Z0-9.\-]{3,64}` | 否 |
-| ak | 启用时必填；`[a-zA-Z0-9_-]{1,32}` | **是** |
-| sk | 启用时**唯一可省**的字段（条件见下） | **是** |
+| 字段        | 规则                                 | 秘密   |
+| ----------- | ------------------------------------ | ------ |
+| enabled     | 必填，布尔                           | 否     |
+| type        | 固定 `obs`                           | 否     |
+| bucket_name | 启用时必填；`[a-zA-Z0-9.\-]{3,64}`   | 否     |
+| ak          | 启用时必填；`[a-zA-Z0-9_-]{1,32}`    | **是** |
+| sk          | 启用时**唯一可省**的字段（条件见下） | **是** |
 
 **省略 SK 的条件**（服务端提交前实时核验）：存储已启用 **且** AK 与当前一致。首次启用或换 AK 必须给全。禁用时（enabled=false）三个字段必须全空。
 

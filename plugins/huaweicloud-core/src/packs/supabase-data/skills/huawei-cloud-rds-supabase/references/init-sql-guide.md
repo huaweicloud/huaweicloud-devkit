@@ -4,14 +4,14 @@ init.sql 是后端定义的迁移脚本（建表、授权、行级安全策略�
 
 ## 1. 可重复执行（同一脚本跑多次不报错）
 
-| 场景 | 写法 |
-|---|---|
-| 建表 | `CREATE TABLE IF NOT EXISTS public.t (...)` |
-| 函数/视图/触发器 | `CREATE OR REPLACE FUNCTION/POLICY` |
-| 列新增 | `ALTER TABLE t ADD COLUMN IF NOT EXISTS c text` |
-| 索引 | `CREATE INDEX IF NOT EXISTS i ON t (c)` |
-| 种子数据 | `INSERT ... ON CONFLICT (pk) DO NOTHING` |
-| 权限 | `GRANT`（天然可重复） |
+| 场景             | 写法                                            |
+| ---------------- | ----------------------------------------------- |
+| 建表             | `CREATE TABLE IF NOT EXISTS public.t (...)`     |
+| 函数/视图/触发器 | `CREATE OR REPLACE FUNCTION/POLICY`             |
+| 列新增           | `ALTER TABLE t ADD COLUMN IF NOT EXISTS c text` |
+| 索引             | `CREATE INDEX IF NOT EXISTS i ON t (c)`         |
+| 种子数据         | `INSERT ... ON CONFLICT (pk) DO NOTHING`        |
+| 权限             | `GRANT`（天然可重复）                           |
 
 ## 2. 整批一个事务，失败自动回滚
 

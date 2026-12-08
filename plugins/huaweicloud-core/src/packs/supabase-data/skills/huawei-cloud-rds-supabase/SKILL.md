@@ -1,13 +1,14 @@
 ---
 name: huawei-cloud-rds-supabase
-description: '华为云 RDS Supabase 管理技能：管理部署在华为云 RDS PostgreSQL 上的全托管 Supabase 平台（Kong 网关、PostgREST、GoTrue、Storage、Realtime）。Web 应用开发中，后端代码以 init.sql 迁移脚本（DDL、GRANT 等初始化 SQL）形式存在，经本技能部署为数据库层定义，前端经 REST API 直接消费。Use when：RDS Supabase 应用创建完成或选定后，通过 devkit 的 huaweicloud_supabase_data_call 调用面操作数据面（绑定档案 supabase-bindings.json 提供 URL 与 Key，密钥不进对话）；开发中执行后端代码 init.sql 迁移脚本（建表、授权、RLS、函数）；查询数据库结构与数据；管理登录用户；配置存储桶；检查行级安全（RLS）与安全建议；排查连接与执行计划。本 MCP 服务器基于 HenkDz/selfhosted-supabase-mcp 改进。
+description:
+  '华为云 RDS Supabase 管理技能：管理部署在华为云 RDS PostgreSQL 上的全托管 Supabase 平台（Kong 网关、PostgREST、GoTrue、Storage、Realtime）。Web 应用开发中，后端代码以 init.sql 迁移脚本（DDL、GRANT 等初始化 SQL）形式存在，经本技能部署为数据库层定义，前端经 REST API 直接消费。Use when：RDS Supabase 应用创建完成或选定后，通过 devkit 的 huaweicloud_supabase_data_call 调用面操作数据面（绑定档案 supabase-bindings.json 提供 URL 与 Key，密钥不进对话）；开发中执行后端代码 init.sql 迁移脚本（建表、授权、RLS、函数）；查询数据库结构与数据；管理登录用户；配置存储桶；检查行级安全（RLS）与安全建议；排查连接与执行计划。本 MCP 服务器基于 HenkDz/selfhosted-supabase-mcp 改进。
   English triggers: install supabase mcp server, run init.sql migration, execute_sql deployment, read_only query, manage auth users, rls advisors security check, storage bucket config, troubleshoot slow queries.'
 license: MIT
-version: "2.8.0"
+version: '2.8.0'
 tags: [huawei-cloud, rds, supabase, postgresql, mcp]
 metadata:
   tags: [huawei-cloud, rds, supabase, postgresql, mcp]
-  version: "2.8.0"
+  version: '2.8.0'
 ---
 
 # 华为云 RDS Supabase 管理
@@ -48,11 +49,11 @@ metadata:
 
 **边界**：
 
-| 任务 | 归属 |
-|---|---|
-| 实例开通、续费、规格变更、备份策略 | 云平台控制台（本 MCP 不涉及） |
+| 任务                                       | 归属                                                                                                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 实例开通、续费、规格变更、备份策略         | 云平台控制台（本 MCP 不涉及）                                                                                                                            |
 | 绑定档案与 profile 管理（实例创建/选定后） | devkit 数据面绑定档案 `~/.config/huaweicloud/supabase-bindings.json`（命名 profile，密钥走文件引用；huaweicloud_supabase_data_call 的 profile 参数切换） |
-| `public.migrations` 表 | 平台内部对象：不读、不写、不依赖 |
+| `public.migrations` 表                     | 平台内部对象：不读、不写、不依赖                                                                                                                         |
 
 ## 安全硬约束与责任边界
 
@@ -143,25 +144,25 @@ NOTIFY pgrst, 'reload schema';            -- PostgREST 立即感知结构变更�
 
 ## 可用工具
 
-| 分类 | 工具 | 说明 |
-|---|---|---|
-| SQL 执行 | execute_sql | 执行任意 SQL；执行迁移脚本（init.sql）部署后端定义时，整批为单一事务，失败自动回滚；清理脚本（cleanup.sql）经同一通道按需执行；支持 read_only 参数 |
-| 结构查询 | list_tables, list_table_columns, list_indexes, list_constraints, list_foreign_keys, list_triggers, list_database_functions, get_function_definition, get_trigger_definition | 表、列、索引、约束、外键、触发器、函数定义 |
-| 安全检查 | get_rls_status, list_rls_policies, get_advisors | RLS 状态、策略明细、安全与性能建议 |
-| 运行排查 | get_database_connections, get_database_stats, explain_query | 活跃连接、数据库与 bgwriter 统计快照、执行计划 |
-| 扩展 | list_extensions, list_available_extensions | 已安装 / 可安装的扩展 |
-| 用户管理 | list/get/create/update/delete_auth_user | 登录用户的增删改查 |
-| 存储与平台 | get_storage_config, update_storage_config, rebuild_hooks, verify_jwt_secret, get_project_url, list_cron_jobs, get_cron_job_history, list_vector_indexes, get_index_stats, get_vector_index_stats | 存储配置、平台信息、定时任务、索引统计 |
-| 不可用工具（当前部署） | list_storage_buckets, list_storage_objects, list_realtime_publications, generate_typescript_types | 数据库直连通道在本部署形态不可用，调用时返回明确的错误说明；详见 references/related-tools.md |
+| 分类                   | 工具                                                                                                                                                                                             | 说明                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQL 执行               | execute_sql                                                                                                                                                                                      | 执行任意 SQL；执行迁移脚本（init.sql）部署后端定义时，整批为单一事务，失败自动回滚；清理脚本（cleanup.sql）经同一通道按需执行；支持 read_only 参数 |
+| 结构查询               | list_tables, list_table_columns, list_indexes, list_constraints, list_foreign_keys, list_triggers, list_database_functions, get_function_definition, get_trigger_definition                      | 表、列、索引、约束、外键、触发器、函数定义                                                                                                         |
+| 安全检查               | get_rls_status, list_rls_policies, get_advisors                                                                                                                                                  | RLS 状态、策略明细、安全与性能建议                                                                                                                 |
+| 运行排查               | get_database_connections, get_database_stats, explain_query                                                                                                                                      | 活跃连接、数据库与 bgwriter 统计快照、执行计划                                                                                                     |
+| 扩展                   | list_extensions, list_available_extensions                                                                                                                                                       | 已安装 / 可安装的扩展                                                                                                                              |
+| 用户管理               | list/get/create/update/delete_auth_user                                                                                                                                                          | 登录用户的增删改查                                                                                                                                 |
+| 存储与平台             | get_storage_config, update_storage_config, rebuild_hooks, verify_jwt_secret, get_project_url, list_cron_jobs, get_cron_job_history, list_vector_indexes, get_index_stats, get_vector_index_stats | 存储配置、平台信息、定时任务、索引统计                                                                                                             |
+| 不可用工具（当前部署） | list_storage_buckets, list_storage_objects, list_realtime_publications, generate_typescript_types                                                                                                | 数据库直连通道在本部署形态不可用，调用时返回明确的错误说明；详见 references/related-tools.md                                                       |
 
 ## 参数确认
 
-| 项 | 确认规则 |
-|---|---|
-| execute_sql.sql（迁移脚本） | 须通过第②步四项检查；采用可重复执行写法；不得包含无法在事务中执行的语句 |
-| execute_sql.read_only | 排查场景必须为 true；部署后端定义时为 false |
-| GRANT 对象与角色 | 遵循最小授权原则；对外表与内部表分别处理 |
-| 用户写操作（user_id / email） | 不可逆操作，执行前逐字核对 |
+| 项                            | 确认规则                                                                |
+| ----------------------------- | ----------------------------------------------------------------------- |
+| execute_sql.sql（迁移脚本）   | 须通过第②步四项检查；采用可重复执行写法；不得包含无法在事务中执行的语句 |
+| execute_sql.read_only         | 排查场景必须为 true；部署后端定义时为 false                             |
+| GRANT 对象与角色              | 遵循最小授权原则；对外表与内部表分别处理                                |
+| 用户写操作（user_id / email） | 不可逆操作，执行前逐字核对                                              |
 
 ## 输出格式
 

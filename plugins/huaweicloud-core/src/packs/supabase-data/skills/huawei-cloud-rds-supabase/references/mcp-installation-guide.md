@@ -29,15 +29,15 @@
 
 ## 环境变量（子进程由 devkit 注入，一般无需手配）
 
-| 变量 | 必需 | 说明 |
-|---|---|---|
-| HUAWEICLOUD_MCP_RDS_SUPABASE_URL | 是 | 网关基础 URL（来自 profile） |
-| HUAWEICLOUD_MCP_RDS_SUPABASE_ANON_KEY | 是 | 匿名密钥（来自 profile） |
-| HUAWEICLOUD_MCP_RDS_SUPABASE_SERVICE_ROLE_KEY | 否 | 启用 RPC SQL 通道（来自 profile） |
-| HUAWEICLOUD_MCP_READ_ONLY | 否 | 拦截全部 WRITE 工具 |
-| HUAWEICLOUD_MCP_GUARDRAILS_CONFIG | 否 | block/confirm/warn 规则 |
-| HUAWEICLOUD_MCP_PROTECTED_IDS/NAMES/TAGS | 否 | 保护名单 |
-| HUAWEICLOUD_MCP_AUDIT_FILE | 否 | JSONL 审计文件 |
+| 变量                                          | 必需 | 说明                              |
+| --------------------------------------------- | ---- | --------------------------------- |
+| HUAWEICLOUD_MCP_RDS_SUPABASE_URL              | 是   | 网关基础 URL（来自 profile）      |
+| HUAWEICLOUD_MCP_RDS_SUPABASE_ANON_KEY         | 是   | 匿名密钥（来自 profile）          |
+| HUAWEICLOUD_MCP_RDS_SUPABASE_SERVICE_ROLE_KEY | 否   | 启用 RPC SQL 通道（来自 profile） |
+| HUAWEICLOUD_MCP_READ_ONLY                     | 否   | 拦截全部 WRITE 工具               |
+| HUAWEICLOUD_MCP_GUARDRAILS_CONFIG             | 否   | block/confirm/warn 规则           |
+| HUAWEICLOUD_MCP_PROTECTED_IDS/NAMES/TAGS      | 否   | 保护名单                          |
+| HUAWEICLOUD_MCP_AUDIT_FILE                    | 否   | JSONL 审计文件                    |
 
 ## execute_sql 函数部署
 
