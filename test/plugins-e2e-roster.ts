@@ -71,6 +71,16 @@ export const PER_PACK_TOOLS = {
   'huaweicloud-open-mcp': ['huaweicloud_gateway_list_tools', 'huaweicloud_gateway_call', 'huaweicloud_gateway_restart'],
   secrets: ['huaweicloud_secret_set', 'huaweicloud_secret_list', 'huaweicloud_secret_delete'],
   gaussdb: ['huaweicloud_gaussdb_list_tools', 'huaweicloud_gaussdb_call', 'huaweicloud_gaussdb_restart'],
+  'supabase-mgr': [
+    'huaweicloud_supabase_mgr_list_tools',
+    'huaweicloud_supabase_mgr_call',
+    'huaweicloud_supabase_mgr_restart',
+  ],
+  'supabase-data': [
+    'huaweicloud_supabase_data_list_tools',
+    'huaweicloud_supabase_data_call',
+    'huaweicloud_supabase_data_restart',
+  ],
 };
 
 export const targets = [

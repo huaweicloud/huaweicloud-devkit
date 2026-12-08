@@ -96,10 +96,10 @@ Rate/configuration/upstream failures surface as `HDKIT_*` codes and are passed t
   `test/hook-parity.test.ts`.
 - Structure: the tool stays outside `APPROVAL_TOOLS`, is in `HOOK_SKIP_TOOLS`, and the
   command entry ships.
-- Counts: the registry's real total is 64 (core 14, non-core 50); README/AGENTS and the
+- Counts: the registry's real total is 70 (core 14, non-core 56); README/AGENTS and the
   count-pinning tests are updated. The `plugins-e2e` roster sum is its own coverage
-  invariant (57 with feedback added); a separate test-only commit completes that roster
-  to 64 (the pre-existing sandbox expose_poll/secrets/gaussdb gap).
+  invariant; a separate test commit completes that roster to 70 (the pre-existing
+  sandbox expose_poll/secrets/gaussdb gap plus upstream's supabase-mgr/supabase-data).
 - Local E2E: hdkitservice test profile + VOD test key, with `HDKITSERVICE_ENDPOINT` at
   `http://127.0.0.1:3101/rest/developer/server/hdkitservice/`; success, failure-then-same-
   token retry, `already_processed`, VOD query by `sourceId`, and the VOD-created test
