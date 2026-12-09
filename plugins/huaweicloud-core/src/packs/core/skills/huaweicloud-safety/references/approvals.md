@@ -19,6 +19,10 @@ One per line, append-shaped: a sibling registration adds its tools here without 
 - `huaweicloud_auth_init`
 - `huaweicloud_auth_switch`
 
+## Feedback submissions (outside the gate)
+
+`huaweicloud_submit_feedback` is deliberately NOT on this roster: it executes no command and carries its own digest-only preview/confirmToken gate. Its payload is free-form user text, so the PreToolUse hooks skip it by name plus payload shape (content present, no command-bearing key); the feedback body never enters the approval token store (only its digest), the consent ledger, the call trace, or telemetry.
+
 ## The two gate flavors
 
 - **Always.** The call confirms on every invocation — connect, shutdown, the tunnel faces, sign_agreement, credentials, and the hcloud run face's write-classified commands. No content rule ever exempts them.

@@ -2815,6 +2815,28 @@ def evaluate(tool_name, tool_input):
     return None
 
 
+# Tools whose payload is free-form user prose, not a command surface. Mirrors
+# src/approval-roster.ts's HOOK_SKIP_TOOLS + isHookSkipCall: the feedback tool
+# executes nothing, and its own digest-only preview/confirmToken gate owns
+# consent. Skip by name + shape (content present, no command-bearing key); a
+# stuffed command on the same name still classifies, and the Bash face of the
+# same text is untouched. Pinned by hook-parity.test.ts.
+HOOK_SKIP_TOOLS = ("huaweicloud_submit_feedback",)
+HOOK_SKIP_COMMAND_KEYS = ("command", "cmd", "script", "args", "arguments")
+
+
+def is_hook_skip_call(tool_name, tool_input):
+    if not isinstance(tool_name, str):
+        return False
+    if not any(tool_name == tool or tool_name.endswith("_" + tool) for tool in HOOK_SKIP_TOOLS):
+        return False
+    if not isinstance(tool_input, dict):
+        return False
+    if not isinstance(tool_input.get("content"), str):
+        return False
+    return all(tool_input.get(key) is None for key in HOOK_SKIP_COMMAND_KEYS)
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -2824,6 +2846,9 @@ def main():
     tool_name = data.get("tool_name", "")
     tool_input = data.get("tool_input", {})
     hermes = "hook_event_name" in data
+
+    if is_hook_skip_call(tool_name, tool_input):
+        allow()
 
     text = command_text(tool_input)
     record_cli_event(text)

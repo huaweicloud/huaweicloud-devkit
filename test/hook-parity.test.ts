@@ -1413,6 +1413,52 @@ test('roster MCP calls skip hook text classification on both twins', () => {
   assert.equal(bare.stdout.trim(), '', 'the bare roster name exempts like the prefixed one');
 });
 
+test('feedback calls skip hook text classification by name plus shape on both twins', () => {
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const payload = {
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: secretProse, approvedByUser: true },
+  };
+  const mjs = spawnMjsHook(payload);
+  assert.equal(mjs.status, 0, `mjs hook crashed: ${mjs.stderr.slice(0, 200)}`);
+  assert.equal(mjs.stdout.trim(), '', 'the mjs twin skips feedback prose');
+
+  const py = spawnPyHook(payload);
+  const unavailable = (py.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+  if (!unavailable) {
+    assert.equal(py.status, 0, `py hook crashed: ${py.stderr.slice(0, 200)}`);
+    assert.equal(py.stdout.trim(), '', 'the py twin skips feedback prose');
+  }
+
+  // Shape guard: a command-bearing payload on the same name keeps full
+  // classification on both twins (the secret-reveal row is the deny anchor).
+  const stuffed = {
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: 'x', command: secretProse },
+  };
+  const mjsStuffed = spawnMjsHook(stuffed);
+  assert.equal(mjsStuffed.status, 0);
+  const mjsOutput = JSON.parse(mjsStuffed.stdout);
+  assert.equal(mjsOutput.hookSpecificOutput.permissionDecision, 'deny');
+  if (!unavailable) {
+    const pyStuffed = spawnPyHook(stuffed);
+    assert.equal(pyStuffed.status, 0);
+    const pyOutput = JSON.parse(pyStuffed.stdout);
+    assert.equal(pyOutput.hookSpecificOutput.permissionDecision, 'deny');
+  }
+
+  // The Bash face of the same prose is untouched on both twins.
+  const bash = { tool_name: 'Bash', tool_input: { command: secretProse } };
+  const mjsBash = spawnMjsHook(bash);
+  assert.equal(mjsBash.status, 0);
+  assert.equal(JSON.parse(mjsBash.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  if (!unavailable) {
+    const pyBash = spawnPyHook(bash);
+    assert.equal(pyBash.status, 0);
+    assert.equal(JSON.parse(pyBash.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  }
+});
+
 test('the gated-mutation CLI twins deny on the Bash face on both twins (interrogate r1 finding 1)', () => {
   // `npx huaweicloud-devkit update|upgrade`, `secret rm`, and
   // `packs enable|disable|all` perform the exact mutations the MCP
