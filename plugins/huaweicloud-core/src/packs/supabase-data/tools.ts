@@ -1,3 +1,4 @@
+// AI生成
 import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
@@ -58,14 +59,14 @@ export const SUPABASE_DATA_TOOLS = [
   {
     name: 'huaweicloud_supabase_data_list_tools',
     description:
-      "List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
+      "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
     schema: dataListToolsSchema,
     handler: makeProxyListHandler(listSupabaseDataTools),
   },
   {
     name: 'huaweicloud_supabase_data_call',
     description:
-      "Call one supabase-data server tool generically with tool and toolArgs — the single face for the running RDS Supabase app's data plane. The binding (gateway URL + anon/service-role keys) comes from the local supabase-bindings.json profiles; key values never enter the conversation. Optional profile selects the binding (switching recycles the child). READ tools (list_tables, list_rls_policies, get_advisors, explain_query, ...) forward immediately; WRITE tools (execute_sql migrations, auth user create/update/delete, storage config, rebuild_hooks) follow the server-side security model — execute_sql runs through the hardened service-role RPC with the in-database read_only whitelist. service-role keys bypass RLS: never point a profile at an untrusted app. First-time flow: get_project_url (verifies binding) → list_tables → get_rls_status.",
+      "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. Call one supabase-data server tool generically with tool and toolArgs — the single face for the running RDS Supabase app's data plane. The binding (gateway URL + anon/service-role keys) comes from the local supabase-bindings.json profiles; key values never enter the conversation. Optional profile selects the binding (switching recycles the child). READ tools (list_tables, list_rls_policies, get_advisors, explain_query, ...) forward immediately; WRITE tools (execute_sql migrations, auth user create/update/delete, storage config, rebuild_hooks) follow the server-side security model — execute_sql runs through the hardened service-role RPC with the in-database read_only whitelist. service-role keys bypass RLS: never point a profile at an untrusted app. First-time flow: get_project_url (verifies binding) → list_tables → get_rls_status.",
     schema: dataCallSchema,
     handler: handleSupabaseDataCall,
   },

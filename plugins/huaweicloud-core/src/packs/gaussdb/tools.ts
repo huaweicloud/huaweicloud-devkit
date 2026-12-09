@@ -1,3 +1,4 @@
+// AI生成
 import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
@@ -37,14 +38,14 @@ export const GAUSSDB_TOOLS = [
   {
     name: 'huaweicloud_gaussdb_list_tools',
     description:
-      "List the gaussdb MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — instance lifecycle, backups, parameters, slow SQL, CES monitoring, prepaid orders, and the OpenAPI catalog. Use it to check gaussdb capabilities before generic calls. Read-only; needs no credentials.",
+      "REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the gaussdb MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — instance lifecycle, backups, parameters, slow SQL, CES monitoring, prepaid orders, and the OpenAPI catalog. Use it to check gaussdb capabilities before generic calls. Read-only; needs no credentials.",
     schema: gaussdbListToolsSchema,
     handler: makeProxyListHandler(listGaussdbTools),
   },
   {
     name: 'huaweicloud_gaussdb_call',
     description:
-      'Call one gaussdb server tool generically with tool and toolArgs — the single face for every GaussDB management tool. Credentials resolve automatically from the devkit S1 file; no AK/SK is needed. READ tools (list_instances, get_instance, list_flavors, discover_create_options, list_backups, get_backup_policy, get_instance_parameters, analyze_slow_sql, list_monitoring_metrics, query_monitoring_metrics, get_job, wait_job, get_order) forward immediately. Write tools (create_instance, resize_instance, expand_instance, restart_instance, update_instance_parameters, create_manual_backup, configure_backup_policy) and DANGEROUS tools (delete_instance, pay_order, cancel_order) follow the server-side security model: pass confirm=true only after the user has approved the specific operation and its arguments — a standing go-ahead for the task is not consent for a delete or payment; HUAWEICLOUD_MCP_READ_ONLY (operator-configured) blocks writes outright. First-time flows: discover_create_options before create_instance; get_order before pay_order/cancel_order (amount and currency from the order, never inferred).',
+      'REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. Call one gaussdb server tool generically with tool and toolArgs — the single face for every GaussDB management tool. Credentials resolve automatically from the devkit S1 file; no AK/SK is needed. READ tools (list_instances, get_instance, list_flavors, discover_create_options, list_backups, get_backup_policy, get_instance_parameters, analyze_slow_sql, list_monitoring_metrics, query_monitoring_metrics, get_job, wait_job, get_order) forward immediately. Write tools (create_instance, resize_instance, expand_instance, restart_instance, update_instance_parameters, create_manual_backup, configure_backup_policy) and DANGEROUS tools (delete_instance, pay_order, cancel_order) follow the server-side security model: pass confirm=true only after the user has approved the specific operation and its arguments — a standing go-ahead for the task is not consent for a delete or payment; HUAWEICLOUD_MCP_READ_ONLY (operator-configured) blocks writes outright. First-time flows: discover_create_options before create_instance; get_order before pay_order/cancel_order (amount and currency from the order, never inferred).',
     schema: gaussdbCallSchema,
     handler: handleGaussdbCall,
   },
