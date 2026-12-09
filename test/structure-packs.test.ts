@@ -120,7 +120,7 @@ test('eight packs register their tools; the central map dispatches them', () => 
   // after P4: sandbox (17 — the async-exec claim protocol added
   // huaweicloud_sandbox_exec_poll, the port-pr6 wave added
   // huaweicloud_sandbox_shutdown, the async-expose wave added
-  // huaweicloud_sandbox_expose_poll), auth (6), obs (3), voucher (3),
+  // huaweicloud_sandbox_expose_poll), auth (6), obs (3), voucher (4),
   // discovery (3), huaweicloud-open-mcp (3), huaweicloud-cli (7), secrets
   // (3). Their handlers reach callTool only through the
   // PACK_TOOL_HANDLERS merge in packs/registry.ts.
@@ -128,7 +128,7 @@ test('eight packs register their tools; the central map dispatches them', () => 
     { id: 'sandbox', tools: SANDBOX_TOOLS, count: 17 },
     { id: 'auth', tools: AUTH_TOOLS, count: 6 },
     { id: 'obs', tools: OBS_TOOLS, count: 3 },
-    { id: 'voucher', tools: VOUCHER_TOOLS, count: 3 },
+    { id: 'voucher', tools: VOUCHER_TOOLS, count: 4 },
     { id: 'discovery', tools: DISCOVERY_TOOLS, count: 3 },
     { id: 'huaweicloud-open-mcp', tools: HUAWEICLOUD_OPEN_MCP_TOOLS, count: 3 },
     { id: 'huaweicloud-cli', tools: HUAWEICLOUD_CLI_TOOLS, count: 7 },
