@@ -1,3 +1,4 @@
+// AI生成
 import type { Pack } from '../../lib/pack-types.ts';
 import { GAUSSDB_TOOLS } from './tools.ts';
 
@@ -14,7 +15,7 @@ export const gaussdbPack: Pack = {
   id: 'gaussdb',
   title: 'GaussDB MCP',
   description:
-    'GaussDB management through the official mcp_huaweicloud_gaussdb server proxied as a local child process: instance lifecycle (create/resize/expand/restart/delete), backups and backup policy, parameter inspection and guarded modification, slow-SQL analysis, CES monitoring, asynchronous-job tracking, and prepaid order query/pay/cancel — all through one generic call face. Credentials reuse the devkit S1 file automatically; the server-side security model (confirm=true on dangerous tools, optional READ_ONLY, protected resources, audit) authorizes every call.',
+    'REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. GaussDB management through the official mcp_huaweicloud_gaussdb server proxied as a local child process: instance lifecycle (create/resize/expand/restart/delete), backups and backup policy, parameter inspection and guarded modification, slow-SQL analysis, CES monitoring, asynchronous-job tracking, and prepaid order query/pay/cancel — all through one generic call face. Credentials reuse the devkit S1 file automatically; the server-side security model (confirm=true on dangerous tools, optional READ_ONLY, protected resources, audit) authorizes every call.',
   skills: ['huawei-cloud-gaussdb-mcp'],
   tools: GAUSSDB_TOOLS.map((tool) => tool.name),
 };
