@@ -185,6 +185,24 @@ const TOOL_SCHEMAS = {
     approvalToken: approvalTokenArg,
     approvedByUser: approvedByUserArg,
   }),
+  // Length is validated in the handler (buildFeedbackPreview), not here: a
+  // schema max would reject in the MCP SDK before the teaching
+  // FEEDBACK_TOO_LONG result can reach the model. This schema only carries
+  // the type/required shape and the field descriptions.
+  huaweicloud_submit_feedback: z.looseObject({
+    content: z.string().describe("The user's feedback in their own words, 1-2000 characters. Do not add analysis."),
+    title: z
+      .string()
+      .optional()
+      .describe(
+        'Optional short title (<=128 characters). If omitted, the plugin generates one from version, agent, OS, and the first line.',
+      ),
+    confirmToken: z
+      .string()
+      .optional()
+      .describe('The confirmToken returned by the preview call. Omit on the first call.'),
+    approvedByUser: approvedByUserArg,
+  }),
 } satisfies Record<ToolName, LooseToolSchema>;
 
 // The confirm-language hint rides every roster tool — the approval

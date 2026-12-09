@@ -84,6 +84,9 @@ let classifyTextCommand;
 // covers the transition.
 let rosterApprovalTools;
 let rosterInputShapes;
+// The feedback-shaped skip predicate from the same leaf. A stale dist without
+// it degrades to no skip (full classification stands), never to a crash.
+let rosterHookSkip;
 let policyModule;
 try {
   policyModule = existsSync(join(__dirname, '..', 'dist', 'safety-policy.js'))
@@ -150,6 +153,7 @@ try {
     ? await import('../dist/approval-roster.js')
     : await import('../src/approval-roster.ts');
   ({ APPROVAL_TOOLS: rosterApprovalTools, APPROVAL_TOOL_INPUT_SHAPES: rosterInputShapes } = rosterModule);
+  rosterHookSkip = rosterModule.isHookSkipCall;
 } catch {
   // A dist predating the roster (stale checkout) or any other resolution
   // failure: run with the empty roster — no exemption fires, every deny
@@ -157,6 +161,7 @@ try {
   // deny message is not misattributed to the policy.
   rosterApprovalTools = [];
   rosterInputShapes = [];
+  rosterHookSkip = undefined;
 }
 
 function readStdin() {
@@ -271,6 +276,12 @@ function main() {
   }
 
   const text = commandText(data.tool_input ?? {});
+  // The feedback tool's payload is user prose, not a command surface: the
+  // tool executes nothing and its own digest-only preview/confirmToken gate
+  // owns consent. The skip is name+shape scoped (content present, no
+  // command-bearing key), so a stuffed command on the same name still
+  // classifies, and the Bash face of the same text is untouched.
+  if (typeof rosterHookSkip === 'function' && rosterHookSkip(data.tool_name, data.tool_input)) return;
   // Classify-time failure is the same contract as load-time (interrogate
   // round 2): a payload whose rules file dies mid-classification
   // (risk-rule-engine's JSON.parse) must deny fail-closed, not crash

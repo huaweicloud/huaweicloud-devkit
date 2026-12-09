@@ -60,6 +60,7 @@ export const PACK_OF = {
   huaweicloud_pack_info: 'core',
   huaweicloud_list_skills: 'core',
   huaweicloud_packs_configure: 'core',
+  huaweicloud_submit_feedback: 'core',
   huaweicloud_search_marketplace: 'discovery',
   huaweicloud_get_service_icon: 'discovery',
   huaweicloud_detect_framework: 'discovery',
@@ -200,7 +201,7 @@ export const PACKS: readonly Pack[] = [
     id: 'core',
     title: 'Core',
     description:
-      'KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, and region discovery for Huawei Cloud agent tasks.',
+      'KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, region discovery, and DevKit feedback submission for Huawei Cloud agent tasks.',
     skills: [
       'huaweicloud-api-and-sdk',
       'huaweicloud-capability-discovery',

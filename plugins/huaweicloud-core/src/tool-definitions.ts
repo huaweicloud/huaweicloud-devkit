@@ -282,6 +282,11 @@ export const TOOL_DEFINITIONS_LITERALS = [
       'Enable or disable capability packs for THIS session, or reset to the operator posture. Session-scoped: the change lives in this server process only and the next session restart restores the DEVKIT_PACKS posture the operator configured. Takes enable (pack ids to add), disable (pack ids to remove; core cannot be disabled), and reset (drop the session override). The refreshed tool list is pushed to the agent immediately. Approval-gated in every mode because widening the disclosure face is the consequence: the server raises the confirmation itself (a form on a capable client, else an ASK_CONFIRMATION_REQUIRED chat round-trip), and under DEVKIT_APPROVAL_MODE=token (opt-in) the no-token call instead returns USER_CONFIRMATION_REQUIRED naming the pack ids with the approve line for the user\u2019s own terminal. Stdio agent sessions only — surfaces with no session state are refused outright. The persistent equivalent is the operator CLI (npx huaweicloud-devkit packs enable <ids> --target <agent>); ask the operator to run it and restart the agent.',
   },
   {
+    name: 'huaweicloud_submit_feedback',
+    description:
+      'Submit user feedback about the HuaweiCloud DevKit plugin itself - its skills, MCP tools, CLI, install/upgrade experience, or documentation - to the DevKit team through hdkitservice. First call without confirmToken returns a preview and a short-lived confirmToken; show the preview to the user and ask for explicit approval. Only after approval, call again with the same content/title, confirmToken, and approvedByUser=true. Never call unless the user explicitly asks to submit feedback or agrees after you offer it. Text only: never include AK/SK, tokens, passwords, account IDs, or cloud resource details. Not for Huawei Cloud service incidents (permission errors, quotas, failed resource operations); route those to troubleshooting instead.',
+  },
+  {
     name: 'huaweicloud_gateway_list_tools',
     description: packDescription('huaweicloud_gateway_list_tools'),
   },

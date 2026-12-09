@@ -208,8 +208,9 @@ test(
 test(
   'enabling huaweicloud-cli loads service skills and gates other packs',
   withDevkitPacks('huaweicloud-cli', async () => {
-    // Skill gating is half the pack's surface; the tools/list half (core 13 +
-    // the seven CLI execution tools) is pinned by the trimming test below.
+    // Skill gating is half the pack's surface; the tools/list half (core 14, 13
+    // on non-session surfaces where packs_configure is withheld, plus the seven
+    // CLI execution tools) is pinned by the trimming test below.
     const listed = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
     assert.equal(listed.ok, true);
     const flags = new Map(listed.packs.map((pack) => [pack.id, pack.enabled]));
@@ -232,15 +233,16 @@ test(
   'enabling only huaweicloud-cli registers the seven CLI execution tools alongside core',
   withDevkitPacks('huaweicloud-cli', async () => {
     // Fail-closed trimming, positive direction: the pack carries the CLI
-    // execution face and its approval tools together, so a trimmed-to-cli
-    // server exposes exactly core 13 + cli 7 and nothing else.
+    // execution face and its approval tools together, so this non-session
+    // surface exposes core 14 minus the session-gated packs_configure, plus
+    // the seven CLI execution tools.
     const { server, transport } = await createLinkedDevkitServers();
     const client = new Client({ name: 'pack-enable-test', version: '0.0.0' });
     try {
       await client.connect(transport);
       const listed = await client.listTools();
-      const names = listed.tools.map((tool) => tool.name);
-      assert.equal(names.length, 19, 'core 13 + huaweicloud-cli 7');
+      const names = new Set(listed.tools.map(({ name }) => name));
+      assert.equal(names.size, 20, 'core 13 effective + huaweicloud-cli 7');
       for (const name of [
         'huaweicloud_check_cli',
         'huaweicloud_plan_cli_command',
@@ -250,9 +252,9 @@ test(
         'huaweicloud_show_profile_redacted',
         'huaweicloud_list_regions',
       ]) {
-        assert.ok(names.includes(name), `${name} must be registered when huaweicloud-cli is enabled`);
+        assert.ok(names.has(name), `${name} must be registered when huaweicloud-cli is enabled`);
       }
-      assert.ok(!names.includes('huaweicloud_sandbox_connect'), 'a non-cli pack tool must not be registered');
+      assert.ok(!names.has('huaweicloud_sandbox_connect'), 'a non-cli pack tool must not be registered');
     } finally {
       await client.close();
       await server.close();

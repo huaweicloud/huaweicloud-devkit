@@ -52,6 +52,7 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_supabase_data_list_tools',
   'huaweicloud_supabase_data_call',
   'huaweicloud_supabase_data_restart',
+  'huaweicloud_submit_feedback',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the
