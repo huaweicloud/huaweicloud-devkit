@@ -50,6 +50,7 @@ export const VENDOR_GATED_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   'huaweicloud_sandbox_connect',
   'huaweicloud_voucher_claim',
   'huaweicloud_competition_voucher_claim',
+  'huaweicloud_competition_practice_voucher_claim',
 ]);
 
 // Both messages exceed call-trace's 300-char error cap, so the trace copy

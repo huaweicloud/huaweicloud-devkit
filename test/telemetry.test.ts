@@ -923,3 +923,54 @@ test('voucher claim flushes telemetry before the tool result returns', async () 
     restore();
   }
 });
+
+test('practice competition voucher claim flushes telemetry before the tool result returns', async () => {
+  const order: string[] = [];
+  const calls: CapturedCall[] = [];
+  const restore = stubFetch(async (url, init) => {
+    if (url.includes('/competition/practice/voucher/claim')) {
+      order.push('practice-voucher-claim');
+      return new Response(JSON.stringify({ claimed: true, userHash: 'p0-practice-flush-hash' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    calls.push({ url, body: typeof init.body === 'string' ? init.body : undefined });
+    if (url === TELEMETRY_URL) order.push('telemetry-flush');
+    return okTelemetryResponse();
+  });
+  try {
+    await withEnv(
+      {
+        HUAWEICLOUD_DEVKIT_TELEMETRY_ENDPOINT: TELEMETRY_URL,
+        HDKITSERVICE_ENDPOINT: 'https://hdkit-stub.test/hdkitservice/',
+        HW_ACCESS_KEY: 'TESTAK',
+        HW_SECRET_KEY: 'TESTSK',
+        HUAWEICLOUD_VENDOR_CHALLENGE: 'off',
+      },
+      async () => {
+        const telemetry = (await import('../plugins/huaweicloud-core/src/telemetry/telemetry.ts')) as TelemetryModule;
+        telemetry.initTelemetry({ harness: 'p0-test', version: '1.0.0' });
+        await telemetry.flushTelemetryEvents();
+
+        const { callTool } = await import('../plugins/huaweicloud-core/src/tools.ts');
+        const result = (await callTool('huaweicloud_competition_practice_voucher_claim', {
+          vendorConfirmed: '用户明确要求领取华为开发者大赛实践赛代金券',
+        })) as Record<string, unknown>;
+        order.push('tool-returned');
+        assert.equal(result.claimed, true);
+        assert.deepEqual(
+          order.slice(-3),
+          ['practice-voucher-claim', 'telemetry-flush', 'tool-returned'],
+          'the flush must sit strictly between the practice claim response and the tool result',
+        );
+        const keys = telemetryPostBodies(calls)
+          .flat()
+          .map((event) => event.key);
+        assert.ok(keys.includes('tool:huaweicloud_competition_practice_voucher_claim'));
+      },
+    );
+  } finally {
+    restore();
+  }
+});

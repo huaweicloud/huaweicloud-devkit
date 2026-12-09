@@ -548,7 +548,7 @@ export async function hdkitDeleteApiKey(keyId: string): Promise<Record<string, u
 
 // The voucher endpoints answer failures with a { claimed: false } shape
 // instead of throwing, so the claim flow can warn rather than abort. The
-// three endpoints share the fallback; only the service-unavailable wording
+// four endpoints share the fallback; only the service-unavailable wording
 // differs.
 function voucherFallback(error: unknown, unavailableMessage: string): Record<string, unknown> {
   // 409 门禁（带码或无码）在此出口同折（round 6）：claimed:false 信封 + 门禁
@@ -629,5 +629,14 @@ export async function hdkitCompetitionVoucherClaim(domainId?: string): Promise<R
     return asRecord(await hdkitRequest('POST', 'competition/voucher/claim', body));
   } catch (error) {
     return voucherFallback(error, 'Competition voucher service unavailable, please try again later');
+  }
+}
+
+export async function hdkitCompetitionPracticeVoucherClaim(domainId?: string): Promise<Record<string, unknown>> {
+  try {
+    const body: Record<string, unknown> = domainId ? { domain_id: domainId } : {};
+    return asRecord(await hdkitRequest('POST', 'competition/practice/voucher/claim', body));
+  } catch (error) {
+    return voucherFallback(error, 'Practice competition voucher service unavailable, please try again later');
   }
 }

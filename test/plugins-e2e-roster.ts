@@ -65,7 +65,12 @@ export const PER_PACK_TOOLS = {
     'huaweicloud_check_account_type',
   ],
   obs: ['huaweicloud_setup_obs_config', 'huaweicloud_obs_set_website_config', 'huaweicloud_obs_set_cors'],
-  voucher: ['huaweicloud_voucher_status', 'huaweicloud_voucher_claim', 'huaweicloud_competition_voucher_claim'],
+  voucher: [
+    'huaweicloud_voucher_status',
+    'huaweicloud_voucher_claim',
+    'huaweicloud_competition_voucher_claim',
+    'huaweicloud_competition_practice_voucher_claim',
+  ],
   update: ['huaweicloud_check_update', 'huaweicloud_upgrade'],
   discovery: ['huaweicloud_search_marketplace', 'huaweicloud_get_service_icon', 'huaweicloud_detect_framework'],
   'huaweicloud-open-mcp': ['huaweicloud_gateway_list_tools', 'huaweicloud_gateway_call', 'huaweicloud_gateway_restart'],

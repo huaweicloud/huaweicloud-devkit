@@ -34,14 +34,14 @@ test('MCP tools/list includes all required core tools with valid schemas', async
       assert.ok(toolNames.includes(required), `Missing tool: ${required}`);
     }
     // Plus every optional-pack tool. The roster tables cover the full registry
-    // (70 tools today; packs-registry.test.ts pins the same total).
+    // (71 tools today; packs-registry.test.ts pins the same total).
     const perPackNames = Object.values(PER_PACK_TOOLS).flat();
     for (const name of perPackNames) {
       assert.ok(toolNames.includes(name), `Missing tool: ${name}`);
     }
     assert.equal(
       REQUIRED_TOOLS.length + perPackNames.length,
-      70,
+      71,
       'always-on + per-pack lists must cover the full registry',
     );
     assert.ok(toolNames.length >= 25, `Expected >= 25 tools, got ${toolNames.length}`);

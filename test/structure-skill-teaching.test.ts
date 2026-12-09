@@ -496,13 +496,16 @@ test('huawei-voucher covers HDKIT_COMPETITION_NOT_CONFIGURED', () => {
   );
   // The 1.1.11/1.1.12-next wave (ported from main, version 5): the real-name
   // dedup doctrine, the claimed-prefix widening, and the three new code rows.
-  // The config-error rows must appear in BOTH tables (incentive + competition)
-  // — a one-table drift is the half-merge failure mode.
+  // The config-error rows must appear in ALL THREE tables (incentive +
+  // competition + practice) — a one-table drift is the half-merge failure mode.
   assert.match(voucher, /HDKIT_NOT_CODEARTS_OFFICEACE_USER/);
   for (const code of ['HDKIT_VOUCHER_NOT_CONFIGURED', 'HDKIT_VOUCHER_EXPIRE_INVALID']) {
     const hits = voucher.split(code).length - 1;
-    assert.equal(hits, 2, `${code} must appear in both the incentive and competition tables`);
+    assert.equal(hits, 3, `${code} must appear in the incentive, competition and practice tables`);
   }
+  assert.match(voucher, /HDKIT_VOUCHER_OFFLINE/);
+  assert.match(voucher, /华为开发者大赛实践赛/);
+  assert.match(voucher, /huaweicloud_competition_practice_voucher_claim/);
   assert.match(voucher, /以实名认证信息为维度限领一次/);
   assert.match(voucher, /同实名账号共享额度/);
   assert.match(voucher, /以「已领取」开头/);
