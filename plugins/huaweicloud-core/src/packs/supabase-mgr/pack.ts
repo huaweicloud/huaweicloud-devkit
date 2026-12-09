@@ -2,8 +2,7 @@ import type { Pack } from '../../lib/pack-types.ts';
 import { SUPABASE_MGR_TOOLS } from './tools.ts';
 
 // The supabase-mgr pack manifest. The pack's child runs from a local source
-// checkout (HUAWEICLOUD_SUPABASE_REPO) — source-mode integration, the PyPI
-// package lags the repository; no DEPENDENCIES/PACK_DEPENDENCIES entry exists
+// checkout (HUAWEICLOUD_SUPABASE_REPO) — // package lags the repository; no DEPENDENCIES/PACK_DEPENDENCIES entry exists
 // because source mode has no installable artifact (no installer, no receipt).
 // When the upstream package catches up, add the dep entry + pip-tool
 // installer and switch the sidecar resolution to the uvx fallback.

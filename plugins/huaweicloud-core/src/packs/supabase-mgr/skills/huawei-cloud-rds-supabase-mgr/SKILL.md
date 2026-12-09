@@ -7,7 +7,7 @@ tags: [huawei-cloud, rds, supabase, mcp, lifecycle]
 
 # 华为云 RDS Supabase 应用管理（管理面）
 
-版本 2.18.0；配套服务端 `mcp-huaweicloud-rds-supabase-mgr ≥ 0.1.0`（本仓 `server/mcp_huaweicloud_rds_supabase_mgr/` 检出运行，58 个工具）。工具存在不代表服务端已在真实环境联调；工具数量与能力以运行时 `tools/list` 与 `get_supabase_capabilities` 返回为准。
+版本 2.18.0；配套服务端 `mcp-huaweicloud-rds-supabase-mgr ≥ 0.1.1`（PyPI 包经 uvx 拉起，58 个工具）。工具存在不代表服务端已在真实环境联调；工具数量与能力以运行时 `tools/list` 与 `get_supabase_capabilities` 返回为准。
 
 ## 概述
 
@@ -75,7 +75,7 @@ tags: [huawei-cloud, rds, supabase, mcp, lifecycle]
 ## 前置条件
 
 1. Python 3.10+ 与 `uv` 已安装；管理面 MCP 服务端 `mcp_huaweicloud_rds_supabase_mgr ≥ 0.1.0`，以运行时 `tools/list` 返回的清单为准，不把文档中的工具数量当作固定上限。
-2. MCP 客户端已注册本服务。安装、宿主注册模板、凭据模式与会话内使能见服务端用户指南（本仓 `server/mcp_huaweicloud_rds_supabase_mgr/docs/USER_GUIDE.md`；安装异常或注册不确定时先读）。来源锁定：服务端从本仓检出运行（合入上游后的发布由专人负责）；PyPI 同名第三方包不是本服务，禁止安装。
+2. MCP 客户端已注册本服务。devkit supabase-mgr 能力包即安装面：服务端由 PyPI 包（mcp-huaweicloud-rds-supabase-mgr）经 uvx 拉起或 uv tool install 固化安装，凭据自 S1 注入，无需手动注册。
 3. 凭据一律经华为云 SDK Core 签名：`HUAWEICLOUD_ACCESS_KEY`/`HUAWEICLOUD_SECRET_KEY`（临时密钥另加 `HUAWEICLOUD_SECURITY_TOKEN`）。`HUAWEICLOUD_REGION` 驱动 RDS 端点推导、项目 IAM 自动发现与安全组工具；子项目账号显式配置 `HUAWEICLOUD_PROJECT_ID`。
 4. 安全组 VPC 六个工具（查列表/查详情、建组、增删规则、删组）依赖本机 KooCLI（`hcloud`）并已接受首次运行隐私协议；换绑安全组的 `change_supabase_security_group` 经 RDS 接口，无 KooCLI 依赖。探测与安装方法见本仓 `server/mcp_huaweicloud_rds_supabase_mgr/README.md`「KooCLI 协同」节。
 5. 只读防护默认关闭：`HUAWEICLOUD_MCP_READ_ONLY` 默认 `false`，客户按安全场景自行开启并重启 MCP，Agent 不得自行修改。
@@ -348,7 +348,7 @@ Key 值：已按别名交付到本地受保护文件，向操作员索取，不�
 ## 注意事项
 
 - 本技能只覆盖管理面；库内 SQL 与数据操作路由到数据面 MCP `server/mcp_huaweicloud_rds_supabase`，两者分开交付、互不替换。
-- 服务端从本仓检出运行；PyPI 同名第三方包禁止安装。
+- 服务端由 devkit 经 PyPI 包（mcp-huaweicloud-rds-supabase-mgr）拉起。
 - RDS Supabase 应用公测期间免费，费用仅产生于托管实例；按需强烈推荐，包周期须先授权再支付。
 - 包周期退订、实例级联删除、Key 重置、改密属危险操作：核对精确资源、展示全部影响并显式确认；`confirm=true` 本身不证明已获得用户授权。
 - 不在技能文件、示例、日志或回复中保存真实 AK/SK、SecurityToken、密码或 Key 值。

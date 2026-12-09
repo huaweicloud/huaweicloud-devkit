@@ -2,12 +2,9 @@ import { join } from 'node:path';
 
 import { readGlobalCredentialsStrict } from '../../auth/credentials.ts';
 import { asCredentialRecord } from '../../lib/credentials.ts';
-import {
-  createProxyPackSidecar,
-  makeProxiedCaller,
-  resolveSourceModeCommand,
-  type ManagedSidecar,
-} from '../../lib/jsonrpc-child.ts';
+import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { resolveDependencyCommand } from '../../lib/dep-resolve.ts';
+import { createProxyPackSidecar, makeProxiedCaller, type ManagedSidecar } from '../../lib/jsonrpc-child.ts';
 import { huaweiConfigBase } from '../../lib/state-dir.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 
@@ -18,13 +15,7 @@ import { redactSecrets } from '../../safety-policy.ts';
 // free: the child spawns lazily on the first tool call — a DEVKIT_PACKS-
 // trimmed server never spawns it.
 //
-// Source-mode integration (the operator decision for this pack): the PyPI
-// package lags the repository, so the child runs from a local checkout
-// announced through HUAWEICLOUD_SUPABASE_REPO (resolveSourceModeCommand in
-// the shared family). When the upstream package catches up, switch the
-// resolution to the uvx fallback and add the DEPENDENCIES/PACK_DEPENDENCIES
-// entries + pip-tool installer then — source mode has no installable
-// artifact, so no installer/dep entry exists today.
+// The server does NOT read the devkit S1 file itself: it requires explicit
 //
 // The server does NOT read the devkit S1 file itself: it requires explicit
 // HUAWEICLOUD_ACCESS_KEY/SECRET_KEY/REGION env. The childEnv injection below
@@ -33,11 +24,9 @@ import { redactSecrets } from '../../safety-policy.ts';
 // tools shell out to KooCLI — and the sensitive-requests registry default.
 
 export function resolveSupabaseMgrCommand(env: NodeJS.ProcessEnv = process.env) {
-  return resolveSourceModeCommand(
-    env,
-    join('server', 'mcp_huaweicloud_rds_supabase_mgr'),
-    'mcp-huaweicloud-rds-supabase-mgr',
-  );
+  const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-mgr-mcp'].resolution, env);
+  if (!resolved) return null;
+  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
 }
 
 // The sensitive-requests registry default: the operator may set
@@ -86,7 +75,7 @@ const sidecar: ManagedSidecar = createProxyPackSidecar({
   prefix: 'supabase-mgr-',
   resolveCommand: () => resolveSupabaseMgrCommand(),
   notFoundError:
-    'supabase-mgr source checkout not configured. Clone https://github.com/huaweicloud/rds-supabase-fullstack and set HUAWEICLOUD_SUPABASE_REPO to the checkout root (the devkit runs the server from source: uv --directory <repo>/server/mcp_huaweicloud_rds_supabase_mgr run mcp-huaweicloud-rds-supabase-mgr).',
+    'supabase-mgr server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase-mgr`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase-mgr` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly.',
   childEnv: () => supabaseMgrChildEnv(),
 });
 

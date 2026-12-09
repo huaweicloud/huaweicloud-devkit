@@ -2,9 +2,8 @@
 import type { Pack } from '../../lib/pack-types.ts';
 import { SUPABASE_DATA_TOOLS } from './tools.ts';
 
-// The supabase-data pack manifest. Source-mode integration (the child runs
-// from the HUAWEICLOUD_SUPABASE_REPO checkout) — no DEPENDENCIES entry exists
-// because source mode has no installable artifact. The binding (gateway URL
+// The supabase-data pack manifest. The child resolves the published PyPI
+// package (mcp-huaweicloud-rds-supabase, uvx fallback) via DEPENDENCIES. The binding (gateway URL
 // + keys) lives in named profiles under supabase-bindings.json; the profile
 // is the isolation boundary, and no binding configured means no data plane
 // is reachable.

@@ -277,6 +277,6 @@ SKILL.md 教链路；本文件存细节。每个场景给出"步骤/工具/参�
 ## 排障补充
 
 - **KooCLI 协同**：安全组 VPC 六个工具（查列表/详情、建组、增删规则、删组）内置 KooCLI（hcloud）能力，开箱即用；原生 RDS 入口不代理 VPC API。换绑安全组使用 `change_supabase_security_group`（RDS SetSecurityGroup，不经 KooCLI）。二进制定位：`HCLOUD_BIN` → 固定安装目录 → PATH，每次调用重新定位。凭据注入：AK/SK 环境变量同时存在时按命令注入，否则回落 hcloud profile；REST Token 模式须本机 `hcloud configure init`。区域取 `HUAWEICLOUD_REGION`；子项目账号在 profile 配 `--cli-project-id`。VPC 后端 error_code/error_msg/request_id 原样透传。
-- **诊断 CLI**（克隆方式，devkit 已按 HUAWEICLOUD_SUPABASE_REPO 自动拉起）：`uv run python -m mcp_huaweicloud_rds_supabase_mgr.diagnostics check`（配置与依赖）/ `offline`（stdio 自检）/ `discover`（从凭据发现项目与候选入口，`--probe` 追加只读探测）/ `readonly --allow-cloud-read`（授权环境真实只读检查）。诊断不提交云写操作，摘要不含资源值与凭据。
+- **诊断 CLI**（PyPI 包，devkit 已按 uvx 自动拉起）：`uv run python -m mcp_huaweicloud_rds_supabase_mgr.diagnostics check`（配置与依赖）/ `offline`（stdio 自检）/ `discover`（从凭据发现项目与候选入口，`--probe` 追加只读探测）/ `readonly --allow-cloud-read`（授权环境真实只读检查）。诊断不提交云写操作，摘要不含资源值与凭据。
 - **凭据缺失症状**：AK/SK 未注入进程时每次调用报 MCP_PERMISSION_DENIED；核对 env 中 `HUAWEICLOUD_ACCESS_KEY`/`HUAWEICLOUD_SECRET_KEY` 是否就位。
 - **术语表**：plan_id——预览凭证，10 分钟有效、单次使用；request_ref——本地请求文件里含秘密配置的别名；job_id——云端异步任务编号；本地执行记录——每笔写操作在本机留下的结果记录（成功/失败/结果不明），出问题时核对用，永不删除；受理——服务端收到请求，不代表做完。

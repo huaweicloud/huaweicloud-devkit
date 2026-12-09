@@ -1,23 +1,22 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { platformHome } from '../../lib/dep-resolve.ts';
+import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { platformHome, resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import {
   createManagedSidecar,
   makeProxyListHandler,
   makeProxyRestartHandler,
-  resolveSourceModeCommand,
   type ManagedSidecar,
 } from '../../lib/jsonrpc-child.ts';
 import { huaweiConfigBase } from '../../lib/state-dir.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 
 // Process-scope singleton for the supabase-data MCP sidecar, over the shared
-// managed-sidecar family. Source-mode integration (same as supabase-mgr):
-// the child runs from the local checkout announced by
-// HUAWEICLOUD_SUPABASE_REPO — `uv --directory <repo>/server/mcp_huaweicloud_rds_supabase
-// run mcp-huaweicloud-rds-supabase`. No DEPENDENCIES entry exists (source
-// mode has no installable artifact).
+// managed-sidecar family. The child resolves the published PyPI package
+// (mcp-huaweicloud-rds-supabase, uvx fallback) — the packages now carry the
+// full tool surface, so source-mode (HUAWEICLOUD_SUPABASE_REPO checkout) is
+// retired.
 //
 // Binding model: the data plane talks to ONE running RDS Supabase app via
 // gateway URL + anon/service-role keys. The binding lives in a local
@@ -29,7 +28,9 @@ import { redactSecrets } from '../../safety-policy.ts';
 // means no data plane is reachable, the tools only return setup guidance).
 
 export function resolveSupabaseDataCommand(env: NodeJS.ProcessEnv = process.env) {
-  return resolveSourceModeCommand(env, join('server', 'mcp_huaweicloud_rds_supabase'), 'mcp-huaweicloud-rds-supabase');
+  const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-data-mcp'].resolution, env);
+  if (!resolved) return null;
+  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
 }
 
 export function bindingsFilePath(env: NodeJS.ProcessEnv = process.env): string {
@@ -143,7 +144,7 @@ const sidecar: ManagedSidecar = createManagedSidecar({
   clientName: 'huaweicloud-devkit',
   resolveCommand: () => resolveSupabaseDataCommand(),
   notFoundError:
-    'supabase-data source checkout not configured. Clone https://github.com/huaweicloud/rds-supabase-fullstack and set HUAWEICLOUD_SUPABASE_REPO to the checkout root (the devkit runs the server from source: uv --directory <repo>/server/mcp_huaweicloud_rds_supabase run mcp-huaweicloud-rds-supabase).',
+    'supabase-data server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly.',
   spawnArgs: () => [],
   childEnv: () => supabaseDataChildEnv(currentProfile),
 });
