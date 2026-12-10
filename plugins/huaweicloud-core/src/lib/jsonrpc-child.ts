@@ -178,11 +178,7 @@ export class JsonRpcChild {
     });
   }
 
-  async handshake(
-    clientName: string,
-    clientVersion: string,
-    timeoutMs: number = HANDSHAKE_TIMEOUT_MS,
-  ): Promise<void> {
+  async handshake(clientName: string, clientVersion: string, timeoutMs: number = HANDSHAKE_TIMEOUT_MS): Promise<void> {
     await this.request(
       'initialize',
       {

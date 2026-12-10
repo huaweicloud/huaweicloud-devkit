@@ -5,7 +5,13 @@
 // `dep status`, and `dep uninstall` use.
 
 import type { DoctorReporter } from '../doctor-report.ts';
-import { DEPENDENCY_IDS, DEPENDENCIES, PACK_USES, requiredDependencies, uvBootstrapHint } from '../lib/dependency-model.ts';
+import {
+  DEPENDENCY_IDS,
+  DEPENDENCIES,
+  PACK_USES,
+  requiredDependencies,
+  uvBootstrapHint,
+} from '../lib/dependency-model.ts';
 import type { PackId } from '../lib/pack-types.ts';
 import { anyPipToolchain, resolveDependencyCommand } from '../lib/dep-resolve.ts';
 import { renderCodexPacksLine, renderSecretsPackNote, type PackUnionReport } from './report.ts';
