@@ -21,6 +21,15 @@ import { redactSecrets } from '../safety-policy.ts';
 // and the SIGTERM→SIGKILL stop escalation.
 
 export const HANDSHAKE_TIMEOUT_MS = 20_000;
+// A fallback-tier resolution runs `uvx <package>`, and a cold uvx must
+// resolve PyPI metadata, download the wheel, and build the environment
+// before the server can answer the initialize request — routinely tens of
+// seconds. The default handshake window would reject that first call even
+// though the download is succeeding; the fallback window covers it. The
+// timeout semantics are unchanged: only the pending entry rejects, the
+// child stays alive, and the completed download lands in uv's cache — the
+// next call handshakes against the warm cache.
+export const HANDSHAKE_TIMEOUT_FALLBACK_MS = 120_000;
 export const SIDECAR_CALL_TIMEOUT_MS = 60_000;
 const STDERR_TAIL_LIMIT = 4096;
 const SIGKILL_ESCALATION_MS = 3_000;
@@ -169,7 +178,11 @@ export class JsonRpcChild {
     });
   }
 
-  async handshake(clientName: string, clientVersion: string): Promise<void> {
+  async handshake(
+    clientName: string,
+    clientVersion: string,
+    timeoutMs: number = HANDSHAKE_TIMEOUT_MS,
+  ): Promise<void> {
     await this.request(
       'initialize',
       {
@@ -177,7 +190,7 @@ export class JsonRpcChild {
         capabilities: {},
         clientInfo: { name: clientName, version: clientVersion },
       },
-      HANDSHAKE_TIMEOUT_MS,
+      timeoutMs,
     );
     this.notify('notifications/initialized');
   }
@@ -245,8 +258,14 @@ export interface ManagedSidecarOptions {
   prefix: string;
   /** clientInfo.name sent in the initialize request. */
   clientName: string;
-  /** Resolve the spawn command at spawn time; null means not installed. */
-  resolveCommand: () => { command: string; argsPrefix: string[] } | null;
+  /**
+   * Resolve the spawn command at spawn time; null means not installed.
+   * fallbackTier marks a fallback-tier resolution (`uvx <package>` with no
+   * persistent install): the spawn gets the extended handshake window,
+   * because a cold uvx must download the package before the server can
+   * answer initialize.
+   */
+  resolveCommand: () => { command: string; argsPrefix: string[]; fallbackTier?: boolean } | null;
   /** The actionable error thrown when resolveCommand returns null. */
   notFoundError: string;
   /** The pack's spawn-arg policy, evaluated at spawn time. */
@@ -327,12 +346,22 @@ export function createManagedSidecar(options: ManagedSidecarOptions): ManagedSid
       }
     };
     try {
-      await sidecar.handshake(options.clientName, '1.0.0');
+      await sidecar.handshake(
+        options.clientName,
+        '1.0.0',
+        server.fallbackTier ? HANDSHAKE_TIMEOUT_FALLBACK_MS : HANDSHAKE_TIMEOUT_MS,
+      );
     } catch (error) {
       // A failed handshake must not leak the child: the parent holds its
       // stdin pipe open, so an un-killed orphan stays alive — and pins the
       // event loop — for the process lifetime, once per retry.
       sidecar.kill();
+      if (server.fallbackTier && error instanceof Error && /timed out/.test(error.message)) {
+        throw new Error(
+          `${error.message}. The uvx fallback may still have been downloading the package on this first use; retry the call (the cache is warm now), or run \`npx huaweicloud-devkit dep install\` for a persistent install that removes the wait.`,
+          { cause: error },
+        );
+      }
       throw error;
     }
     return sidecar;
@@ -599,7 +628,7 @@ export function makeProxyCallHandler(
 // four-flag rule) construct createManagedSidecar directly instead.
 export function createProxyPackSidecar(options: {
   prefix: string;
-  resolveCommand: () => { command: string; argsPrefix: string[] } | null;
+  resolveCommand: () => { command: string; argsPrefix: string[]; fallbackTier?: boolean } | null;
   notFoundError: string;
   childEnv?: () => Record<string, string>;
 }): ManagedSidecar {

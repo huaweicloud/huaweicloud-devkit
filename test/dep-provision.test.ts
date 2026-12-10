@@ -272,6 +272,19 @@ test('dep install without an id errors with the missing-id message', () => {
   assert.match(res.stderr, /Unknown dependency id: \(missing\)/);
 });
 
+test('dep install validates every id upfront and refuses a mixed list without partial runs', () => {
+  const res = runDep(['install', 'devbridge', 'bogus']);
+  assert.notEqual(res.status, 0);
+  // Fail-fast before any installer runs: the unknown id aborts the whole
+  // list, so the known id's refusal never appears.
+  assert.match(res.stderr, /Unknown dependency id: bogus/);
+  assert.match(
+    res.stderr,
+    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
+  );
+  assert.doesNotMatch(res.stderr, /ships inside the cloud sandbox/);
+});
+
 test('install provisions pack binaries after the per-target loop', () => {
   const res = runInstall(['install', '--target', 'opencode']);
   assert.equal(res.status, 0, res.stderr);

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { readGlobalCredentialsStrict } from '../../auth/credentials.ts';
 import { asCredentialRecord } from '../../lib/credentials.ts';
-import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { DEPENDENCIES, uvBootstrapHint } from '../../lib/dependency-model.ts';
 import { resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import { createProxyPackSidecar, makeProxiedCaller, type ManagedSidecar } from '../../lib/jsonrpc-child.ts';
 import { huaweiConfigBase } from '../../lib/state-dir.ts';
@@ -26,7 +26,13 @@ import { redactSecrets } from '../../safety-policy.ts';
 export function resolveSupabaseMgrCommand(env: NodeJS.ProcessEnv = process.env) {
   const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-mgr-mcp'].resolution, env);
   if (!resolved) return null;
-  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+  return {
+    command: resolved.command,
+    argsPrefix: [...resolved.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved.tier === 'fallback',
+  };
 }
 
 // The sensitive-requests registry default: the operator may set
@@ -74,8 +80,7 @@ export function supabaseMgrChildEnv(env: NodeJS.ProcessEnv = process.env): Recor
 const sidecar: ManagedSidecar = createProxyPackSidecar({
   prefix: 'supabase-mgr-',
   resolveCommand: () => resolveSupabaseMgrCommand(),
-  notFoundError:
-    'supabase-mgr server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase-mgr`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase-mgr` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly.',
+  notFoundError: `supabase-mgr server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase-mgr\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase-mgr\` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
   childEnv: () => supabaseMgrChildEnv(),
 });
 

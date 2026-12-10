@@ -27,6 +27,10 @@
 //   FAKE_SLOW_MS=<ms>          delays every tools/call answer by <ms> so a
 //                              short caller timeout lands in sidecar.request's
 //                              timer (the forwarded:false catch path).
+//   FAKE_HANDSHAKE_DELAY_MS=<ms> delays the initialize answer by <ms> so a
+//                              short handshake window lands in the request
+//                              timer (the fallback-window tests) while the
+//                              child stays alive for the retry.
 //   OPENMCP_FAKE_LOG=<path>    records every JSON-RPC request as one JSON
 //                              line ({method, tool?, args?}) — the E2E
 //                              assertion surface. Unset = no recording, so
@@ -260,19 +264,12 @@ function handleLine(line) {
   }
   if (request && typeof request === 'object') recordRequest(request);
   if (request.method === 'initialize') {
-    if (process.env.FAKE_FAIL_HANDSHAKE === '1') {
-      send({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: 'fake handshake failure' } });
+    const handshakeDelayMs = Number(process.env.FAKE_HANDSHAKE_DELAY_MS ?? '0');
+    if (Number.isFinite(handshakeDelayMs) && handshakeDelayMs > 0) {
+      setTimeout(() => answerInitialize(request), handshakeDelayMs);
       return;
     }
-    send({
-      jsonrpc: '2.0',
-      id: request.id,
-      result: {
-        protocolVersion: request.params?.protocolVersion ?? '2025-03-26',
-        capabilities: {},
-        serverInfo: { name: 'fake-open-mcp-sidecar', version: '0.0.0' },
-      },
-    });
+    answerInitialize(request);
   } else if (request.method === 'tools/list') {
     send({
       jsonrpc: '2.0',
@@ -298,6 +295,22 @@ function handleLine(line) {
   } else if (request.id !== undefined) {
     send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `Method not found: ${request.method}` } });
   }
+}
+
+function answerInitialize(request) {
+  if (process.env.FAKE_FAIL_HANDSHAKE === '1') {
+    send({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: 'fake handshake failure' } });
+    return;
+  }
+  send({
+    jsonrpc: '2.0',
+    id: request.id,
+    result: {
+      protocolVersion: request.params?.protocolVersion ?? '2025-03-26',
+      capabilities: {},
+      serverInfo: { name: 'fake-open-mcp-sidecar', version: '0.0.0' },
+    },
+  });
 }
 
 function handleToolsCall(request) {

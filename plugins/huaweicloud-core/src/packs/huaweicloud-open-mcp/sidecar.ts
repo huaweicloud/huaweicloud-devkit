@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { DEPENDENCIES, uvBootstrapHint } from '../../lib/dependency-model.ts';
 import { resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import { createManagedSidecar, extractProxiedToolArgs, type ManagedSidecar } from '../../lib/jsonrpc-child.ts';
 import { ensurePackState, packStateDir } from '../../lib/pack-state.ts';
@@ -41,12 +41,18 @@ const stats = () => sidecar.stats();
 export interface GatewayCommand {
   command: string;
   argsPrefix: string[];
+  /** True on the uvx fallback tier — the extended handshake window applies. */
+  fallbackTier?: boolean;
 }
 
 export function resolveGatewayCommand(env: NodeJS.ProcessEnv = process.env): GatewayCommand | null {
   const resolved = resolveDependencyCommand(DEPENDENCIES['open-mcp-gateway'].resolution, env);
   if (!resolved) return null;
-  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+  return {
+    command: resolved.command,
+    argsPrefix: [...resolved.argsPrefix],
+    fallbackTier: resolved.tier === 'fallback',
+  };
 }
 
 // The devkit's spawn-arg policy for the gateway child, as one pure function
@@ -155,8 +161,7 @@ const sidecar: ManagedSidecar = createManagedSidecar({
   prefix: 'openmcp-gw-',
   clientName: 'huaweicloud-devkit',
   resolveCommand: () => resolveGatewayCommand(),
-  notFoundError:
-    'huaweicloud-open-mcp gateway not found. Install it with pip (`pip install huaweicloud-open-mcp`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install huaweicloud-open-mcp` also works). OPENMCP_BIN can point at the gateway binary directly.',
+  notFoundError: `huaweicloud-open-mcp gateway not found. Install it with pip (\`pip install huaweicloud-open-mcp\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install huaweicloud-open-mcp\` also works). OPENMCP_BIN can point at the gateway binary directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
   spawnArgs: () => {
     const plan = resolveGatewaySpawnArgs();
     if (plan.provision) {

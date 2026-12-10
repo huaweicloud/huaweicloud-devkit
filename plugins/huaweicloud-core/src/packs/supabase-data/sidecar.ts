@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { DEPENDENCIES, uvBootstrapHint } from '../../lib/dependency-model.ts';
 import { platformHome, resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import {
   createManagedSidecar,
@@ -30,7 +30,13 @@ import { redactSecrets } from '../../safety-policy.ts';
 export function resolveSupabaseDataCommand(env: NodeJS.ProcessEnv = process.env) {
   const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-data-mcp'].resolution, env);
   if (!resolved) return null;
-  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+  return {
+    command: resolved.command,
+    argsPrefix: [...resolved.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved.tier === 'fallback',
+  };
 }
 
 export function bindingsFilePath(env: NodeJS.ProcessEnv = process.env): string {
@@ -143,8 +149,7 @@ const sidecar: ManagedSidecar = createManagedSidecar({
   prefix: 'supabase-data-',
   clientName: 'huaweicloud-devkit',
   resolveCommand: () => resolveSupabaseDataCommand(),
-  notFoundError:
-    'supabase-data server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly.',
+  notFoundError: `supabase-data server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase\` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
   spawnArgs: () => [],
   childEnv: () => supabaseDataChildEnv(currentProfile),
 });

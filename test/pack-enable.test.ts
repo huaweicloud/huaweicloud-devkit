@@ -68,7 +68,7 @@ interface SearchDocsPayload {
 test('unset DEVKIT_PACKS enables the default surface: every pack minus DEFAULT_OFF_PACKS', () => {
   const enabled = resolveEnabledPacks({});
   for (const id of ALL_IDS) {
-    if (id === 'huaweicloud-open-mcp' || id === 'gaussdb' || id === 'supabase-mgr' || id === 'supabase-data') {
+    if (DEFAULT_OFF_PACKS.includes(id)) {
       assert.ok(!enabled.has(id), `${id} must be disabled by default (DEFAULT_OFF_PACKS)`);
     } else {
       assert.ok(enabled.has(id), `${id} must be enabled by default`);
@@ -81,8 +81,8 @@ test('blank DEVKIT_PACKS behaves like unset (default surface)', () => {
     const enabled = resolveEnabledPacks({ DEVKIT_PACKS: value });
     assert.ok(!enabled.has('huaweicloud-open-mcp'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep open-mcp off`);
     assert.ok(
-      !enabled.has('gaussdb') && !enabled.has('supabase-mgr') && !enabled.has('supabase-data'),
-      `DEVKIT_PACKS=${JSON.stringify(value)} must keep gaussdb off`,
+      enabled.has('gaussdb') && enabled.has('supabase-mgr') && enabled.has('supabase-data'),
+      `DEVKIT_PACKS=${JSON.stringify(value)} must keep gaussdb and the supabase packs on (default posture)`,
     );
     assert.ok(enabled.has('sandbox'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep sandbox on`);
   }
