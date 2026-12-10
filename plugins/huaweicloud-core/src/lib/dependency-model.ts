@@ -200,6 +200,23 @@ export const DEPENDENCIES = {
   },
 } as const satisfies Record<DependencyId, DependencySpec>;
 
+// The zero-Python bootstrap sentence, shared by every message that tells a
+// user how to get a managed-child dependency running on a machine with no
+// Python toolchain (the sidecars' not-found errors, pip-tool's no-installer
+// WARN, doctor's not-found upgrade). uv is a single static binary that
+// needs no Python preinstalled and brings a managed interpreter itself, so
+// installing uv alone unlocks both the persistent `uv tool install` path
+// and the `uvx` fallback. dependency-model is the one module both graphs
+// (the setup-cli installers and the bundled pack sidecars) already import,
+// so the sentence cannot drift between them.
+export function uvBootstrapHint(): string {
+  const install =
+    process.platform === 'win32'
+      ? 'winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)'
+      : 'curl -LsSf https://astral.sh/uv/install.sh | sh';
+  return `uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with \`${install}\`, then run: npx huaweicloud-devkit dep install <ids>`;
+}
+
 // Pack → binary requirement edges. All ten packs are declared (an empty list
 // is a declaration: "this pack needs nothing beyond the payload"). hcloud is
 // attributed to every real consumer and to core not at all.
@@ -289,21 +306,23 @@ export interface ParsedPacksEnv {
 
 // Packs that an unset/blank DEVKIT_PACKS leaves OFF. The default surface is
 // every pack minus these — an operator opts in by naming the pack explicitly
-// (env, `packs enable`, or the session-scoped packs_configure), so the pack
-// is disabled by default, never removed. huaweicloud-open-mcp carries a
-// local gateway sidecar and delegated authorization (its own policy file);
-// gaussdb spawns a Python child with write-capable cloud tools; the two
-// supabase packs each spawn a Python child (mgr: account-level cloud writes
-// under a two-phase confirmation model; data: per-app data-plane binding
-// with a bypasses-RLS service-role key). Shipping all four off by default
-// keeps the out-of-box footprint lean while the explicit opt-in path stays
-// one line away. Everything else keeps its current default-on behavior.
-export const DEFAULT_OFF_PACKS: readonly PackId[] = [
-  'huaweicloud-open-mcp',
-  'gaussdb',
-  'supabase-mgr',
-  'supabase-data',
-];
+// (env, `packs enable`, or the session-scoped packs_configure), and an
+// operator who wants the lean surface trims with DEVKIT_PACKS / `packs
+// disable`. Only huaweicloud-open-mcp stays default-off: its authorization
+// control plane is the operator's own policy file (an empty policy denies
+// every execute_api), so shipping it enabled by default turns first use into
+// all-deny noise rather than capability — a different posture from the
+// proxy packs whose write paths are guarded server-side (gaussdb:
+// confirm=true on write/dangerous tools plus audit; supabase-mgr: two-phase
+// plan confirmation; supabase-data: server-side READ/WRITE model plus
+// guardrails, with the service-role key confined to a local binding
+// profile). gaussdb and the two supabase packs spawn a Python child but
+// only lazily on the first tool call, and their binaries resolve through
+// the uvx fallback when no persistent install exists — enabling them by
+// default costs zero install time and zero processes until first use, and
+// the devkit-side floors (vendor gate, secret redaction) load with the pack
+// either way.
+export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp'];
 
 // The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
 // DEFAULT_OFF_PACKS, already closed (core is force-included by construction —

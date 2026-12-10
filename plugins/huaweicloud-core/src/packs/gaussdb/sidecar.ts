@@ -1,4 +1,4 @@
-import { DEPENDENCIES } from '../../lib/dependency-model.ts';
+import { DEPENDENCIES, uvBootstrapHint } from '../../lib/dependency-model.ts';
 import { resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import { createProxyPackSidecar, makeProxiedCaller, type ManagedSidecar } from '../../lib/jsonrpc-child.ts';
 
@@ -26,7 +26,13 @@ import { createProxyPackSidecar, makeProxiedCaller, type ManagedSidecar } from '
 export function resolveGaussdbCommand(env: NodeJS.ProcessEnv = process.env) {
   const resolved = resolveDependencyCommand(DEPENDENCIES['gaussdb-mcp'].resolution, env);
   if (!resolved) return null;
-  return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+  return {
+    command: resolved.command,
+    argsPrefix: [...resolved.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved.tier === 'fallback',
+  };
 }
 
 // The devkit's spawn-arg policy for the gaussdb child. The server takes no
@@ -43,8 +49,7 @@ export function resolveGaussdbSpawnArgs(_env: NodeJS.ProcessEnv = process.env): 
 export const gaussdbSidecar: ManagedSidecar = createProxyPackSidecar({
   prefix: 'gaussdb-mcp-',
   resolveCommand: () => resolveGaussdbCommand(),
-  notFoundError:
-    'gaussdb MCP server not found. Install it with pip (`pip install mcp-huaweicloud-gaussdb`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-gaussdb` also works). GAUSSDB_MCP_BIN can point at the server entry directly.',
+  notFoundError: `gaussdb MCP server not found. Install it with pip (\`pip install mcp-huaweicloud-gaussdb\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-gaussdb\` also works). GAUSSDB_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
 });
 
 // Test hooks, same convention as the open-mcp sidecar. lastPid records the

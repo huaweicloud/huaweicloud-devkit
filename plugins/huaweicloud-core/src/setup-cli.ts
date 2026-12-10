@@ -1407,7 +1407,8 @@ function cmdVersion(): void {
 }
 
 // Dependency tooling: `dep status` renders the catalog rows for the current
-// effective pack union; `dep install <id>` runs one specific installer,
+// effective pack union; `dep install <id...>` runs the named installers
+// (multi-id is the one-line heal for the no-Python-toolchain machines),
 // bypassing policy; `dep uninstall <id>` is receipt-gated (see
 // dep/provision.ts) and refuses while the effective pack union still
 // requires the id.
@@ -1439,31 +1440,40 @@ function cmdDepStatus(): void {
 }
 
 async function cmdDepInstall(): Promise<void> {
-  const id = process.argv[4];
-  if (!id || !(DEPENDENCY_IDS as readonly string[]).includes(id)) {
-    console.error(`Unknown dependency id: ${id ?? '(missing)'}`);
+  // Multi-id: `dep install gaussdb-mcp supabase-mgr-mcp supabase-data-mcp`
+  // is the one-line heal for the no-Python-toolchain machines the default-on
+  // proxy packs land on. Each id runs its own installer sequentially; a
+  // failure marks the exit code but does not stop the remaining ids.
+  const ids = process.argv.slice(4);
+  const valid = new Set<string>(DEPENDENCY_IDS);
+  const unknown = ids.filter((id) => !valid.has(id));
+  if (ids.length === 0 || unknown.length > 0) {
+    const first = unknown[0] ?? ids[0] ?? '(missing)';
+    console.error(`Unknown dependency id: ${first}`);
     console.error(`Valid dependency ids: ${DEPENDENCY_IDS.join(', ')}`);
     process.exitCode = 1;
     return;
   }
-  // The explicit install path bypasses installPolicy on purpose — the
-  // command is the user's answer — including non-TTY: scripted CI installs
-  // download for real (the policy loop's non-TTY refusal is provisioning
-  // policy, not installer mechanics).
-  const installer = installerFor(id as DependencyId);
-  if (!installer) {
-    console.error(`${id} ships inside the cloud sandbox; the host never installs or removes it.`);
-    process.exitCode = 1;
-    return;
+  for (const id of ids) {
+    // The explicit install path bypasses installPolicy on purpose — the
+    // command is the user's answer — including non-TTY: scripted CI installs
+    // download for real (the policy loop's non-TTY refusal is provisioning
+    // policy, not installer mechanics).
+    const installer = installerFor(id as DependencyId);
+    if (!installer) {
+      console.error(`${id} ships inside the cloud sandbox; the host never installs or removes it.`);
+      process.exitCode = 1;
+      continue;
+    }
+    const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
+    if (installer.kind === 'cli') {
+      const ok = await installer.install({ tty });
+      if (!ok) process.exitCode = 1;
+      continue;
+    }
+    const result = await installer.install();
+    if (!result.ok) process.exitCode = 1;
   }
-  const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
-  if (installer.kind === 'cli') {
-    const ok = await installer.install({ tty });
-    if (!ok) process.exitCode = 1;
-    return;
-  }
-  const result = await installer.install();
-  if (!result.ok) process.exitCode = 1;
 }
 
 function cmdDepUninstall(): void {

@@ -139,10 +139,10 @@ test('enable on an unset config: default-on pack is a noop, DEFAULT_OFF pack opt
     assert.equal(optIn.status, 0, optIn.stderr);
     assert.equal(
       readPacks(home),
-      // The stored surface is the default surface plus the opt-in: gaussdb
-      // (the second DEFAULT_OFF pack) stays off, so it is absent from the
-      // explicit list.
-      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      // The stored surface is the full explicit list: the enable store
+      // derives from PACK_IDS, not the current default surface, so a stored
+      // value never silently shrinks when DEFAULT_OFF_PACKS changes later.
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
       'a DEFAULT_OFF pack enable stores the full explicit surface (never collapses to unset)',
     );
   } finally {
@@ -158,8 +158,8 @@ test('disable from an unset config writes the default surface minus the ids', ()
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       readPacks(home),
-      'core,huaweicloud-cli,sandbox,auth,voucher,update,discovery,secrets',
-      'the base is the default surface (no huaweicloud-open-mcp) — disable must not opt a default-off pack in',
+      'core,huaweicloud-cli,sandbox,auth,voucher,update,discovery,secrets,gaussdb,supabase-mgr,supabase-data',
+      'the base is the default surface minus obs (no huaweicloud-open-mcp) — disable stores the explicit list',
     );
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -220,9 +220,11 @@ test('enable that covers every default-on pack plus one DEFAULT_OFF stores the e
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       readPacks(home),
-      // gaussdb stays off (not in the enable list, still DEFAULT_OFF), so
-      // the explicit list does not carry it — collapsing to unset would
-      // flip the explicit huaweicloud-open-mcp opt-in back off.
+      // Set over a set seed: the base is the stored seed verbatim (the
+      // seed 'core' plus the enable list), never the default surface —
+      // collapsing to unset would flip the explicit huaweicloud-open-mcp
+      // opt-in back off. Packs outside the seed stay out (set math, not
+      // posture expansion).
       'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
       'collapsing to unset would flip the explicit huaweicloud-open-mcp opt-in back off',
     );

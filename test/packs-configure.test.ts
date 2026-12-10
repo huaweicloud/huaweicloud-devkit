@@ -222,11 +222,18 @@ test(
           'discovery',
           'huaweicloud-open-mcp',
           'secrets',
+          'gaussdb',
+          'supabase-mgr',
+          'supabase-data',
         ],
       });
       assert.equal(result.ok, true);
       assert.equal(result.changed, true);
-      assert.equal(result.override, 'core', 'disabling every optional pack lands on the core floor');
+      assert.equal(
+        result.override,
+        'core',
+        'disabling every optional pack lands on the core floor (the disable list covers the now-default-on proxy packs too)',
+      );
       assert.deepEqual(result.effectivePacks, ['core']);
       assert.equal(resolveEnabledPacks().size, 1);
     }),

@@ -373,4 +373,19 @@ export function seedProvisionedBinaries(home: string) {
   const fakeGateway = join(binDir, 'huaweicloud-open-mcp');
   writeFileSync(fakeGateway, '#!/bin/sh\n', 'utf8');
   chmodSync(fakeGateway, 0o755);
+  // The default-on proxy packs' binaries too: the harness contract is
+  // "host binaries are provisioned, exercise the install flow", not "also
+  // exercise the dep confirm prompts". Without these seeds the PTY installs
+  // hit provisionDependencies' tty confirm for the unresolved gaussdb/supabase
+  // ids and block on a stdin the scripted PTY never feeds (the 2026-12-10
+  // 20-minute ubuntu CI timeouts).
+  for (const fakeBin of [
+    'mcp_huaweicloud_gaussdb',
+    'mcp-huaweicloud-rds-supabase-mgr',
+    'mcp-huaweicloud-rds-supabase',
+  ]) {
+    const fake = join(binDir, fakeBin);
+    writeFileSync(fake, '#!/bin/sh\n', 'utf8');
+    chmodSync(fake, 0o755);
+  }
 }

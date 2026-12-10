@@ -84,15 +84,12 @@ test('huaweicloud_list_packs returns all 13 packs, sandbox carries exactly 17 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    if (
-      pack.id === 'huaweicloud-open-mcp' ||
-      pack.id === 'gaussdb' ||
-      pack.id === 'supabase-mgr' ||
-      pack.id === 'supabase-data'
-    ) {
-      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway and gaussdb
-      // packs off; an explicit DEVKIT_PACKS naming them opts in (pack-enable
-      // covers that).
+    if (pack.id === 'huaweicloud-open-mcp') {
+      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway pack off; an
+      // explicit DEVKIT_PACKS naming it opts in (pack-enable covers that).
+      // gaussdb and the supabase packs are default-on since the default
+      // posture flip — lazy managed children, uvx fallback, zero install
+      // cost until first use.
       assert.equal(pack.enabled, false);
     } else {
       assert.equal(pack.enabled, true);

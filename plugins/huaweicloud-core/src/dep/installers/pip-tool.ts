@@ -10,7 +10,7 @@ import {
   type ResolvedUninstallContext,
 } from '../receipts.ts';
 import { lookupOnPath, platformHome } from '../../lib/dep-resolve.ts';
-import type { DependencyId } from '../../lib/dependency-model.ts';
+import { uvBootstrapHint, type DependencyId } from '../../lib/dependency-model.ts';
 
 // The shared pip-tool installer family: the package-manager tier chain
 // (uv → pipx → pip3 --user), the tier receipts that make uninstall
@@ -148,9 +148,7 @@ export function createPipToolInstaller(dependencyId: DependencyId, packageName: 
         return { ok: false, tier: 'pip3' };
       }
 
-      console.log(
-        `${WARN} No uv, pipx, or pip3 found. Install one first (recommended: uv — https://docs.astral.sh/uv/).`,
-      );
+      console.log(`${WARN} No uv, pipx, or pip3 found. ${uvBootstrapHint()}`);
       return { ok: false, tier: null };
     },
 

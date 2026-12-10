@@ -5,9 +5,15 @@
 // `dep status`, and `dep uninstall` use.
 
 import type { DoctorReporter } from '../doctor-report.ts';
-import { DEPENDENCY_IDS, DEPENDENCIES, PACK_USES, requiredDependencies } from '../lib/dependency-model.ts';
+import {
+  DEPENDENCY_IDS,
+  DEPENDENCIES,
+  PACK_USES,
+  requiredDependencies,
+  uvBootstrapHint,
+} from '../lib/dependency-model.ts';
 import type { PackId } from '../lib/pack-types.ts';
-import { resolveDependencyCommand } from '../lib/dep-resolve.ts';
+import { anyPipToolchain, resolveDependencyCommand } from '../lib/dep-resolve.ts';
 import { renderCodexPacksLine, renderSecretsPackNote, type PackUnionReport } from './report.ts';
 
 // Doctor's pack face. DEVKIT_PACKS is read from each installed target's MCP
@@ -68,7 +74,15 @@ export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUn
             `${id} resolves only via ${resolved.command} (no persistent install) — npx huaweicloud-devkit dep install ${id}`,
           );
         } else {
-          ctx.warn(`${id} not found — npx huaweicloud-devkit dep install ${id}`);
+          // A machine with no uv/pipx/pip3 at all cannot run either path the
+          // plain hint names, so the hint upgrades to the zero-Python
+          // bootstrap sentence (uv installs without Python and brings its
+          // own interpreter). Probed once per not-found id via the shared
+          // dep-resolve probe — the same fact pip-tool's WARN reports.
+          const toolchain = anyPipToolchain();
+          ctx.warn(
+            `${id} not found — npx huaweicloud-devkit dep install ${id}${toolchain ? '' : `. ${uvBootstrapHint()}`}`,
+          );
         }
       }
     }
