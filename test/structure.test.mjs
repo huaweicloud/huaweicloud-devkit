@@ -654,9 +654,20 @@ test('setup-cli.mjs covers hermes restart hints, unix auto-install, and grouped 
   assert.match(setup, /Auto-installing to \$\{binDir\}/);
   assert.match(setup, /spawnSync\('curl', \['-fL', url, '-o', tmpTar\]/);
   assert.match(setup, /spawnSync\('tar', \['-xzf', tmpTar, '-C', tmpdir\(\)\]/);
-  // status groups sections by install state, installed first (#280-9)
-  assert.match(setup, /stateOrder = \{ installed: 0, partial: 1, unknown: 2, not: 3 \}/);
-  assert.match(setup, /已安装: /);
+  // status groups sections by install state, installed first (#280-9); the
+  // ordering + summary labels moved into the structured status model (#1243)
+  const statusModel = readFileSync(join(pluginRoot, 'src', 'status-model.mjs'), 'utf8');
+  assert.match(statusModel, /installed: 0,\n\s*'installed-optional': 1,\n\s*partial: 2,/);
+  assert.match(statusModel, /push\(AGENT_STATE\.INSTALLED, '已安装'\)/);
+  assert.match(statusModel, /push\(AGENT_STATE\.INSTALLED_OPTIONAL, '已安装（可选能力未启用）'\)/);
+  assert.match(statusModel, /push\(AGENT_STATE\.PARTIAL, '部分安装'\)/);
+  assert.match(statusModel, /push\(AGENT_STATE\.NOT, '未安装'\)/);
+  // cmdStatus classifies from the structured entries, never from the rendered text (#1243)
+  assert.doesNotMatch(setup, /\/Not installed\|not found\/i/);
+  assert.match(setup, /state: agentState\(entries\)/);
+  // The version-gated optional capability carries its floor and upgrade advice (#1243)
+  assert.match(setup, /const OPENCODE_SAFETY_GATE_MIN_VERSION = '2\.0\.0';/);
+  assert.match(setup, /\[SKIP\]/);
 });
 
 test('setup-cli.mjs supports the dsh target end to end', () => {

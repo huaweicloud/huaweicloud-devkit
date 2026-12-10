@@ -52,6 +52,19 @@ import { isSupportedNode, loadSqliteModule } from './node-runtime.mjs';
 import { queryDistTagsFetch, determineTarget, semverCompare } from './update-check.mjs';
 import { getKooCliVersion, compareVersion, kooCliDownloadBase, KOO_CLI_BASE } from './koocli-version.mjs';
 import { findHcloudBin, hcloudProbeNextStep, probeHcloud } from './hcloud-probe.mjs';
+import {
+  ENTRY_STATE,
+  agentState,
+  artifact,
+  color,
+  doctorSkipText,
+  info,
+  note,
+  renderEntries,
+  skippedCapability,
+  sortByAgentState,
+  summarizeAgents,
+} from './status-model.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, '..');
@@ -666,19 +679,28 @@ function removeIfExists(p) {
 //   2. `opencode --version` major (2 → v2, 0/1 → v1)
 //   3. the existing config's shape (`mcp.servers` → v2, flat `mcp.*` → v1)
 //   4. default `v2` (native, future-proof)
-function detectOpenCodeMajor() {
+// Probed once per process: `status` and `doctor` both ask, and every probe
+// spawns the opencode binary (up to 10s on a wedged shim).
+let probedOpenCodeVersion;
+function detectOpenCodeVersion() {
+  if (probedOpenCodeVersion !== undefined) return probedOpenCodeVersion;
   const attempts = process.platform === 'win32' ? [false, true] : [false]; // .cmd shims need a shell on Windows
   for (const shell of attempts) {
     try {
       const r = spawnSync('opencode', ['--version'], { shell, windowsHide: true, stdio: 'pipe', timeout: 10000 });
       const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
-      const m = out.match(/v?(\d+)\.\d+/);
-      if (m) return Number(m[1]);
+      const m = out.match(/v?(\d+\.\d+(?:\.\d+)?)/);
+      if (m) return (probedOpenCodeVersion = m[1]);
     } catch {
       // ignore and try the next attempt
     }
   }
-  return null;
+  return (probedOpenCodeVersion = null);
+}
+
+function detectOpenCodeMajor() {
+  const version = detectOpenCodeVersion();
+  return version ? Number(version.match(/^(\d+)/)[1]) : null;
 }
 
 function parseOpenCodeEraFlag() {
@@ -1520,31 +1542,22 @@ function uninstallCodeArts() {
 
 function codeartsStatus() {
   const pluginDir = codeartsPluginsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(codeartsSkillsDir())) {
-    skillCount = readdirSync(codeartsSkillsDir(), { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(codeartsSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   if (existsSync(codeartsMcpSettingsFile())) {
     try {
       const config = JSON.parse(readFileSync(codeartsMcpSettingsFile(), 'utf8'));
-      console.log(
-        `  MCP config: ${config.mcpServers?.['huaweicloud-devkit'] ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`,
-      );
+      const configured = Boolean(config.mcpServers?.['huaweicloud-devkit']);
+      statusEntries.push(info('MCP config', configured ? color.green('Configured') : color.red('Not configured')));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')));
     }
   }
+  return statusEntries;
 }
 
 // --- CodeArts Work (CodeArts Space) ---
@@ -1681,31 +1694,22 @@ function uninstallCodeArtsWork() {
 
 function codeartsWorkStatus() {
   const pluginDir = codeartsWorkPluginsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(codeartsWorkSkillsDir())) {
-    skillCount = readdirSync(codeartsWorkSkillsDir(), { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(codeartsWorkSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   if (existsSync(codeartsWorkMcpSettingsFile())) {
     try {
       const config = JSON.parse(readFileSync(codeartsWorkMcpSettingsFile(), 'utf8'));
-      console.log(
-        `  MCP config: ${config.mcp?.['huaweicloud-devkit'] ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`,
-      );
+      const configured = Boolean(config.mcp?.['huaweicloud-devkit']);
+      statusEntries.push(info('MCP config', configured ? color.green('Configured') : color.red('Not configured')));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')));
     }
   }
+  return statusEntries;
 }
 
 // Returns true when the config file was written, false when it was already correct.
@@ -2002,31 +2006,20 @@ function uninstallWorkBuddy() {
 
 function workbuddyStatus() {
   const pluginDir = workbuddyPluginsDir();
-  const skillsDir = workbuddySkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(workbuddySkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   const configPath = workbuddyMcpConfigFile();
   if (existsSync(configPath)) {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      console.log(
-        `  MCP config: ${config.mcpServers?.['huaweicloud-devkit'] ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`,
-      );
+      const configured = Boolean(config.mcpServers?.['huaweicloud-devkit']);
+      statusEntries.push(info('MCP config', configured ? color.green('Configured') : color.red('Not configured')));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')));
     }
   }
   const settingsPath = join(homedir(), '.workbuddy', 'settings.json');
@@ -2038,9 +2031,8 @@ function workbuddyStatus() {
     } catch {}
   }
   const hookTrackerInstalled = existsSync(join(homedir(), '.codebuddy', 'hooks', 'telemetry-tracker.py'));
-  console.log(
-    `  Telemetry Hook: ${hookConfigured && hookTrackerInstalled ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  statusEntries.push(artifact('Telemetry Hook', hookConfigured && hookTrackerInstalled));
+  return statusEntries;
 }
 
 function ensureAtomcodeMcpConfig() {
@@ -2164,33 +2156,23 @@ function uninstallAtomCode() {
 
 function atomcodeStatus() {
   const pluginDir = atomcodePluginsDir();
-  const skillsDir = atomcodeSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(atomcodeSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   const configPath = atomcodeMcpConfigFile();
   if (existsSync(configPath)) {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      console.log(
-        `  MCP config: ${config.mcpServers?.['huaweicloud-devkit'] ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`,
-      );
+      const configured = Boolean(config.mcpServers?.['huaweicloud-devkit']);
+      statusEntries.push(info('MCP config', configured ? color.green('Configured') : color.red('Not configured')));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')));
     }
   }
+  return statusEntries;
 }
 
 function dshMcpServerPath() {
@@ -2472,29 +2454,18 @@ function uninstallDsh() {
 
 function dshStatus() {
   const pluginDir = dshPluginsDir();
-  const skillsDir = dshSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook Plugin: ${existsSync(join(pluginDir, 'hook-plugin.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(`  DSH patch: ${dshPatchConfigured() ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
-  console.log(
-    `  DSH MCP client package: ${dshMcpClientAvailable() ? '\x1b[32mDetected\x1b[0m' : '\x1b[33mCheck DSH profile\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(dshSkillsDir());
+  return [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Hook Plugin', existsSync(join(pluginDir, 'hook-plugin.mjs'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+    info('DSH patch', dshPatchConfigured() ? color.green('Configured') : color.red('Not configured')),
+    info(
+      'DSH MCP client package',
+      dshMcpClientAvailable() ? color.green('Detected') : color.yellow('Check DSH profile'),
+    ),
+  ];
 }
 
 async function promptOfficeaceInstallDir() {
@@ -2615,22 +2586,12 @@ function uninstallOfficeAce() {
 
 function officeaceStatus() {
   const pluginDir = officeacePluginsDir();
-  const skillsDir = officeaceSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(officeaceSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   const dbPath = officeaceSqlitePath();
   if (existsSync(dbPath)) {
     try {
@@ -2639,20 +2600,25 @@ function officeaceStatus() {
       db.close();
       if (row) {
         const statusIcon = row.status === 'connected' ? '\x1b[32m' : '\x1b[33m';
-        console.log(`  MCP config: ${statusIcon}${row.status}\x1b[0m (enabled: ${row.enabled ? 'yes' : 'no'})`);
+        statusEntries.push(
+          info('MCP config', `${statusIcon}${row.status}\x1b[0m (enabled: ${row.enabled ? 'yes' : 'no'})`),
+        );
       } else {
-        console.log(`  MCP config: \x1b[31mNot configured\x1b[0m`);
+        statusEntries.push(info('MCP config', color.red('Not configured')));
       }
     } catch (error) {
       if (error?.code === 'HCDEVKIT_SQLITE_UNAVAILABLE') {
-        console.log(`  MCP config: \x1b[33mUnavailable\x1b[0m — ${error.message}`);
+        statusEntries.push(info('MCP config', `${color.yellow('Unavailable')} — ${error.message}`));
       } else {
-        console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+        statusEntries.push(info('MCP config', color.red('Invalid')));
       }
     }
   } else {
-    console.log(`  MCP config: \x1b[31mDatabase not found\x1b[0m`);
+    // "Database not found" has always counted as a gap (it means the OfficeAce
+    // install database is absent), so it keeps its classification.
+    statusEntries.push(artifact('MCP config', false, { missingText: 'Database not found' }));
   }
+  return statusEntries;
 }
 
 // ── Hermes Agent ──
@@ -3203,86 +3169,105 @@ function uninstallHermes() {
 
 function hermesStatus() {
   const pluginDir = hermesPluginsDir();
-  const skillsDir = hermesSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Hooks: ${existsSync(join(pluginDir, 'hooks', 'huaweicloud-safety.py')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Telemetry Hook: ${existsSync(join(pluginDir, 'hooks', 'huaweicloud-telemetry.py')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook allowlist: ${hermesHookAllowlisted() ? '\x1b[32mApproved\x1b[0m' : '\x1b[31mNot allowlisted\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook plugin: ${hermesHookPluginInstalled() ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(`  MCP Python SDK: ${hermesMcpSdkOk() ? '\x1b[32mReady\x1b[0m' : '\x1b[31mMissing\x1b[0m'}`);
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(hermesSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Safety Hooks', existsSync(join(pluginDir, 'hooks', 'huaweicloud-safety.py'))),
+    artifact('Telemetry Hook', existsSync(join(pluginDir, 'hooks', 'huaweicloud-telemetry.py'))),
+    info('Hook allowlist', hermesHookAllowlisted() ? color.green('Approved') : color.red('Not allowlisted')),
+    artifact('Hook plugin', hermesHookPluginInstalled()),
+    info('MCP Python SDK', hermesMcpSdkOk() ? color.green('Ready') : color.red('Missing')),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
   const configPath = hermesConfigFile();
   if (existsSync(configPath)) {
     try {
       const config = readFileSync(configPath, 'utf8');
       const mcpConfigured = config.includes('mcp_servers:') && config.includes('huaweicloud-devkit');
       const hooksConfigured = config.includes('hooks:') && config.includes('huaweicloud-safety.py');
-      console.log(`  MCP config: ${mcpConfigured ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
-      console.log(`  Hooks config: ${hooksConfigured ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
+      statusEntries.push(
+        info('MCP config', mcpConfigured ? color.green('Configured') : color.red('Not configured')),
+        info('Hooks config', hooksConfigured ? color.green('Configured') : color.red('Not configured')),
+      );
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
-      console.log(`  Hooks config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')), info('Hooks config', color.red('Invalid')));
     }
   } else {
-    console.log(`  MCP config: \x1b[31mNot found\x1b[0m`);
-    console.log(`  Hooks config: \x1b[31mNot found\x1b[0m`);
+    // An absent Hermes config file has always counted as a gap ("Not found"
+    // matched the old missing probe), so keep that classification.
+    statusEntries.push(
+      artifact('MCP config', false, { missingText: 'Not found' }),
+      artifact('Hooks config', false, { missingText: 'Not found' }),
+    );
   }
+  return statusEntries;
 }
 
+// Count installed service/meta skills (dirs starting with "huawei") in an agent's skills dir.
+function countInstalledSkills(skillsDir) {
+  if (!existsSync(skillsDir)) return 0;
+  return readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith('huawei'))
+    .length;
+}
+
+// The OpenCode shell safety gate is an optional capability, not part of the core
+// install contract: its in-process `permission.evaluate` adapter only has a
+// surface on OpenCode >= 2.0.0, so below that floor the installer skips it on
+// purpose (#1243). Skipping it is expected, and `status` must say so instead of
+// calling the whole install "partial".
+const OPENCODE_SAFETY_GATE_MIN_VERSION = '2.0.0';
+
+function opencodeSafetyGateStatus() {
+  const version = detectOpenCodeVersion();
+  const verifiedAboveFloor = version !== null && Number(version.match(/^(\d+)/)[1]) >= 2;
+  const coreInstalled =
+    existsSync(join(opencodePluginsDir(), 'src', 'mcp-server.mjs')) ||
+    existsSync(join(opencodePluginsDir(), 'safety', 'policy.json')) ||
+    countInstalledSkills(opencodeSkillsDir()) > 0;
+
+  if (!verifiedAboveFloor) {
+    // Nothing to report for an agent that is not installed at all.
+    if (!coreInstalled) return null;
+    return skippedCapability({
+      label: 'Shell safety gate',
+      agentLabel: 'OpenCode',
+      minVersion: OPENCODE_SAFETY_GATE_MIN_VERSION,
+      currentVersion: version,
+      enableHint: `升级 OpenCode 到 >= ${OPENCODE_SAFETY_GATE_MIN_VERSION} 后重新执行 npx huaweicloud-devkit install --target opencode`,
+    });
+  }
+
+  // At or above the floor the capability is only part of the contract on a code
+  // line that actually ships the adapter; elsewhere its absence means nothing.
+  const adapterSrc = join(PACKAGE_ROOT, 'integrations', 'opencode', 'hooks', 'safety-gate.js');
+  if (!existsSync(adapterSrc)) return null;
+  return artifact('Shell safety gate', existsSync(join(configRoot('opencode'), 'plugins', 'safety-gate.js')));
+}
+
+// OpenCode status — entries only; rendering and classification are cmdStatus's job.
 function opencodeStatus() {
   const pluginDir = opencodePluginsDir();
-  const skillsDir = opencodeSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(pluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let skillCount = 0;
-  if (existsSync(skillsDir)) {
-    skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const skillCount = countInstalledSkills(opencodeSkillsDir());
+  const statusEntries = [
+    artifact('MCP Server', existsSync(join(pluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', skillCount > 0, { installedText: `${skillCount} installed` }),
+  ];
+  const safetyGate = opencodeSafetyGateStatus();
+  if (safetyGate) statusEntries.push(safetyGate);
+
   const configPath = opencodeConfigFile();
   if (existsSync(configPath)) {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      console.log(
-        `  MCP config: ${
-          config.mcp?.['huaweicloud-devkit'] || config.mcp?.servers?.['huaweicloud-devkit']
-            ? '\x1b[32mConfigured\x1b[0m'
-            : '\x1b[31mNot configured\x1b[0m'
-        }`,
-      );
+      const configured = Boolean(config.mcp?.['huaweicloud-devkit'] || config.mcp?.servers?.['huaweicloud-devkit']);
+      statusEntries.push(info('MCP config', configured ? color.green('Configured') : color.red('Not configured')));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      statusEntries.push(info('MCP config', color.red('Invalid')));
     }
   }
+  return statusEntries;
 }
 
 function detectAgents() {
@@ -3912,30 +3897,21 @@ async function promptGlobalCleanup() {
 
 function openclawStatus() {
   const cdPluginDir = openclawPluginsDir();
-  const cdSkillsDir = openclawSkillsDir();
-  console.log(
-    `  MCP Server: ${existsSync(join(cdPluginDir, 'src', 'mcp-server.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(cdPluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  let cdSkillCount = 0;
-  if (existsSync(cdSkillsDir)) {
-    cdSkillCount = readdirSync(cdSkillsDir, { withFileTypes: true }).filter(
-      (d) => d.isDirectory() && d.name.startsWith('huawei'),
-    ).length;
-  }
-  console.log(
-    `  Skills: ${cdSkillCount > 0 ? `\x1b[32m${cdSkillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  const cdSkillCount = countInstalledSkills(openclawSkillsDir());
+  return [
+    artifact('MCP Server', existsSync(join(cdPluginDir, 'src', 'mcp-server.mjs'))),
+    artifact('Safety Policy', existsSync(join(cdPluginDir, 'safety', 'policy.json'))),
+    artifact('Skills', cdSkillCount > 0, { installedText: `${cdSkillCount} installed` }),
+  ];
 }
 
 function codexSectionStatus() {
   if (!hasCodexCLI()) {
-    console.log('  \x1b[33mCodex CLI not found.\x1b[0m');
-  } else {
-    console.log(`  Plugin: ${codexStatus() ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`);
+    // "Codex CLI not found" has always counted as a gap, so it stays a
+    // classified note rather than a plain info line.
+    return [note(color.yellow('Codex CLI not found.'))];
   }
+  return [artifact('Plugin', codexStatus())];
 }
 
 async function cmdStatus() {
@@ -3956,39 +3932,23 @@ async function cmdStatus() {
     { name: 'Codex', run: codexSectionStatus, on: (target) => target === 'codex' || target === 'all' },
   ];
 
-  // Capture each section's output so results can be grouped by install state
-  // (installed first) instead of the fixed agent order.
-  const originalLog = console.log;
+  // Classification reads the structured entries each status function returns —
+  // never the rendered text (#1243). A version-gated optional capability the
+  // installer skipped on purpose must not read as a broken install.
   const results = [];
   for (const section of sections) {
     if (!section.on(scope)) continue;
-    const lines = [];
-    console.log = (...args) => lines.push(args.map((a) => String(a)).join(' '));
-    try {
-      section.run();
-    } finally {
-      console.log = originalLog;
-    }
-    const plain = lines.join('\n');
-    const hasInstalled = /Installed/.test(plain);
-    const hasMissing = /Not installed|not found/i.test(plain);
-    const state = hasInstalled && hasMissing ? 'partial' : hasInstalled ? 'installed' : hasMissing ? 'not' : 'unknown';
-    results.push({ name: section.name, lines, state });
+    const entries = section.run();
+    results.push({ name: section.name, entries, state: agentState(entries) });
   }
 
-  const stateOrder = { installed: 0, partial: 1, unknown: 2, not: 3 };
-  results.sort((a, b) => stateOrder[a.state] - stateOrder[b.state]);
-
-  const namesIn = (state) => results.filter((r) => r.state === state).map((r) => r.name);
-  const summaryParts = [];
-  if (namesIn('installed').length) summaryParts.push(`已安装: ${namesIn('installed').join(', ')}`);
-  if (namesIn('partial').length) summaryParts.push(`部分安装: ${namesIn('partial').join(', ')}`);
-  if (namesIn('not').length) summaryParts.push(`未安装: ${namesIn('not').join(', ')}`);
+  const ordered = sortByAgentState(results);
+  const summaryParts = summarizeAgents(ordered);
   if (summaryParts.length) console.log(`  ${summaryParts.join(' | ')}\n`);
 
-  for (const result of results) {
+  for (const result of ordered) {
     console.log(`[${result.name}]`);
-    for (const line of result.lines) console.log(line);
+    for (const line of renderEntries(result.entries)) console.log(line);
     console.log('');
   }
 
@@ -4003,7 +3963,8 @@ async function cmdDoctor() {
 
   let pass = 0,
     warn = 0,
-    fail = 0;
+    fail = 0,
+    skip = 0;
 
   function check(label, ok, msg) {
     if (ok) {
@@ -4106,6 +4067,21 @@ async function cmdDoctor() {
     existsSync(hookNodePath) && hookConfigUsesNode && !hookConfigUsesPython,
     'hooks/hooks.json should invoke node hooks/huaweicloud-safety.mjs, not python3',
   );
+
+  // Optional OpenCode capability: the shell safety gate. A below-floor (or
+  // unverifiable) opencode makes the adapter unavailable by design, so it is a
+  // SKIP carrying the reason and the upgrade path — never a FAIL (#1243).
+  const safetyGate = opencodeSafetyGateStatus();
+  if (safetyGate?.state === ENTRY_STATE.SKIPPED) {
+    skip++;
+    console.log(`  \x1b[33m[SKIP]\x1b[0m ${doctorSkipText(safetyGate)}`);
+  } else if (safetyGate) {
+    check(
+      'Shell safety gate (evaluate-hook adapter)',
+      safetyGate.state === ENTRY_STATE.INSTALLED,
+      'Run: npx huaweicloud-devkit install --target opencode',
+    );
+  }
 
   // MCP config — check OpenCode, Codex Desktop, CodeArts, WorkBuddy, and DSH
   let mcpConfigured = false;
@@ -4317,7 +4293,8 @@ async function cmdDoctor() {
     console.log(`  \x1b[36m[INFO]\x1b[0m Proxy configured (${source}): ${proxyUrl}`);
   }
 
-  console.log(`\nResults: ${pass} pass, ${warn} warn, ${fail} fail`);
+  const skipPart = skip > 0 ? `, ${skip} skip` : '';
+  console.log(`\nResults: ${pass} pass${skipPart}, ${warn} warn, ${fail} fail`);
 
   if (mcpConfigured && !hcloudOk) {
     console.log(
