@@ -48,6 +48,8 @@ npx --yes huaweicloud-devkit uninstall --target all --clean-global  # 一并删�
 
 ### OpenCode
 
+将已有 OpenCode MCP 配置迁移到 V2 格式时，安装器会保留用户自定义的环境变量和服务禁用状态。
+
 ```bash
 npx --yes huaweicloud-devkit install --target opencode
 ```

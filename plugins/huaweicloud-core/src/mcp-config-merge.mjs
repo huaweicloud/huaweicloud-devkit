@@ -53,6 +53,11 @@ export function mergeCommandStyle(existing, { mcpPath, defaultTimeout = 300000, 
   }
   const merged = { ...existing, type: 'local', command: ['node', mcpPath, ...existing.command.slice(2)] };
   if (v2) {
+    if (merged.environment === undefined && isPlainObject(merged.env)) {
+      merged.environment = { ...merged.env };
+    }
+    delete merged.env;
+    if (merged.disabled === undefined && merged.enabled === false) merged.disabled = true;
     // Native V2 shape: drop V1-only flat `enabled`/`timeout`; `disabled`,
     // `environment`, and any nested timeout object are preserved via the spread.
     delete merged.enabled;
