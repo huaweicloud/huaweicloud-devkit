@@ -1,6 +1,8 @@
 import { HCLOUD_ESCAPE_HATCH, installKooCli, printKooCliManualInstructions, uninstallHcloud } from './hcloud.ts';
 import { GATEWAY_ESCAPE_HATCH, installGatewayTool, uninstallGateway } from './gateway.ts';
 import { GAUSSDB_ESCAPE_HATCH, installGaussdbTool, uninstallGaussdb } from './gaussdb.ts';
+import { SUPABASE_MGR_ESCAPE_HATCH, installSupabaseMgrTool, uninstallSupabaseMgr } from './supabase-mgr.ts';
+import { SUPABASE_DATA_ESCAPE_HATCH, installSupabaseDataTool, uninstallSupabaseData } from './supabase-data.ts';
 import { probeHcloud } from '../../hcloud-probe.ts';
 import type {
   DepReceipt,
@@ -119,6 +121,20 @@ export const DEP_INSTALLERS: { [K in DependencyId]: InstallerFor<K> } = {
     confirmPromptSuffix: '(uv tool install / pipx / pip)',
     escapeHatch: GAUSSDB_ESCAPE_HATCH,
     uninstall: uninstallGaussdb,
+  },
+  'supabase-mgr-mcp': {
+    kind: 'managed-child',
+    install: installSupabaseMgrTool,
+    confirmPromptSuffix: '(uv tool install / pipx / pip)',
+    escapeHatch: SUPABASE_MGR_ESCAPE_HATCH,
+    uninstall: uninstallSupabaseMgr,
+  },
+  'supabase-data-mcp': {
+    kind: 'managed-child',
+    install: installSupabaseDataTool,
+    confirmPromptSuffix: '(uv tool install / pipx / pip)',
+    escapeHatch: SUPABASE_DATA_ESCAPE_HATCH,
+    uninstall: uninstallSupabaseData,
   },
   devbridge: null,
 };

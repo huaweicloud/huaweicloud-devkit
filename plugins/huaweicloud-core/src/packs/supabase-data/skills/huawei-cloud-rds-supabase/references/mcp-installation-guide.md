@@ -1,6 +1,6 @@
 # 数据面接入与绑定（devkit 能力包）
 
-在 devkit 中，数据面服务器由 `supabase-data` 能力包作为子进程自动拉起（源码方式：devkit 按环境变量 `HUAWEICLOUD_SUPABASE_REPO` 指向的检出运行 `uv --directory server/mcp_huaweicloud_rds_supabase`）。**无需手动安装或注册 MCP 服务器**。
+在 devkit 中，数据面服务器由 `supabase-data` 能力包作为子进程自动拉起（PyPI 包：uvx mcp-huaweicloud-rds-supabase，或 uv tool install 固化安装）。**无需手动安装或注册 MCP 服务器**。
 
 ## 绑定档案（profile）
 
