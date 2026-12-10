@@ -24,9 +24,9 @@ HuaweiCloud DevKit Doctor
   [PASS] hcloud credentials configured
   [PASS] Skills tree (server data; MCP catalog + stdio skillRoot instructions)
   [INFO] Packs (OpenCode): default surface — DEVKIT_PACKS not set
-  [WARN] gaussdb-mcp not found — npx huaweicloud-devkit dep install gaussdb-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)`, then run: npx huaweicloud-devkit dep install <ids>
-  [WARN] supabase-mgr-mcp not found — npx huaweicloud-devkit dep install supabase-mgr-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)`, then run: npx huaweicloud-devkit dep install <ids>
-  [WARN] supabase-data-mcp not found — npx huaweicloud-devkit dep install supabase-data-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)`, then run: npx huaweicloud-devkit dep install <ids>
+  [WARN] gaussdb-mcp not found — npx huaweicloud-devkit dep install gaussdb-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
+  [WARN] supabase-mgr-mcp not found — npx huaweicloud-devkit dep install supabase-mgr-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
+  [WARN] supabase-data-mcp not found — npx huaweicloud-devkit dep install supabase-data-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
   [INFO] devbridge: sandbox-resident, not probed host-side
 
 Results: 15 pass, 3 warn, 0 fail
