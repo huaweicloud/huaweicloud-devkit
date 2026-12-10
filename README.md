@@ -52,6 +52,8 @@ npx --yes huaweicloud-devkit uninstall --target all --clean-global  # also remov
 
 ### OpenCode
 
+When converting an existing OpenCode MCP entry to the V2 config format, the installer preserves its custom environment variables and disabled state.
+
 ```bash
 npx --yes huaweicloud-devkit install --target opencode
 ```
