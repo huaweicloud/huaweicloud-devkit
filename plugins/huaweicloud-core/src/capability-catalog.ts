@@ -284,19 +284,33 @@ export function serviceCatalog(intent: string = '') {
     },
   ];
   const matched = [];
-  const tokens = new Set(it.split(/[\s,./-]+/).filter((t) => t.length > 0));
   const cjk = /[\u4e00-\u9fff]/;
+  // ASCII keywords match on ASCII word boundaries, not on token equality.
+  // The old tokenizer split only on whitespace/punctuation, so an ASCII
+  // service name glued to Chinese text ("查询RDS实例", "查询ECS") never
+  // became a token and the intent fell through to the fallback even though
+  // the keyword table already carried rds/ecs (#1158 EXP-E05; the DSH daily
+  // report measures 21.4% of its catalog corpus missing this way). CJK is
+  // not in the [a-z0-9_] lookaround class, so the same boundary that keeps
+  // 'vm' out of 'vmware' also frees 'RDS' from '查询…实例'.
+  const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const asciiKeywordRe = new Map<string, RegExp>();
   for (const route of routeMap) {
     // Phrase path (space/CJK/slash-bearing keywords like 'ak/sk' and 'ci/cd'):
     // substring match — the tokenizer splits on '/', so those keywords can
-    // never be single tokens. Token path: membership, both sides lowercased
-    // so a mixed-case keyword ('ModelArts') stays matchable.
+    // never be one token. ASCII path: boundary-anchored regex, both sides
+    // lowercased so a mixed-case keyword ('ModelArts') stays matchable.
     if (
-      route.keywords.some((kw) =>
-        kw.includes(' ') || kw.includes('/') || cjk.test(kw)
-          ? it.includes(kw.toLowerCase())
-          : tokens.has(kw.toLowerCase()),
-      )
+      route.keywords.some((kw) => {
+        if (kw.includes(' ') || kw.includes('/') || cjk.test(kw)) return it.includes(kw.toLowerCase());
+        const lower = kw.toLowerCase();
+        let re = asciiKeywordRe.get(lower);
+        if (!re) {
+          re = new RegExp(`(?<![a-z0-9_])${escapeRegExp(lower)}(?![a-z0-9_])`);
+          asciiKeywordRe.set(lower, re);
+        }
+        return re.test(it);
+      })
     ) {
       matched.push(route);
     }
