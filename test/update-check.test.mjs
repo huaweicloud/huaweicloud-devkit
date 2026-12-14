@@ -23,6 +23,72 @@ import {
   applyUpdateHint,
   upgradePackage,
 } from '../plugins/huaweicloud-core/src/update-check.mjs';
+import { clearProxyDispatcherCache } from '../plugins/huaweicloud-core/src/proxy/proxy-agent.mjs';
+import { getProxyUrlForTarget } from '../plugins/huaweicloud-core/src/proxy/proxy-config.mjs';
+
+// 代理环境隔离：存在代理时 fetchWithProxy 走 undici dispatcher，绕过 globalThis.fetch
+// mock；而代理来源既有大小写两套环境变量（HTTPS_PROXY/https_proxy/…），也有
+// $HUAWEICLOUD_HOME/.config/huaweicloud/proxy.json。故隔离必须三管齐下：
+// 按正确键名清空/恢复全部代理变量、把 HUAWEICLOUD_HOME 指向空临时目录、清 dispatcher 缓存。
+const PROXY_ENV_KEYS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy'];
+
+async function withIsolatedNetworkEnv(run) {
+  const savedEnv = PROXY_ENV_KEYS.map((key) => [key, process.env[key]]);
+  const savedHome = process.env.HUAWEICLOUD_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'update-check-noproxy-'));
+  for (const key of PROXY_ENV_KEYS) delete process.env[key];
+  process.env.HUAWEICLOUD_HOME = home; // proxy.json 落在该目录下，保证不存在
+  clearProxyDispatcherCache();
+  try {
+    assert.equal(
+      getProxyUrlForTarget('https://registry.npmjs.org'),
+      null,
+      'proxy isolation failed: proxy still visible to fetchWithProxy',
+    );
+    return await run();
+  } finally {
+    clearProxyDispatcherCache();
+    for (const [key, val] of savedEnv) {
+      // 恢复时按键名逐一写回，绝不能把 HTTPS_PROXY 存成 `https` 之类的小写别名
+      if (val === undefined) delete process.env[key];
+      else process.env[key] = val;
+    }
+    if (savedHome === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = savedHome;
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+async function withEnv(overrides, run) {
+  const saved = Object.keys(overrides).map((key) => [key, process.env[key]]);
+  for (const [key, val] of Object.entries(overrides)) {
+    if (val === undefined) delete process.env[key];
+    else process.env[key] = val;
+  }
+  try {
+    return await run();
+  } finally {
+    for (const [key, val] of saved) {
+      if (val === undefined) delete process.env[key];
+      else process.env[key] = val;
+    }
+  }
+}
+
+async function withRejectedFetch(rejectValue, run) {
+  const origFetch = globalThis.fetch;
+  const origErr = console.error;
+  const logs = [];
+  globalThis.fetch = () => Promise.reject(rejectValue);
+  console.error = (msg) => logs.push(String(msg));
+  try {
+    const result = await run();
+    return { result, logs };
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origErr;
+  }
+}
 
 test('semverParse 解析稳定版与 prerelease', () => {
   assert.deepEqual(semverParse('1.1.1-next.15'), {
@@ -234,18 +300,18 @@ test('queryDistTagsFetch 超时中断: signal 传递后慢响应在 timeoutMs �
     // 故意不响应、不结束连接
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const prev = process.env.HUAWEICLOUD_NPM_REGISTRY;
-  process.env.HUAWEICLOUD_NPM_REGISTRY = `http://127.0.0.1:${server.address().port}`;
   try {
-    const before = Date.now();
-    const result = await queryDistTagsFetch({ timeoutMs: 300 });
-    const elapsed = Date.now() - before;
-    assert.equal(result, null); // 超时静默降级 null, 无未捕获异常
-    // signal 未传递时 fetch 会挂起到默认 15s/连接超时; 传递后应在 300ms + 合理误差内
-    assert.ok(elapsed < 2000, `expected timeout-bounded <2000ms, got ${elapsed}ms`);
+    await withIsolatedNetworkEnv(() =>
+      withEnv({ HUAWEICLOUD_NPM_REGISTRY: `http://127.0.0.1:${server.address().port}` }, async () => {
+        const before = Date.now();
+        const result = await queryDistTagsFetch({ timeoutMs: 300 });
+        const elapsed = Date.now() - before;
+        assert.equal(result, null); // 超时静默降级 null, 无未捕获异常
+        // signal 未传递时 fetch 会挂起到默认 15s/连接超时; 传递后应在 300ms + 合理误差内
+        assert.ok(elapsed < 2000, `expected timeout-bounded <2000ms, got ${elapsed}ms`);
+      }),
+    );
   } finally {
-    if (prev === undefined) delete process.env.HUAWEICLOUD_NPM_REGISTRY;
-    else process.env.HUAWEICLOUD_NPM_REGISTRY = prev;
     server.close();
   }
 });
@@ -254,19 +320,19 @@ test('queryDistTagsFetch 默认超时收敛至 5000ms', async () => {
   const { default: http } = await import('node:http');
   const server = http.createServer(() => {});
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const prev = process.env.HUAWEICLOUD_NPM_REGISTRY;
-  process.env.HUAWEICLOUD_NPM_REGISTRY = `http://127.0.0.1:${server.address().port}`;
   try {
-    const before = Date.now();
-    const result = await queryDistTagsFetch(); // 不传 timeoutMs → 默认值
-    const elapsed = Date.now() - before;
-    assert.equal(result, null);
-    // 5s 边界 + 放宽上界 (慢 CI 机器上 setTimeout 可能晚触发, 旧默认 15000ms 仍会显著超出)
-    assert.ok(elapsed < 8000, `expected default timeout ≈5000ms, got ${elapsed}ms`);
-    assert.ok(elapsed >= 4500, `expected wait near 5000ms, got ${elapsed}ms`);
+    await withIsolatedNetworkEnv(() =>
+      withEnv({ HUAWEICLOUD_NPM_REGISTRY: `http://127.0.0.1:${server.address().port}` }, async () => {
+        const before = Date.now();
+        const result = await queryDistTagsFetch(); // 不传 timeoutMs → 默认值
+        const elapsed = Date.now() - before;
+        assert.equal(result, null);
+        // 5s 边界 + 放宽上界 (慢 CI 机器上 setTimeout 可能晚触发, 旧默认 15000ms 仍会显著超出)
+        assert.ok(elapsed < 8000, `expected default timeout ≈5000ms, got ${elapsed}ms`);
+        assert.ok(elapsed >= 4500, `expected wait near 5000ms, got ${elapsed}ms`);
+      }),
+    );
   } finally {
-    if (prev === undefined) delete process.env.HUAWEICLOUD_NPM_REGISTRY;
-    else process.env.HUAWEICLOUD_NPM_REGISTRY = prev;
     server.close();
   }
 });
@@ -275,22 +341,21 @@ test('queryDistTagsFetch 超时日志输出明确错误信息而非 [object Obje
   const { default: http } = await import('node:http');
   const server = http.createServer(() => {});
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const prevRegistry = process.env.HUAWEICLOUD_NPM_REGISTRY;
-  const prevDebug = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
   const logs = [];
   const origErr = console.error;
   console.error = (msg) => logs.push(String(msg));
-  process.env.HUAWEICLOUD_NPM_REGISTRY = `http://127.0.0.1:${server.address().port}`;
-  process.env.HUAWEICLOUD_DEVKIT_DEBUG = '1';
   try {
-    const result = await queryDistTagsFetch({ timeoutMs: 200 });
-    assert.equal(result, null);
+    await withIsolatedNetworkEnv(() =>
+      withEnv(
+        { HUAWEICLOUD_NPM_REGISTRY: `http://127.0.0.1:${server.address().port}`, HUAWEICLOUD_DEVKIT_DEBUG: '1' },
+        async () => {
+          const result = await queryDistTagsFetch({ timeoutMs: 200 });
+          assert.equal(result, null);
+        },
+      ),
+    );
   } finally {
     console.error = origErr;
-    if (prevRegistry === undefined) delete process.env.HUAWEICLOUD_NPM_REGISTRY;
-    else process.env.HUAWEICLOUD_NPM_REGISTRY = prevRegistry;
-    if (prevDebug === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
-    else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prevDebug;
     server.close();
   }
   const line = logs.find((l) => l.includes('[debug] queryDistTagsFetch'));
@@ -301,85 +366,52 @@ test('queryDistTagsFetch 超时日志输出明确错误信息而非 [object Obje
 
 // #911 真实缺陷回归：拒绝值不含 message 属性（如普通对象）时，
 // 旧代码 `${error?.message || error}` 会输出 [object Object]。
-// 无代理环境下 fetchWithProxy 直接走 globalThis.fetch，故用 fetch mock 注入无 message 的拒绝值。
+// 无代理环境下 fetchWithProxy 直接走 globalThis.fetch，故用 fetch mock 注入无 message 的拒绝值
+// （并用 withIsolatedNetworkEnv 排除环境代理绕过 mock 的可能）。
 test('queryDistTagsFetch 拒绝值无 message 时日志输出 JSON 而非 [object Object]', async () => {
-  const prevRegistry = process.env.HUAWEICLOUD_NPM_REGISTRY;
-  const prevDebug = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
-  const savedProxy = {
-    https: process.env.HTTPS_PROXY,
-    http: process.env.HTTP_PROXY,
-    noProxy: process.env.NO_PROXY,
-  };
-  delete process.env.HTTPS_PROXY;
-  delete process.env.HTTP_PROXY;
-  delete process.env.NO_PROXY;
-  const logs = [];
-  const origErr = console.error;
-  const origFetch = globalThis.fetch;
-  console.error = (msg) => logs.push(String(msg));
-  process.env.HUAWEICLOUD_NPM_REGISTRY = 'http://127.0.0.1:1';
-  process.env.HUAWEICLOUD_DEVKIT_DEBUG = '1';
-  globalThis.fetch = () => Promise.reject({ code: 'ETIMEDOUT', errno: -110 }); // 普通对象, 无 message
-  try {
-    const result = await queryDistTagsFetch({ timeoutMs: 200 });
-    assert.equal(result, null); // 静默降级, 无未捕获异常
-  } finally {
-    globalThis.fetch = origFetch;
-    console.error = origErr;
-    if (prevRegistry === undefined) delete process.env.HUAWEICLOUD_NPM_REGISTRY;
-    else process.env.HUAWEICLOUD_NPM_REGISTRY = prevRegistry;
-    if (prevDebug === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
-    else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prevDebug;
-    for (const [key, val] of Object.entries(savedProxy)) {
-      if (val === undefined) delete process.env[key];
-      else process.env[key] = val;
-    }
-  }
+  const { result, logs } = await withIsolatedNetworkEnv(() =>
+    withEnv({ HUAWEICLOUD_NPM_REGISTRY: 'http://127.0.0.1:1', HUAWEICLOUD_DEVKIT_DEBUG: '1' }, () =>
+      withRejectedFetch({ code: 'ETIMEDOUT', errno: -110 }, () => queryDistTagsFetch({ timeoutMs: 200 })),
+    ),
+  );
+  assert.equal(result, null); // 静默降级, 无未捕获异常
   const line = logs.find((l) => l.includes('[debug] queryDistTagsFetch'));
   assert.ok(line, `expected debug log, got: ${logs}`);
   assert.ok(line.includes('ETIMEDOUT'), `log should contain JSON fields of rejection: ${line}`);
   assert.ok(!line.includes('[object Object]'), `log must not stringify to [object Object]: ${line}`);
 });
 
-// 循环引用拒绝值：JSON.stringify 抛错 → errorText 回退 String(error)，不得产生未捕获异常
-test('queryDistTagsFetch 拒绝值为循环引用对象时日志回退 String 且不崩溃', async () => {
-  const prevRegistry = process.env.HUAWEICLOUD_NPM_REGISTRY;
-  const prevDebug = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
-  const savedProxy = {
-    https: process.env.HTTPS_PROXY,
-    http: process.env.HTTP_PROXY,
-    noProxy: process.env.NO_PROXY,
-  };
-  delete process.env.HTTPS_PROXY;
-  delete process.env.HTTP_PROXY;
-  delete process.env.NO_PROXY;
-  const logs = [];
-  const origErr = console.error;
-  const origFetch = globalThis.fetch;
-  console.error = (msg) => logs.push(String(msg));
-  process.env.HUAWEICLOUD_NPM_REGISTRY = 'http://127.0.0.1:1';
-  process.env.HUAWEICLOUD_DEVKIT_DEBUG = '1';
-  const circular = { self: null };
-  circular.self = circular; // JSON.stringify 会抛 TypeError → 回退 String()
-  globalThis.fetch = () => Promise.reject(circular);
-  try {
-    const result = await queryDistTagsFetch({ timeoutMs: 200 });
-    assert.equal(result, null); // 静默降级, 无未捕获异常
-  } finally {
-    globalThis.fetch = origFetch;
-    console.error = origErr;
-    if (prevRegistry === undefined) delete process.env.HUAWEICLOUD_NPM_REGISTRY;
-    else process.env.HUAWEICLOUD_NPM_REGISTRY = prevRegistry;
-    if (prevDebug === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
-    else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prevDebug;
-    for (const [key, val] of Object.entries(savedProxy)) {
-      if (val === undefined) delete process.env[key];
-      else process.env[key] = val;
-    }
-  }
+// 非字符串 message：旧代码 `if (error?.message) return error.message` 会把对象直接
+// 拼进模板字符串 → [object Object]；errorText 必须先判定为字符串再返回。
+test('queryDistTagsFetch 拒绝值 message 非字符串时日志仍输出结构化文本', async () => {
+  const { result, logs } = await withIsolatedNetworkEnv(() =>
+    withEnv({ HUAWEICLOUD_NPM_REGISTRY: 'http://127.0.0.1:1', HUAWEICLOUD_DEVKIT_DEBUG: '1' }, () =>
+      withRejectedFetch({ message: { code: 'ENOTFOUND' }, errno: -2 }, () => queryDistTagsFetch({ timeoutMs: 200 })),
+    ),
+  );
+  assert.equal(result, null);
   const line = logs.find((l) => l.includes('[debug] queryDistTagsFetch'));
   assert.ok(line, `expected debug log, got: ${logs}`);
-  assert.match(line, /queryDistTagsFetch: .+/); // 回退分支仍输出非空文本
+  assert.ok(line.includes('ENOTFOUND'), `log should keep structured message payload: ${line}`);
+  assert.ok(!line.includes('[object Object]'), `log must not stringify to [object Object]: ${line}`);
+});
+
+// 循环引用拒绝值：JSON.stringify 抛错 → 回退 util.inspect(String() 对普通对象恒为
+// [object Object]，无判别力)，必须输出结构化文本且不得崩溃。
+test('queryDistTagsFetch 拒绝值为循环引用对象时日志回退 inspect 且不崩溃', async () => {
+  const circular = { self: null, marker: 'circular-payload' };
+  circular.self = circular; // JSON.stringify 会抛 TypeError → 回退 inspect
+  const { result, logs } = await withIsolatedNetworkEnv(() =>
+    withEnv({ HUAWEICLOUD_NPM_REGISTRY: 'http://127.0.0.1:1', HUAWEICLOUD_DEVKIT_DEBUG: '1' }, () =>
+      withRejectedFetch(circular, () => queryDistTagsFetch({ timeoutMs: 200 })),
+    ),
+  );
+  assert.equal(result, null); // 静默降级, 无未捕获异常
+  const line = logs.find((l) => l.includes('[debug] queryDistTagsFetch'));
+  assert.ok(line, `expected debug log, got: ${logs}`);
+  assert.ok(line.includes('circular-payload'), `fallback must describe the payload: ${line}`);
+  assert.match(line, /Circular/, `fallback must mark the circular edge, got: ${line}`);
+  assert.ok(!line.includes('[object Object]'), `fallback must not degrade to [object Object]: ${line}`);
 });
 
 test('getCachedUpdateInfo 单飞: 并发只查一次', async () => {
