@@ -25,15 +25,20 @@ export function queryDistTagsFetch({ timeoutMs = 15000 } = {}) {
 3. **错误日志安全字符串化**：新增局部 helper：
    ```js
    function errorText(error) {
-     if (error?.message) return error.message;
-     try {
-       return JSON.stringify(error);
-     } catch {
-       return String(error);
+     if (typeof error === 'string') return error;
+     if (error && typeof error.message === 'string' && error.message) return error.message;
+     if (error !== null && typeof error === 'object') {
+       try {
+         const json = JSON.stringify(error);
+         if (json) return json;
+       } catch {
+         // 循环引用 → 落到 inspect
+       }
      }
+     return inspect(error, { depth: 2, breakLength: Infinity });
    }
    ```
-   catch 中改用 `debugLog` 拼接 `errorText(error)` 的返回值。JSON.stringify 对普通对象输出结构化文本（非 [object Object]）；循环引用兜底 String(error)。
+   catch 中改用 `debugLog` 拼接 `errorText(error)` 的返回值。JSON.stringify 对普通对象输出结构化文本（非 [object Object]）；`message` 非字符串时不直接返回（否则模板字符串化仍是 [object Object]）；循环引用回退 `util.inspect`（`{ self: [Circular *1] }`），而不是恒为 `[object Object]` 的 `String()`。
 
 ## 测试方案（test/update-check.test.mjs 新增）
 
@@ -45,5 +50,5 @@ export function queryDistTagsFetch({ timeoutMs = 15000 } = {}) {
 
 ## 风险与回滚
 
-- 单函数改动，行为兼容：调用方（`getCachedUpdateInfo` 默认 `doQuery = queryDistTags` 不变；`tools.mjs` 侧 `queryDistTagsFetch` 显式传 timeoutMs 的调用不受默认值变化影响——需走查确认）。
+- 单函数改动，行为兼容：调用方 `getCachedUpdateInfo` 默认 `doQuery = queryDistTags` 不变；唯一生产调用点 `setup-cli.mjs` 的升级检查路径**不显式传 timeoutMs**，直接走 `queryDistTagsFetch` 的 5000ms 新默认值（全仓无其它 `queryDistTagsFetch` 调用点）。
 - 回滚：revert 单 commit 即可。

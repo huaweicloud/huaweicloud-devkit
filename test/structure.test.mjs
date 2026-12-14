@@ -886,3 +886,21 @@ test('agent rules file is included in npm package and injected on install (#758 
   const calls = setup.match(/injectAgentRules\(pluginDest\)/g) || [];
   assert.ok(calls.length >= 20, `Expected ≥20 injectAgentRules calls, found ${calls.length}`);
 });
+
+test('#911 queryDistTagsFetch keeps an abortable 5s default timeout', () => {
+  const src = readFileSync(join(pluginRoot, 'src', 'update-check.mjs'), 'utf8');
+  const body = src.slice(
+    src.indexOf('export function queryDistTagsFetch'),
+    src.indexOf('export function queryDistTagsSync'),
+  );
+  // 默认超时必须收敛到 5000ms；显式回退旧 15000ms 默认值要被这条负向断言拦住。
+  assert.match(body, /timeoutMs = 5000/);
+  assert.doesNotMatch(body, /timeoutMs = 15000/);
+  // 超时必须真的能中断 in-flight fetch。
+  assert.match(body, /signal: controller\.signal/);
+
+  // 唯一生产调用点（setup-cli.mjs 升级路径）不得再显式传旧的 15000ms。
+  const setup = readFileSync(join(pluginRoot, 'src', 'setup-cli.mjs'), 'utf8');
+  assert.doesNotMatch(setup, /queryDistTagsFetch\(\s*\{[^}]*timeoutMs:\s*15000/);
+  assert.match(setup, /await queryDistTagsFetch\(\)/);
+});
