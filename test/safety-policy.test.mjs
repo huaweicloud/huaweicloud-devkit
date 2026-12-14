@@ -755,3 +755,22 @@ test('classifyTextCommand exempts read-only mentions of the confirm CLI (#558 re
     assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
   }
 });
+
+test('classifyTextCommand denies chained confirm after a read-only viewer prefix (#558 review)', () => {
+  // A viewer prefix is not a pass: the whole command must be a pure read-only
+  // inspection. Chaining a confirm invocation through an unquoted separator
+  // (; && || newline | xargs) must stay denied.
+  const cases = [
+    'grep -n confirm docs/host-confirmation-integration.md; npx huaweicloud-devkit confirm TOK-1',
+    'cat docs/host-confirmation-integration.md && npx huaweicloud-devkit confirm TOK-1',
+    'grep -n confirm docs/host-confirmation-integration.md || npx huaweicloud-devkit confirm TOK-1',
+    'head -n 20 docs/host-confirmation-integration.md\nnpx huaweicloud-devkit confirm TOK-1',
+    'cat docs/host-confirmation-integration.md | xargs npx huaweicloud-devkit confirm TOK-1',
+    'sed -n "/confirm/p" docs/host-confirmation-integration.md | npx huaweicloud-devkit confirm TOK-1',
+  ];
+  for (const text of cases) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});

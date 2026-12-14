@@ -527,6 +527,53 @@ function extractHcloudSubcommand(text) {
 const CONFIRM_READ_ONLY_VIEWER_RE = /^\s*(?:env\s+)?(?:grep|rg|cat|head|tail|less|more|findstr)\b/i;
 const SED_PRINT_RE = /^\s*sed\s+-[a-zA-Z]*n\b(?![a-zA-Z]*i\b)/i;
 
+// Split a command on UNQUOTED shell control operators — newline, `;`, `&`, `|`
+// (which also covers `&&` and `||`) — so a read-only viewer prefix cannot be
+// chained to an executing segment (`grep …; npx … confirm`, `cat … && npx …`,
+// `grep … | xargs npx …`). Quoted text is preserved verbatim so a grep/sed
+// pattern that merely quotes the confirm command does not split (#558 review).
+function splitShellSegments(command) {
+  const segments = [];
+  let current = '';
+  let quote = null;
+  for (const ch of String(command || '')) {
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r' || ch === ';' || ch === '&' || ch === '|') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  segments.push(current);
+  return segments.map((segment) => segment.trim()).filter(Boolean);
+}
+
+// #558 review: the R3 read-only exemption applies only when the WHOLE command
+// is a pure read-only inspection — a single viewer, or a chain/pipe whose every
+// unquoted segment is itself a viewer. A viewer prefix followed by a confirm
+// invocation (via `;`, `&&`, `||`, newline, `|` or `xargs`) is not a read-only
+// mention and must stay denied. Redirection/tee and grant-store reads are never
+// exempt.
+function isPureReadOnlyViewerCommand(text) {
+  if (/[>]|tee\b/i.test(text)) return false;
+  if (/confirm-grants\.json/i.test(text)) return false;
+  const segments = splitShellSegments(text);
+  if (segments.length === 0) return false;
+  return segments.every(
+    (segment) => CONFIRM_READ_ONLY_VIEWER_RE.test(segment) || SED_PRINT_RE.test(segment),
+  );
+}
+
 export function classifyTextCommand(command, options = {}) {
   const policy = options.policy || DEFAULT_POLICY;
   const text = String(command || '');
@@ -573,14 +620,13 @@ export function classifyTextCommand(command, options = {}) {
   // #558 review: a plain read-only inspection that merely *mentions* the
   // confirm command (grep/cat/sed -n over docs, no redirection, no store
   // access) is not self-approval — exempt those so agents can still read the
-  // recovery instructions. Reads of the grant store itself stay denied: the
-  // grants are release signals.
+  // recovery instructions. The exemption is whole-command only: a viewer
+  // prefix chained to a confirm invocation is denied (see
+  // isPureReadOnlyViewerCommand). Reads of the grant store itself stay denied:
+  // the grants are release signals.
   for (const candidate of candidates) {
     if (matchesAny(candidate, policy.blockedConfirmChannelCommands || [])) {
-      const readOnlyViewer = CONFIRM_READ_ONLY_VIEWER_RE.test(candidate) || SED_PRINT_RE.test(candidate);
-      const noWriteRedirect = !/[>]|tee\b/i.test(candidate);
-      const notStoreAccess = !/confirm-grants\.json/i.test(candidate);
-      if (readOnlyViewer && noWriteRedirect && notStoreAccess) continue;
+      if (isPureReadOnlyViewerCommand(candidate)) continue;
       return {
         decision: 'deny',
         risk: 'credential',

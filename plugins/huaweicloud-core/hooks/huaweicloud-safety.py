@@ -91,9 +91,41 @@ CONFIRM_WRITE_REDIRECT_RE = re.compile(r"[>]|tee\b", re.I)
 CONFIRM_STORE_RE = re.compile(r"confirm-grants\.json", re.I)
 
 
+def split_shell_segments(text):
+    """Split on UNQUOTED shell control operators (newline, ;, &, | — the last
+    also covers && and ||) so a read-only viewer prefix chained to an executing
+    segment cannot slip through. Quoted text is preserved verbatim (#558 review).
+    """
+    segments = []
+    current = []
+    quote = None
+    for ch in str(text or ""):
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            current.append(ch)
+            continue
+        if ch in ("\n", "\r", ";", "&", "|"):
+            segments.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    segments.append("".join(current))
+    return [segment.strip() for segment in segments if segment.strip()]
+
+
 def confirm_read_only_inspection(text):
-    viewer = CONFIRM_READ_ONLY_VIEWER_RE.search(text) or CONFIRM_SED_PRINT_RE.search(text)
-    return bool(viewer) and not CONFIRM_WRITE_REDIRECT_RE.search(text) and not CONFIRM_STORE_RE.search(text)
+    if CONFIRM_WRITE_REDIRECT_RE.search(text) or CONFIRM_STORE_RE.search(text):
+        return False
+    segments = split_shell_segments(text)
+    return bool(segments) and all(
+        CONFIRM_READ_ONLY_VIEWER_RE.search(segment) or CONFIRM_SED_PRINT_RE.search(segment)
+        for segment in segments
+    )
 
 
 def deny(reason, hermes=False):
