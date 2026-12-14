@@ -80,7 +80,9 @@ for (const name of skills) {
 }
 
 const toolCount = assertAgentsToolCount();
-console.log(`Validated AGENTS.md tool count: ${toolCount.declared} tools (source ${TOOL_COUNT_SOURCE}).`);
+console.log(
+  `Validated tool count across ${toolCount.surfaces.length} documented surfaces: ${toolCount.declared} tools (source ${TOOL_COUNT_SOURCE}).`,
+);
 
 const riskCatalog = readJson(join(pluginRoot, 'safety', 'rules', 'cloud-risk-rules.json'));
 assert.equal(riskCatalog.version, '0.1.0');

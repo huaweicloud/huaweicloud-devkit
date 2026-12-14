@@ -4,7 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { assertAgentsToolCount } from '../scripts/agents-tool-count.mjs';
+import {
+  assertAgentsToolCount,
+  assertSurfaceToolCount,
+  TOOL_COUNT_SURFACES,
+} from '../scripts/agents-tool-count.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
@@ -1280,9 +1284,52 @@ test('gateway tunnel-error bodies are treated as unreachable, not content issues
   assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
 });
 
-test('AGENTS.md tool counts match the real TOOL_DEFINITIONS surface (#693)', () => {
-  // Guards the documentation drift: every "<n> tools" claim in AGENTS.md must equal
-  // TOOL_DEFINITIONS.length, so the guidance cannot drift away from the shipped surface.
-  const { declared, actual } = assertAgentsToolCount();
-  assert.equal(declared, actual);
+test('documented tool counts match the real TOOL_DEFINITIONS surface (#693)', () => {
+  // Guards the documentation drift: every surface that states the tool count must agree
+  // with TOOL_DEFINITIONS.length, so the shipped surface and its docs cannot diverge.
+  const report = assertAgentsToolCount();
+  assert.deepEqual(
+    report.surfaces.map((surface) => surface.path),
+    TOOL_COUNT_SURFACES.map((surface) => surface.path),
+  );
+  assert.ok(report.surfaces.every((surface) => surface.declared === report.actual));
+});
+
+test('tool count guard rejects drift on every guarded surface (#693)', () => {
+  const surfaceByPath = new Map(TOOL_COUNT_SURFACES.map((surface) => [surface.path, surface]));
+  const actual = 50;
+
+  // AGENTS.md only counts lines that also name tools.mjs, so an unrelated
+  // "<n> tools" sentence cannot be mistaken for the tool-surface declaration.
+  const agents = surfaceByPath.get('AGENTS.md');
+  assert.doesNotThrow(() => assertSurfaceToolCount(agents, '50 tools in tools.mjs', actual));
+  assert.throws(
+    () => assertSurfaceToolCount(agents, '43 tools in tools.mjs', actual),
+    /AGENTS\.md:1 states "43 tools".*defines 50/,
+  );
+  assert.throws(
+    () => assertSurfaceToolCount(agents, '3 tools need approval', actual),
+    /must declare the tool count/,
+  );
+
+  const openclaw = surfaceByPath.get('plugins/huaweicloud-core/openclaw.plugin.json');
+  assert.doesNotThrow(() => assertSurfaceToolCount(openclaw, 'SDKs, 50 MCP tools, skills', actual));
+  assert.throws(
+    () => assertSurfaceToolCount(openclaw, 'SDKs, 28 MCP tools, skills', actual),
+    /openclaw\.plugin\.json:1 states "28 MCP tools".*defines 50/,
+  );
+
+  const hermesManifest = surfaceByPath.get('integrations/hermes/manifest.yaml');
+  assert.doesNotThrow(() => assertSurfaceToolCount(hermesManifest, 'MCP tools (50 tools for CLI', actual));
+  assert.throws(
+    () => assertSurfaceToolCount(hermesManifest, 'MCP tools (33 tools for CLI', actual),
+    /manifest\.yaml:1 states "MCP tools \(33 tools".*defines 50/,
+  );
+
+  const hermesDoc = surfaceByPath.get('docs/hermes-windows.md');
+  assert.doesNotThrow(() => assertSurfaceToolCount(hermesDoc, 'All 50 tools are available', actual));
+  assert.throws(
+    () => assertSurfaceToolCount(hermesDoc, 'All 35 tools are available', actual),
+    /hermes-windows\.md:1 states "All 35 tools".*defines 50/,
+  );
 });

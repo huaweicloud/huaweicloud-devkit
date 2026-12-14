@@ -32,7 +32,7 @@ post_install: |
 
   What was set up:
     • 27 skills (ECS, OBS, VPC, RDS, CCE, ModelArts, ...) → ~/.hermes/skills/
-    • MCP tools (33 tools for CLI, auth, sandbox, safety) → config.yaml
+    • MCP tools (50 tools for CLI, auth, sandbox, safety) → config.yaml
     • Safety hooks (pre_tool_call terminal guard) → config.yaml
     • Safety policy → ~/.hermes/huaweicloud-plugins/safety/
 
