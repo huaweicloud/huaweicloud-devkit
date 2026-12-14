@@ -3045,9 +3045,177 @@ function explainError({ service = 'unknown', errorCode = '', message = '', reque
   };
 }
 
+const SEARCH_EN_STOPWORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'to',
+  'of',
+  'for',
+  'and',
+  'or',
+  'in',
+  'on',
+  'with',
+  'my',
+  'me',
+  'this',
+  'that',
+  'is',
+  'are',
+  'be',
+  'it',
+  'as',
+  'at',
+  'by',
+  'from',
+  'into',
+  'your',
+  'you',
+  'i',
+  'we',
+  'please',
+  'help',
+  'can',
+  'could',
+  'would',
+  'should',
+  'what',
+  'which',
+  'how',
+  'do',
+  'does',
+  'dist',
+]);
+const SEARCH_CN_STOPWORDS = new Set([
+  '的',
+  '了',
+  '着',
+  '过',
+  '一个',
+  '一下',
+  '帮我',
+  '请',
+  '查一下',
+  '用于',
+  '哪些',
+  '什么',
+  '怎么',
+  '如何',
+  '这个',
+  '那个',
+  '我的',
+  '账号',
+  '情况',
+  '进行',
+  '可以',
+  '需要',
+  '以及',
+  '还有',
+]);
+// Single characters treated as function words so bigrams containing them are dropped.
+const SEARCH_CN_STOP_CHARS = new Set(
+  '的了着过一台把给请帮我你您在这个那是将与及并或中上里内外这那它他她们为就都也还很更最把被从对向按用'.split(''),
+);
+// Chinese/Business aliases mapped to the skill that actually implements the service.
+// Values are matched as case-insensitive substrings of the lowercased query and
+// dominate plain lexicographic token hits so aliases route before incidental matches.
+const SEARCH_SKILL_ALIASES = {
+  'huawei-ecs': ['云主机', '云服务器', '弹性云服务器', '启动失败', 'ecs'],
+  'huawei-vpc': ['弹性公网ip', '公网ip', 'eip', '虚拟私有云', 'vpc', '子网', '安全组', 'nat网关', '带宽'],
+  'huawei-rds': ['云数据库', 'mysql', 'postgresql', 'sqlserver', 'sql server', 'rds'],
+  'huawei-cloud-dds-dcs-instance-management': [
+    'redis',
+    'mongodb',
+    'memcached',
+    '缓存实例',
+    '分布式缓存',
+    '会话存储',
+    'dcs',
+    'dds',
+  ],
+  'huawei-cbr': ['备份策略', '云备份', '备份', 'cbr', '快照'],
+  'huawei-cce': ['kubernetes', 'k8s', '容器集群', '微服务', 'cce', '集群'],
+  'huawei-functiongraph': ['函数', 'serverless', 'functiongraph', '无服务器'],
+  'huawei-billing': ['费用', '账单', '成本', 'bss', '计费'],
+  'huawei-cloud-eye': ['云监控', '监控告警', '告警', '监控', 'ces'],
+  'huawei-iam': ['权限', '审计', '访问密钥', 'ak/sk', 'iam', '用户'],
+  'huawei-voucher': ['代金券', '优惠券', 'voucher'],
+  'huawei-obs': ['静态网站', '对象存储', '存储桶', 'obs'],
+  'huawei-iac': ['https证书', 'ssl证书', '证书', '域名', 'https', 'ssl'],
+  'huawei-cloud-cts-trace-management': ['云审计', '追踪器', '审计日志', 'cts'],
+  'huawei-cloud-gaussdb-instance-management': ['gaussdb', '高斯数据库', '分布式数据库'],
+  'huawei-cloud-smn-dms-message': ['消息通知', '消息队列', 'kafka', 'rabbitmq', 'rocketmq', 'smn', 'dms'],
+  'huawei-cloud-apig-instance-management': ['api网关', 'apig'],
+  'huawei-cloud-waf-aad-rule-management': ['web应用防火墙', '抗ddos', 'ddos', 'waf'],
+  'huawei-cloud-deployment-task-management': ['部署任务', '部署应用', 'clouddeploy'],
+  'huawei-modelarts': ['modelarts', '模型训练', '在线推理'],
+  'huawei-sandbox': ['沙箱', '工作台'],
+};
+const SEARCH_ALIAS_MULTIPLIER = 10;
+
+function extractFrontmatterField(block, field) {
+  const lines = block.split(/\r?\n/);
+  const re = new RegExp('^' + field + ':\\s*(.*)$');
+  const idx = lines.findIndex((line) => re.test(line));
+  if (idx === -1) return '';
+  const inline = lines[idx].replace(re, '$1').trim();
+  if (!/^[>|][+-]?\s*$/.test(inline)) return inline;
+  const parts = [];
+  for (let i = idx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\S/.test(line)) break;
+    parts.push(line.replace(/^\s+/, '').trimEnd());
+  }
+  return parts.join(' ').trim();
+}
+
+function isCjkChar(ch) {
+  return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(ch);
+}
+
+function tokenizeSearchQuery(queryLower) {
+  const tokens = [];
+  const seen = new Set();
+  const push = (value, type) => {
+    const key = type + ':' + value;
+    if (seen.has(key)) return;
+    seen.add(key);
+    tokens.push({ value, type });
+  };
+  for (const raw of queryLower.match(/[a-z0-9]+(?:[._-][a-z0-9]+)*/g) || []) {
+    if (raw.length < 2 || SEARCH_EN_STOPWORDS.has(raw)) continue;
+    push(raw, 'ascii');
+  }
+  const cjkRuns = queryLower.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g) || [];
+  for (const run of cjkRuns) {
+    if (run.length === 1) {
+      if (!SEARCH_CN_STOP_CHARS.has(run)) push(run, 'cjk');
+      continue;
+    }
+    for (let i = 0; i < run.length - 1; i++) {
+      const bigram = run.slice(i, i + 2);
+      if (SEARCH_CN_STOPWORDS.has(bigram)) continue;
+      if (SEARCH_CN_STOP_CHARS.has(bigram[0]) || SEARCH_CN_STOP_CHARS.has(bigram[1])) continue;
+      push(bigram, 'cjk');
+    }
+  }
+  return tokens;
+}
+
+function computeAliasBoost(queryLower, skillDir) {
+  const aliases = SEARCH_SKILL_ALIASES[skillDir];
+  if (!aliases) return 0;
+  let boost = 0;
+  for (const term of aliases) {
+    if (queryLower.includes(term)) boost += 8 + term.length;
+  }
+  return boost * SEARCH_ALIAS_MULTIPLIER;
+}
+
 async function searchDocs(query, topic = 'all') {
   const q = String(query || '').toLowerCase();
-  const tokens = q.split(/\s+/).filter((t) => t.length > 0);
+  const tokens = tokenizeSearchQuery(q);
   const results = [];
   try {
     if (existsSync(SKILLS_ROOT)) {
@@ -3061,10 +3229,9 @@ async function searchDocs(query, topic = 'all') {
         let name = dir;
         if (frontmatter) {
           const fm = frontmatter[1];
-          const nameMatch = fm.match(/^name:\s*(.+)$/m);
-          if (nameMatch) name = nameMatch[1].trim();
-          const descMatch = fm.match(/^description:\s*(.+)$/m);
-          if (descMatch) description = descMatch[1].trim();
+          const fmName = extractFrontmatterField(fm, 'name');
+          if (fmName) name = fmName;
+          description = extractFrontmatterField(fm, 'description');
         }
         if (topic !== 'all') {
           const topicLower = topic.toLowerCase();
@@ -3072,15 +3239,19 @@ async function searchDocs(query, topic = 'all') {
         }
         const descLower = description.toLowerCase();
         const nameLower = name.toLowerCase();
+        const dirLower = dir.toLowerCase();
         const contentLower = content.toLowerCase();
-        const relevance = tokens.reduce((score, token) => {
-          return (
-            score +
-            (descLower.includes(token) ? 3 : 0) +
-            (nameLower.includes(token) ? 2 : 0) +
-            (contentLower.includes(token) ? 1 : 0)
-          );
+        const tokenScore = tokens.reduce((score, token) => {
+          const inDesc = descLower.includes(token.value);
+          const inName = nameLower.includes(token.value) || dirLower.includes(token.value);
+          const inContent = contentLower.includes(token.value);
+          if (!inDesc && !inName && !inContent) return score;
+          if (token.type === 'cjk') {
+            return score + (inDesc ? 5 : 0) + (inName ? 4 : 0) + (inContent ? 3 : 0);
+          }
+          return score + (inDesc ? 3 : 0) + (inName ? 2 : 0) + (inContent ? 1 : 0);
         }, 0);
+        const relevance = computeAliasBoost(q, dir) + tokenScore;
         if (relevance > 0) {
           results.push({
             source: 'skills/' + dir + '/SKILL.md',
@@ -3094,7 +3265,7 @@ async function searchDocs(query, topic = 'all') {
   } catch (error) {
     return { ok: false, error: error.message, results: [] };
   }
-  results.sort((a, b) => b.relevance - a.relevance);
+  results.sort((a, b) => b.relevance - a.relevance || a.name.localeCompare(b.name));
   return { ok: true, query: q, topic, count: results.length, results: results.slice(0, 10) };
 }
 
