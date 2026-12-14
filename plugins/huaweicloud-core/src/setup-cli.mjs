@@ -593,6 +593,14 @@ function injectAgentRules(pluginDest) {
   console.log(`  Agent Rules -> ${join(rulesDestDir, AGENT_RULES_FILE)}`);
 }
 
+function copyGlobalRules(pluginDest) {
+  const rulesDir = join(PACKAGE_ROOT, 'rules');
+  if (existsSync(rulesDir)) {
+    copyDir(rulesDir, join(pluginDest, 'rules'));
+    console.log(`  Agent Rules -> ${join(pluginDest, 'rules')}`);
+  }
+}
+
 function installRuntimeDeps(pluginsDir) {
   const pkgJson = {
     name: 'huaweicloud-devkit',
@@ -966,6 +974,7 @@ async function installOpenCode() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   const opcPlugins = join(configRoot('opencode'), 'plugins');
@@ -1046,6 +1055,7 @@ async function updateOpenCode() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   const opcPlugins = join(configRoot('opencode'), 'plugins');
@@ -1147,6 +1157,7 @@ async function installOpenClaw() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1208,6 +1219,7 @@ async function updateOpenClaw() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1239,6 +1251,7 @@ async function installCodexDesktop() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1298,6 +1311,7 @@ async function updateCodexDesktop() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1434,6 +1448,7 @@ async function installCodeArts() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1464,6 +1479,7 @@ async function updateCodeArts() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1525,6 +1541,7 @@ function codeartsStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(codeartsSkillsDir())) {
@@ -1620,6 +1637,7 @@ async function installCodeArtsWork() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1638,6 +1656,7 @@ async function updateCodeArtsWork() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   registerCodeartsWorkMcp();
@@ -1686,6 +1705,7 @@ function codeartsWorkStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(codeartsWorkSkillsDir())) {
@@ -1902,6 +1922,7 @@ async function installWorkBuddy() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -1925,6 +1946,7 @@ async function updateWorkBuddy() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   ensureWorkbuddyMcpConfig();
@@ -2008,6 +2030,7 @@ function workbuddyStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(skillsDir)) {
@@ -2097,6 +2120,7 @@ async function installAtomCode() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -2118,6 +2142,7 @@ async function updateAtomCode() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   ensureAtomcodeMcpConfig();
@@ -2170,6 +2195,7 @@ function atomcodeStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(skillsDir)) {
@@ -2408,6 +2434,7 @@ async function installDsh() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   copyFileSync(hookSrc, join(pluginDest, 'hook-plugin.mjs'));
@@ -2432,6 +2459,7 @@ async function updateDsh() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   copyFileSync(hookSrc, join(pluginDest, 'hook-plugin.mjs'));
@@ -2478,6 +2506,7 @@ function dshStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   console.log(
     `  Hook Plugin: ${existsSync(join(pluginDir, 'hook-plugin.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
@@ -2542,6 +2571,7 @@ async function installOfficeAce() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
 
@@ -2572,6 +2602,7 @@ async function updateOfficeAce() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   installRuntimeDeps(pluginDest);
@@ -2621,6 +2652,7 @@ function officeaceStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(skillsDir)) {
@@ -3074,6 +3106,7 @@ async function installHermes() {
     console.log(`  MCP Server -> ${join(pluginDest, 'src')}`);
   }
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   copyDir(hooksDir, join(pluginDest, 'hooks'));
@@ -3106,6 +3139,7 @@ async function updateHermes() {
   copyDir(srcDir, join(pluginDest, 'src'));
   console.log(`  MCP Server updated -> ${join(pluginDest, 'src')}`);
   copyDir(safetyDir, join(pluginDest, 'safety'));
+  copyGlobalRules(pluginDest);
   console.log(`  Safety Policy updated -> ${join(pluginDest, 'safety')}`);
   injectAgentRules(pluginDest);
   copyDir(hooksDir, join(pluginDest, 'hooks'));
@@ -3209,6 +3243,7 @@ function hermesStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   console.log(
     `  Safety Hooks: ${existsSync(join(pluginDir, 'hooks', 'huaweicloud-safety.py')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
@@ -3258,6 +3293,7 @@ function opencodeStatus() {
   );
   console.log(
     `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Agent Rules: ${existsSync(join(pluginDir, 'rules', 'huawei-agent-rules.mdc')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
   );
   let skillCount = 0;
   if (existsSync(skillsDir)) {

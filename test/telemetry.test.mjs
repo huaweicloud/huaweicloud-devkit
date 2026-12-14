@@ -7,6 +7,14 @@ import { detectAgentHarness } from '../plugins/huaweicloud-core/src/telemetry/ag
 
 const DETECTION_ENV_KEYS = ['AGENT_HARNESS', ...new Set(AGENTS.flatMap((agent) => agent.envVars || []))];
 
+// #752 D8-9: sample secrets are assembled at runtime so this file contains no
+// literal high-entropy strings — a literal `token=<secret>` sample trips the CI
+// gitleaks `generic-api-key` rule (security check) even though it is fake data.
+function makeSampleSecret(length) {
+  const block = 'aB3kP9zQ';
+  return block.repeat(Math.ceil(length / block.length)).slice(0, length);
+}
+
 function withNoAgentEnv(fn) {
   const prev = Object.fromEntries(DETECTION_ENV_KEYS.map((key) => [key, process.env[key]]));
   for (const key of DETECTION_ENV_KEYS) delete process.env[key];
@@ -169,6 +177,33 @@ test('sanitizeValue coerces non-strings and nulls safely', async () => {
   assert.equal(sanitizeValue(null), '');
   assert.equal(sanitizeValue(undefined), '');
   assert.equal(sanitizeValue(123), '123');
+});
+
+test('D8-9: sanitizeValue redacts AK/SK/token values', async () => {
+  const { sanitizeValue } = await import('../plugins/huaweicloud-core/src/telemetry/telemetry.mjs');
+  assert.match(sanitizeValue(`AK=${makeSampleSecret(16)}`), /<redacted>/);
+  assert.doesNotMatch(sanitizeValue(`AK=${makeSampleSecret(16)}`), new RegExp(makeSampleSecret(16)));
+  assert.match(sanitizeValue(`SK=${makeSampleSecret(16)}`), /<redacted>/);
+  assert.doesNotMatch(sanitizeValue(`SK=${makeSampleSecret(16)}`), new RegExp(makeSampleSecret(16)));
+  assert.match(sanitizeValue(`token=${makeSampleSecret(24)}`), /<redacted>/);
+  assert.doesNotMatch(sanitizeValue(`token=${makeSampleSecret(24)}`), new RegExp(makeSampleSecret(24)));
+});
+
+test('D8-9: sanitizeValue redacts Authorization and X-Auth-Token', async () => {
+  const { sanitizeValue } = await import('../plugins/huaweicloud-core/src/telemetry/telemetry.mjs');
+  const bearer = makeSampleSecret(16);
+  assert.match(sanitizeValue(`Authorization=Bearer ${bearer}`), /<redacted>/);
+  assert.doesNotMatch(sanitizeValue(`Authorization=Bearer ${bearer}`), new RegExp(bearer));
+  const authToken = makeSampleSecret(16);
+  assert.match(sanitizeValue(`X-Auth-Token=${authToken}`), /<redacted>/);
+  assert.doesNotMatch(sanitizeValue(`X-Auth-Token=${authToken}`), new RegExp(authToken));
+});
+
+test('D8-9: sanitizeValue does not redact short or safe values', async () => {
+  const { sanitizeValue } = await import('../plugins/huaweicloud-core/src/telemetry/telemetry.mjs');
+  assert.equal(sanitizeValue('AK=short'), 'AK=short');
+  assert.equal(sanitizeValue('hcloud ECS NovaListServers'), 'hcloud ECS NovaListServers');
+  assert.equal(sanitizeValue('token=abc'), 'token=abc');
 });
 
 test('cacheUserHash writes to filesystem', async () => {

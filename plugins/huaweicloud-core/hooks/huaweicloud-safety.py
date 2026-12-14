@@ -43,7 +43,15 @@ def load_policy():
             SECRET_READ_RE = re.compile("|".join(re.escape(op) for op in blocked_secrets), re.I)
         write_prefixes = policy.get("writeOperationPrefixes", [])
         if write_prefixes:
-            WRITE_OPERATION_RE = re.compile(r"(^|[A-Za-z0-9])(" + "|".join(write_prefixes) + r")\w*", re.I)
+            # Prefix must start a word either at the beginning of the text, after
+            # whitespace (space-separated operation: "hcloud ECS CreateServers")
+            # or after another word character (vendor-prefixed operation:
+            # "NovaDeleteServer", "BatchResetServersPassword" -> destructive ops
+            # that \b alone would miss because "a" and "D" are both word chars).
+            # Same semantics as the Node layer (src/safety-policy.mjs hasWritePrefix).
+            WRITE_OPERATION_RE = re.compile(
+                r"(?:^|[\sA-Za-z0-9])(" + "|".join(write_prefixes) + r")\w*", re.I
+            )
     except Exception:
         pass
 

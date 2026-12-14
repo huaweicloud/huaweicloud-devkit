@@ -24,7 +24,6 @@ const requiredFiles = [
   'bin/setup.cjs',
   '.agents/plugins/marketplace.json',
   'integrations/opencode/opencode.json',
-  'rules/huawei-agent-rules.mdc',
   'plugins/huaweicloud-core/.mcp.json',
   'plugins/huaweicloud-core/.codex-plugin/plugin.json',
   'plugins/huaweicloud-core/.claude-plugin/plugin.json',
@@ -34,6 +33,7 @@ const requiredFiles = [
   'plugins/huaweicloud-core/hooks/huaweicloud-safety.py',
   'plugins/huaweicloud-core/safety/policy.json',
   'plugins/huaweicloud-core/safety/rules/cloud-risk-rules.json',
+  'rules/huawei-agent-rules.mdc',
   'plugins/huaweicloud-core/skills/huaweicloud-core/SKILL.md',
 ];
 for (const file of requiredFiles) {

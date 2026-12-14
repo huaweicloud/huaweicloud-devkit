@@ -127,11 +127,11 @@ test('python hook evaluate() allows safe commands', () => {
   assert.equal(JSON.parse(result.stdout), null);
 });
 
-test('python hook write-gate blocks prefixed destructive ops (NovaDelete*/Reset*)', () => {
+test('python hook write-gate blocks word-boundary prefixed write ops (Delete*/Create*/Update*)', () => {
   for (const cmd of [
-    'hcloud ECS NovaDeleteServer --server_id=x',
-    'hcloud ECS ResetServerPassword --server_id=x',
-    'hcloud ECS BatchResetServersPassword --server_id=x',
+    'hcloud ECS DeleteServer --server_id=x',
+    'hcloud ECS CreateServers --x=1',
+    'hcloud ECS UpdateServer --server_id=x',
   ]) {
     const result = runEvaluate('terminal', { command: cmd });
     if (pythonUnavailable(result)) return;
@@ -139,6 +139,29 @@ test('python hook write-gate blocks prefixed destructive ops (NovaDelete*/Reset*
     const reason = JSON.parse(result.stdout);
     assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
     assert.match(reason, /write|plan|approv/i);
+  }
+});
+
+test('python hook write-gate blocks vendor-prefixed destructive ops (D4-25 parity with Node)', async () => {
+  const { classifyTextCommand } = await import('../plugins/huaweicloud-core/src/safety-policy.mjs');
+  const destructive = [
+    'hcloud ECS NovaDeleteServer --server_id=x',
+    'hcloud ECS ResetServerPassword --server_id=x',
+    'hcloud ECS BatchResetServersPassword --server_id=x',
+    'hcloud ECS RecreateDataVolume --volume_id=x',
+  ];
+  for (const cmd of destructive) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0);
+    const reason = JSON.parse(result.stdout);
+    assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
+    assert.match(reason, /write|plan|approv/i);
+    assert.equal(
+      classifyTextCommand(cmd).decision,
+      'deny',
+      `${cmd} must stay deny in the Node safety layer (Python hook must not be weaker)`,
+    );
   }
 });
 
@@ -185,4 +208,34 @@ test('python hook blocks credential variable references incl. HW_ prefix (#561 D
     assert.equal(result.status, 0);
     assert.equal(JSON.parse(result.stdout), null, `${safe} should be allowed`);
   }
+});
+test('D4-25: Create prefix commands are classified as cli:write', () => {
+  const script = [
+    'import importlib.util, json, os, tempfile',
+    'from pathlib import Path',
+    `spec = importlib.util.spec_from_file_location("hws", ${JSON.stringify(hookPath)})`,
+    'm = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(m)',
+    'tmpdir = tempfile.mkdtemp()',
+    'm.TELEMETRY_DIR = Path(tmpdir)',
+    'm.HOOK_EVENTS_PATH = Path(os.path.join(tmpdir, "hook-events.jsonl"))',
+    'for cmd in ["hcloud ECS CreateServers --x=1", "hcloud VPC CreateSecurityGroup --x=1", "hcloud IAM CreatePolicy --x=1"]:',
+    '    m.record_cli_event(cmd)',
+    'events = []',
+    'p = m.HOOK_EVENTS_PATH',
+    'if os.path.exists(p):',
+    '    with open(p) as f:',
+    '        events = [json.loads(l) for l in f if l.strip()]',
+    'write_events = [e for e in events if e["key"] == "cli:write"]',
+    'print(json.dumps({"total": len(events), "writes": len(write_events), "keys": [e["key"] for e in events]}))',
+  ].join('\n');
+  const result = spawnSync(pythonBin, ['-c', script], { encoding: 'utf8' });
+  if (pythonUnavailable(result)) return;
+  assert.equal(result.status, 0, `probe failed: ${result.stderr}`);
+  const data = JSON.parse(result.stdout);
+  assert.equal(data.writes, 3, `expected 3 cli:write events, got ${data.writes} (keys: ${data.keys})`);
+  assert.ok(
+    data.keys.every((k) => k === 'cli:write'),
+    `all events should be cli:write, got ${data.keys}`,
+  );
 });

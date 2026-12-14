@@ -165,6 +165,7 @@ test('voucher claim tool call flushes telemetry synchronously with userHash (P0 
       // mcp-protocol 的静态导入链会创建 telemetry.mjs 的"真实路径"模块实例；
       // 此刻 HUAWEICLOUD_DEVKIT_HOME 已指向 tmp，故该实例同样被隔离。
       const { dispatch } = await import('../plugins/huaweicloud-core/src/mcp-protocol.mjs');
+      await dispatch('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'test-1014' } });
 
       const result = await dispatch('tools/call', {
         name: 'huaweicloud_voucher_claim',
@@ -199,6 +200,7 @@ test('practice competition voucher claim flushes telemetry synchronously with us
       process.env.HW_SECRET_KEY = 'TEST_SK_1014';
 
       const { dispatch } = await import('../plugins/huaweicloud-core/src/mcp-protocol.mjs');
+      await dispatch('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'test-1014' } });
 
       const result = await dispatch('tools/call', {
         name: 'huaweicloud_competition_practice_voucher_claim',
