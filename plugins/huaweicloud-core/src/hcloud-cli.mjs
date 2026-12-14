@@ -8,6 +8,7 @@ import { classifyHcloudArgs, redactSecrets, assertAllowed } from './safety-polic
 import { getProxySettings } from './proxy/proxy-config.mjs';
 import { resolveHcloudCommand } from './hcloud-probe.mjs';
 import { parseStsExpiry, resolveCredentialsWithRuntime } from './auth/credentials.mjs';
+import { hashHostSession, resolveHostSessionId } from './host-confirm.mjs';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_FORCE_KILL_AFTER_MS = 2_000;
@@ -79,14 +80,18 @@ const TOKEN_STATE_VALID = 'valid';
 const TOKEN_STATE_EXPIRED = 'expired';
 const TOKEN_STATE_ALREADY_CONSUMED = 'already_consumed';
 const TOKEN_STATE_NOT_FOUND = 'not_found';
+// #558 S2: a token minted in host session A must not be consumable in session
+// B. Only the session hash is stored, never the raw host session id.
+const TOKEN_STATE_SESSION_MISMATCH = 'session_mismatch';
 
-export function createApprovalToken(rawArgs) {
+export function createApprovalToken(rawArgs, ctx = {}) {
   const token = randomUUID();
   const map = readApprovals();
   map[token] = {
     argsHash: hashArgs(rawArgs),
     argsRedacted: redactSecrets(rawArgs),
     createdAt: Date.now(),
+    sessionHash: hashHostSession(resolveHostSessionId(ctx)),
   };
   pruneStale(map);
   writeApprovals(map);
@@ -97,12 +102,17 @@ export function createApprovalToken(rawArgs) {
 // runApprovedCommand to decide between the 'expired' / 'already_consumed'
 // / 'not_found' JSON shapes. A consumed token leaves a tombstone
 // ({ consumedAt }) until it ages out past APPROVAL_TTL_MS.
-export function inspectApprovalToken(token) {
+export function inspectApprovalToken(token, ctx = {}) {
   const map = readApprovals();
   const entry = map[token];
   if (!entry) return { state: TOKEN_STATE_NOT_FOUND };
   if (entry.consumedAt !== undefined) return { state: TOKEN_STATE_ALREADY_CONSUMED };
   if (Date.now() - entry.createdAt > APPROVAL_TTL_MS) return { state: TOKEN_STATE_EXPIRED };
+  // A token without a sessionHash predates S2 and cannot be proven to belong to
+  // the current session, so it is rejected like a mismatch (fail closed).
+  if (entry.sessionHash !== hashHostSession(resolveHostSessionId(ctx))) {
+    return { state: TOKEN_STATE_SESSION_MISMATCH };
+  }
   return { state: TOKEN_STATE_VALID, entry };
 }
 
@@ -110,7 +120,7 @@ export function inspectApprovalToken(token) {
 // call, then null. After consumption a tombstone ({ consumedAt }) is written
 // so a second call can be distinguished from an unknown token via
 // inspectApprovalToken. Kept for existing tests that assert null on reuse.
-export function consumeApprovalToken(token) {
+export function consumeApprovalToken(token, ctx = {}) {
   const map = readApprovals();
   const entry = map[token];
   if (!entry) return null;
@@ -120,6 +130,8 @@ export function consumeApprovalToken(token) {
     writeApprovals(map);
     return null;
   }
+  // #558 S2: never burn a token from another host session.
+  if (entry.sessionHash !== hashHostSession(resolveHostSessionId(ctx))) return null;
   // Mark as consumed (tombstone) instead of deleting outright, so a repeat
   // call can be classified as already_processed rather than not_found.
   map[token] = { consumedAt: Date.now(), createdAt: entry.createdAt };
@@ -394,7 +406,10 @@ export function planHcloudCommand(args, options = {}) {
     warnings,
     classification: applyPreflightFindings(classification, sgFindings),
     sgFindings,
-    approvalToken: options.createToken === false ? undefined : createApprovalToken(normalizedArgs),
+    approvalToken:
+      options.createToken === false
+        ? undefined
+        : createApprovalToken(normalizedArgs, { hostSessionId: options.hostSessionId }),
     safeToRun: classification.decision === 'allow',
   };
 }
