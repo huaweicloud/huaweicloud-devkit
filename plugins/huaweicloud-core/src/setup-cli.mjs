@@ -38,6 +38,7 @@ import {
 } from './proxy/proxy-config.mjs';
 import { removeKooCli, removeObsConfig } from './sandbox/uninstall-cleanup.mjs';
 import { recordHostConfirmation } from './host-confirm.mjs';
+import { inspectApprovalToken } from './hcloud-cli.mjs';
 import {
   mergeCommandStyle,
   mergeArgsStyle,
@@ -5298,12 +5299,30 @@ async function cmdConfirm() {
   // so a separate MCP process can pick it up. The host session must match the
   // MCP server's (--session, else HUAWEICLOUD_HOST_SESSION, else the empty
   // marker), and HUAWEICLOUD_HOME must point at the same store.
-  const rest = process.argv.slice(3).filter((arg) => !arg.startsWith('--'));
-  const approvalToken = String(rest[0] || '').trim();
-  const sessionIdx = process.argv.indexOf('--session');
-  const hostSessionId = sessionIdx === -1 ? process.env.HUAWEICLOUD_HOST_SESSION : process.argv[sessionIdx + 1] || '';
-  const kindIdx = process.argv.indexOf('--kind');
-  const kind = kindIdx === -1 || process.argv[kindIdx + 1] !== 'manifest' ? 'command' : 'manifest';
+  // #558 review: flag values used to leak into the token slot
+  // (`confirm --kind manifest TOK` recorded 'manifest' as the token) because
+  // only `--`-prefixed tokens were filtered out. Parse flags with their values
+  // consumed so the first positional is the approvalToken for real.
+  const flags = {};
+  const positional = [];
+  const argv = process.argv.slice(3);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--session' || arg === '--kind') {
+      flags[arg.slice(2)] = argv[i + 1] || '';
+      i += 1;
+    } else if (arg.startsWith('--session=') || arg.startsWith('--kind=')) {
+      const eq = arg.indexOf('=');
+      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+    } else if (arg.startsWith('--')) {
+      // Unknown flags are ignored without consuming a value.
+    } else {
+      positional.push(arg);
+    }
+  }
+  const approvalToken = String(positional[0] || '').trim();
+  const hostSessionId = 'session' in flags ? flags.session : process.env.HUAWEICLOUD_HOST_SESSION;
+  const kind = flags.kind === 'manifest' ? 'manifest' : 'command';
 
   if (!approvalToken) {
     console.error(
@@ -5312,6 +5331,28 @@ async function cmdConfirm() {
     console.error('');
     console.error('Use the approvalToken returned by huaweicloud_plan_cli_command or huaweicloud_plan_manifest.');
     console.error('The grant is single-use and expires after 120 seconds.');
+    process.exitCode = 2;
+    return;
+  }
+
+  // #558 review: the CLI used to report success for tokens that were never
+  // planned. Preflight the token's lifecycle state so the user learns the
+  // failure here instead of burning a grant that can never release a write.
+  const inspection = inspectApprovalToken(approvalToken, { hostSessionId });
+  if (inspection.state !== 'valid') {
+    const reason = {
+      not_found: `No pending approval token found: ${approvalToken}`,
+      expired: `The approval token expired (5-minute TTL): ${approvalToken}`,
+      already_consumed: `The approval token was already consumed: ${approvalToken}`,
+      session_mismatch: `The approval token belongs to a different host session: ${approvalToken}`,
+    }[inspection.state];
+    console.error(reason || `Cannot confirm token (${inspection.state}): ${approvalToken}`);
+    if (inspection.state === 'session_mismatch') {
+      console.error('Pass the matching --session <hostSessionId> (the MCP server must resolve to the same id).');
+    } else {
+      console.error('Plan the write first (huaweicloud_plan_cli_command / huaweicloud_plan_manifest)');
+      console.error('and confirm the approvalToken that call returns.');
+    }
     process.exitCode = 2;
     return;
   }

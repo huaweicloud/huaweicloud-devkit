@@ -2600,7 +2600,7 @@ async function runApprovedCommand(args = {}, ctx = {}) {
     if (!inspection.entry || redactedStored !== redactedProvided) {
       throw new Error(
         'Provided args do not match the approved plan. Use the exact args from the plan. ' +
-          'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in approvedCommand.',
+          'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in the args you pass to huaweicloud_run_approved_command.',
       );
     }
   }

@@ -1229,3 +1229,55 @@ test('L3: a granted manifest runs the whole batch (happy path)', async () => {
     registerHostAnswerer(async () => true);
   }
 });
+
+test('R3 review: confirm CLI flag values no longer leak into the token slot', async () => {
+  clearHostAnswerer();
+  try {
+    await withTempAuthHome(async (home) => {
+      const env = withFakeHcloudMarker();
+      try {
+        const commands = [{ args: WRITE_ARGS }];
+        const plan = await callTool('huaweicloud_plan_manifest', { commands }, { hostSessionId: 'session-cli' });
+        // `--kind manifest TOK` used to record 'manifest' as the token: the
+        // flag value fell into the first positional slot.
+        const cli = spawnSync(
+          process.execPath,
+          [setupCliPath, 'confirm', '--kind', 'manifest', plan.approvalToken, '--session', 'session-cli'],
+          {
+            encoding: 'utf8',
+            env: { ...process.env, HUAWEICLOUD_HOME: home, HUAWEICLOUD_DEVKIT_SKIP_UPDATE: '1' },
+          },
+        );
+        assert.equal(cli.status, 0, `confirm CLI failed: ${cli.stderr}`);
+        assert.match(cli.stdout, new RegExp(`approvalToken: ${plan.approvalToken}`));
+        assert.match(cli.stdout, /kind:\s+manifest/);
+
+        const result = await callTool(
+          'huaweicloud_run_approved_manifest',
+          { commands, approvalToken: plan.approvalToken, approvedByUser: true },
+          { hostSessionId: 'session-cli' },
+        );
+        assert.equal(result.approved, true);
+        assert.ok(existsSync(env.marker), 'the flag-parsed token must still release the write');
+      } finally {
+        env.restore();
+      }
+    });
+  } finally {
+    registerHostAnswerer(async () => true);
+  }
+});
+
+test('R3 review: confirm CLI rejects tokens that were never planned', async () => {
+  await withTempAuthHome(async (home) => {
+    const cli = spawnSync(process.execPath, [setupCliPath, 'confirm', 'never-planned-token'], {
+      encoding: 'utf8',
+      env: { ...process.env, HUAWEICLOUD_HOME: home, HUAWEICLOUD_DEVKIT_SKIP_UPDATE: '1' },
+    });
+    assert.equal(cli.status, 2, `unknown token must exit non-zero: ${cli.stderr}`);
+    assert.match(cli.stderr, /No pending approval token found: never-planned-token/);
+
+    const grantsPath = join(home, '.config', 'huaweicloud', 'confirm-grants.json');
+    assert.ok(!existsSync(grantsPath), 'a rejected token must not write any grant');
+  });
+});
