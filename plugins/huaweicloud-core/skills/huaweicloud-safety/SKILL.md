@@ -34,9 +34,16 @@ Use this skill before any Huawei Cloud action that may expose secrets, change re
 ## Write Execution Boundary
 
 - Default path: use `huaweicloud_plan_cli_command` to produce a reviewed command block, then let the user or host agent execute it after approval.
-- Approved tool path: use `huaweicloud_run_approved_command` only when the exact planned command has been shown and the user explicitly approved that exact command.
-- Batch path: for multi-command work, use `huaweicloud_plan_manifest` once to show the full list, then `huaweicloud_run_approved_manifest` after the user approves the whole manifest. Never split an approved batch into unapproved commands.
+- Approved tool path: `huaweicloud_run_approved_command` releases a write **only** when the host/answerer recorded a one-time confirmation for that `approvalToken` (MCP method `huaweicloud/confirm`, 120 s TTL, single use) in the same host session. Show the exact planned command, get the user's approval, then let the host confirm — never treat your own `approvedByUser: true` as the approval.
+- Batch path: for multi-command work, use `huaweicloud_plan_manifest` once to show the full list, then `huaweicloud_run_approved_manifest` after the whole manifest is confirmed (`kind: "manifest"`). Never split an approved batch into unapproved commands.
 - After a write, verify with `huaweicloud_run_readonly_command` or another read-only check.
+
+### When the write is rejected
+
+- `CONFIRM_CHANNEL_UNAVAILABLE` — no host/answerer confirmation exists. Ask the user to approve the exact command, then have them run `npx huaweicloud-devkit confirm <approvalToken>` (same `HUAWEICLOUD_HOME` / host session as the MCP server). Do **not** retry with `approvedByUser` alone; it is display-only.
+- `CONFIRM_REJECTED` — the channel answered but declined. Stop and ask the user; do not re-plan silently to bypass.
+- `CONFIRM_TOKEN_EXPIRED` / `CONFIRM_TOKEN_SESSION_MISMATCH` — re-plan in the current session.
+- Host contract, trust boundary and migration: `docs/host-confirmation-integration.md`.
 
 ## Proactive Hook Checks
 

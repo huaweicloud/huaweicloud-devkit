@@ -160,10 +160,12 @@ Prefer these tools over raw hcloud CLI — they enforce safety policies:
 - huaweicloud_list_operations service=ECS
 - huaweicloud_run_readonly_command for discovery (auto-redacts output)
 - huaweicloud_plan_cli_command for command planning (returns command text + safety classification)
-- huaweicloud_run_approved_command for writes (requires exact command approval)
+- huaweicloud_run_approved_command for writes (requires the plan's exact `args` + `approvalToken`, plus a host one-time confirmation for that token)
 - huaweicloud_check_cli to verify hcloud is available
 
-> **approvedCommand trap**: `huaweicloud_run_approved_command` validates that `approvedCommand` matches the planned command EXACTLY (including `<redacted>` placeholders). Always use the `command` field value returned by `huaweicloud_plan_cli_command` verbatim — never reconstruct or retype it. Mismatches cause rejection with "approvedCommand must exactly match the planned hcloud command."
+> **args trap**: `huaweicloud_run_approved_command` validates that `args` matches the planned args exactly (including any `<redacted>` placeholders). Always pass the `args` array returned by `huaweicloud_plan_cli_command` verbatim — never reconstruct or retype it. A mismatch throws "Provided args do not match the approved plan."
+>
+> **confirmation trap**: passing `approvedByUser: true` does not release a write. Without a host confirmation for the token the call returns `{ status: 'rejected', code: 'CONFIRM_CHANNEL_UNAVAILABLE' }` — the user runs `npx huaweicloud-devkit confirm <approvalToken>` against the same host session. See `docs/host-confirmation-integration.md`.
 
 ## Without MCP (Fallback)
 

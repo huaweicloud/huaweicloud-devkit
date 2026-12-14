@@ -84,7 +84,7 @@ Execution: show the to-be-deleted list for final confirmation → delete in **re
 ## MCP Tools
 
 - `huaweicloud_plan_cli_command` → classify and plan each write command
-- `huaweicloud_run_approved_command` → execute after explicit approval (approvedCommand must match the planned command exactly - use the `command` field verbatim, never retype it)
+- `huaweicloud_run_approved_command` → execute after the host confirms the token (pass the planned `args` verbatim — never retype them; `approvedByUser` does not release the write)
 - `huaweicloud_plan_manifest` → plan a list of write commands as one batch (per-command classifications + one approval token)
 - `huaweicloud_run_approved_manifest` → execute the approved batch sequentially; set `continueOnError` for idempotent cleanup lists
 - `huaweicloud_run_readonly_command` → discovery (flavors, images, zones, prices)
