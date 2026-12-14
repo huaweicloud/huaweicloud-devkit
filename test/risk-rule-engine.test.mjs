@@ -220,7 +220,8 @@ test('evaluateArtifacts does not flag scoped Terraform actions = ["ecs:servers:l
   const result = evaluateArtifacts([
     {
       path: 'scoped.tf',
-      content: 'resource "huaweicloud_iam_policy" "p" {\n  actions = ["ecs:servers:list"]\n  expires_at = "2026-01-01T00:00:00Z"\n  owner = "team-a"\n}',
+      content:
+        'resource "huaweicloud_iam_policy" "p" {\n  actions = ["ecs:servers:list"]\n  expires_at = "2026-01-01T00:00:00Z"\n  owner = "team-a"\n}',
     },
   ]);
   assert.equal(result.decision, 'allow');
@@ -248,7 +249,8 @@ test('D4-21/D4-7 fix: evaluateArtifacts detects HCL quoted Action = "*" with quo
   const result = evaluateArtifacts([
     {
       path: 'main.tf',
-      content: 'resource "huaweicloud_identity_policy" "admin" {\n  name = "admin-all"\n  policy = "{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\"}]}"\n}',
+      content:
+        'resource "huaweicloud_identity_policy" "admin" {\n  name = "admin-all"\n  policy = "{"Statement":[{"Effect":"Allow","Action":"*"}]}"\n}',
     },
   ]);
   assert.equal(result.decision, 'deny');
