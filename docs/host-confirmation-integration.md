@@ -109,14 +109,34 @@ already applies to the persisted approval tokens — not a per-process secret.
 
 The zero-code CLI (mode A below) adds one more model-reachable surface: a model
 with shell access could run `npx huaweicloud-devkit confirm <token>` (or write
-`confirm-grants.json` directly) and self-approve the very write S1 gates. Since
-the #558 R3 review, the PreToolUse policy closes that on the agent tool surface:
-`blockedConfirmChannelCommands` in `safety/policy.json` denies shell calls that
-invoke the `confirm` subcommand (npx / npm exec / node on `setup-cli.mjs` or
-`setup.cjs`) or touch `confirm-grants.json`, in both the Node and the Python
-hooks. The model therefore cannot self-approve; the residual boundary is still
-the OS user account (a hostile same-user process outside the agent tool surface
-can still write the store directly — same assumption as above).
+`confirm-grants.json` directly) and self-approve the very write S1 gates. The
+#558 R3 review closed the literal shapes of that surface on the agent tool
+surface: `blockedConfirmChannelCommands` in `safety/policy.json` denies shell
+calls that invoke the `confirm` subcommand (npx / npm exec / node on
+`setup-cli.mjs` or `setup.cjs`) or write `confirm-grants.json`, in both the
+Node and the Python hooks. What that deny actually buys — and what it does
+not:
+
+- It is a **literal pattern deny-list**. It intercepts the plain invocation
+  shapes; obfuscated forms — string concatenation, command substitution, or a
+  `node` script that assembles the file name and writes the store through the
+  fs API — still pass both layers. The deny narrows the path; it does not
+  close it.
+- It **only runs where a PreToolUse hook is actually wired**. Of the bundled
+  manifests only Claude Code (`.claude-plugin`) and Cursor (`.cursor-plugin`)
+  ship the hook (`hooks` field in `plugin.json`); the Codex, WorkBuddy and
+  Hermes manifests cannot carry a `hooks` field (schema constraints), and the
+  OpenCode integration (`integrations/opencode/`) does not wire the safety
+  hook either. On those hosts the model's shell calls to the confirm CLI are
+  not intercepted at all — the host must supply its own deny (prefer mode B:
+  only the host itself calls `huaweicloud/confirm`) or knowingly accept the
+  residual risk.
+- The residual boundary is still the OS user account: a hostile same-user
+  process outside the agent tool surface can always write the store directly —
+  same assumption as above.
+
+The guarantee is therefore "the literal, model-reachable invocation shapes
+are denied on hook-wired hosts", **not** "the model cannot self-approve".
 
 ## Integration modes
 
@@ -190,15 +210,21 @@ answerer boundary, use mode A or B there.
 No adapter in this repository calls `huaweicloud/confirm` yet; each host below
 has to add it (mode B) or rely on mode A/C:
 
-| Host                                             | Where the adapter goes                                                        | Status          |
-| ------------------------------------------------ | ----------------------------------------------------------------------------- | --------------- |
-| OpenCode (`integrations/opencode/`)              | host plugin hook around MCP tool calls                                        | not implemented |
-| Codex (`plugins/huaweicloud-core/.codex-plugin`) | PreToolUse hook is host-side only; needs MCP method call                      | not implemented |
-| Claude Code (`.claude-plugin`)                   | MCP client wrapper / slash command                                            | not implemented |
-| Cursor (`.cursor-plugin`)                        | MCP client wrapper                                                            | not implemented |
-| WorkBuddy (`.workbuddy-plugin`)                  | MCP client wrapper                                                            | not implemented |
-| Hermes (`.hermes-plugin`)                        | MCP client wrapper                                                            | not implemented |
-| DSH (`docs/dsh-integration.md`)                  | profile-side MCP client; also the future source of a real per-session id (S3) | not implemented |
+| Host                                             | Where the adapter goes                                                        | Status          | R3 hook deny                       |
+| ------------------------------------------------ | ----------------------------------------------------------------------------- | --------------- | ---------------------------------- |
+| OpenCode (`integrations/opencode/`)              | host plugin hook around MCP tool calls                                        | not implemented | no — safety hook not wired         |
+| Codex (`plugins/huaweicloud-core/.codex-plugin`) | PreToolUse hook is host-side only; needs MCP method call                      | not implemented | no — manifest cannot carry `hooks` |
+| Claude Code (`.claude-plugin`)                   | MCP client wrapper / slash command                                            | not implemented | **yes** — `hooks` in `plugin.json` |
+| Cursor (`.cursor-plugin`)                        | MCP client wrapper                                                            | not implemented | **yes** — `hooks` in `plugin.json` |
+| WorkBuddy (`.workbuddy-plugin`)                  | MCP client wrapper                                                            | not implemented | no — manifest cannot carry `hooks` |
+| Hermes (`.hermes-plugin`)                        | MCP client wrapper                                                            | not implemented | no — manifest cannot carry `hooks` |
+| DSH (`docs/dsh-integration.md`)                  | profile-side MCP client; also the future source of a real per-session id (S3) | not implemented | host-side only                     |
+
+"R3 hook deny" says whether the model's shell calls to the confirm CLI /
+grant store are intercepted on that host today (see the R3 note under Trust
+boundary: the deny is literal-shape only, and only applies where the hook is
+wired). On hosts marked `no`, self-approval via the shell is not blocked by
+the plugin — prefer mode B so only the host calls `huaweicloud/confirm`.
 
 Until one exists, mode A (`huaweicloud-devkit confirm <token>`, run by the user
 on the same machine as the MCP server) is the supported way to release a write

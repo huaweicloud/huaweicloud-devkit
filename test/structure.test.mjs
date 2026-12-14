@@ -1341,6 +1341,26 @@ test('#558 R3: policy closes the model self-approval channels on every layer', (
   assert.match(doc, /Mode A is for stdio/, 'mode A scope limits must name stdio vs remote HTTP');
   assert.match(doc, /blockedConfirmChannelCommands/, 'the trust boundary must cover the R3 hook deny');
 
+  // #558 review (R3 strength): the doc must not claim the model "cannot
+  // self-approve". It must say the deny is literal-shape only (obfuscated
+  // writes still bypass), that it only applies where the PreToolUse hook is
+  // wired, and the per-host table must carry an R3-effect column.
+  assert.match(doc, /obfuscated/, 'doc must admit obfuscated forms bypass the R3 deny');
+  assert.match(doc, /still pass both layers/, 'doc must state obfuscated writes pass Node and Python hooks');
+  assert.match(doc, /only runs where a PreToolUse hook is actually wired/, 'doc must scope R3 to hook-wired hosts');
+  assert.match(doc, /cannot carry a `hooks` field/, 'doc must name the hosts whose manifests cannot carry hooks');
+  assert.match(doc, /R3 hook deny/, 'per-host table must carry the R3-effect column');
+  assert.doesNotMatch(
+    doc,
+    /model therefore cannot self-approve/,
+    'doc must not overstate the R3 guarantee (#558 review Required)',
+  );
+  assert.match(
+    doc,
+    /not\*\* "the model cannot self-approve"/,
+    'doc must narrow the conclusion away from full self-approval prevention',
+  );
+
   // The safety skill keeps teaching the recovery for the USER terminal and
   // warns the agent not to run the confirm CLI itself.
   const safetySkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-safety', 'SKILL.md'), 'utf8');
