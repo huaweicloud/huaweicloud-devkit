@@ -407,6 +407,9 @@ test('#888: deploy_check tool handler forwards framework_type end-to-end', async
         return parseDeployCheckOutput(stdout, { port: options.port, frameworkType: options.frameworkType });
       },
       exposeTunnel: noop,
+      renewTunnel: noop,
+      installKeepaliveWatchdog: noop,
+      cleanupDevbridgeTunnels: noop,
       getCurrentWorkspaceId: () => 'ws-test',
       setWorkspaceId: () => {},
     },
@@ -783,7 +786,7 @@ test('G404: parseDeployCheckOutput routes a gateway tunnel-error FAIL to expose_
   const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
   assert.equal(result.checks.tunnel_url_accessible.status, 'FAIL');
   assert.equal(result.nextStep, 'expose_via_devbridge');
-  assert.equal(result.publicUrl, undefined, 'no publicUrl may be fabricated for a dead tunnel');
+  assert.equal(result.publicUrl, null, 'no publicUrl may be fabricated for a dead tunnel');
 });
 
 // --- #946: OSC 133 / CSI escape prefixes and \r\n line endings blind the anchored
