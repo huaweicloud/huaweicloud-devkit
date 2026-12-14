@@ -42,7 +42,7 @@ Also in the repo:
 
 - `bin/setup.cjs` — interactive installer (`huaweicloud-devkit`); dispatches to each agent's plugin dir.
 - `integrations/` — per-agent adapter configs (opencode, dsh, hermes, workbuddy, atomcode), separate from the plugin.
-- `plugins/huaweicloud-core/src/tools.mjs` — single source of truth for the 50 MCP tool definitions (hcloud CLI, hooks, catalog, auth, sandbox, voucher, update). `plugins/huaweicloud-core/src/mcp-server-remote.mjs` — remote (HTTP) transport alongside stdio. Any tool count stated in docs must equal `TOOL_DEFINITIONS.length`; `npm run validate` asserts it.
+- `plugins/huaweicloud-core/src/tools.mjs` — single source of truth for the 50 MCP tool definitions (hcloud CLI, hooks, catalog, auth, sandbox, voucher, update). `plugins/huaweicloud-core/src/mcp-server-remote.mjs` — remote (HTTP) transport alongside stdio. Declared tool counts in `AGENTS.md`, `plugins/huaweicloud-core/openclaw.plugin.json`, `integrations/hermes/manifest.yaml`, and `docs/hermes-windows.md` must equal `TOOL_DEFINITIONS.length`; `npm run validate` asserts them (dated changelog/test records stay historical).
 - `plugins/huaweicloud-core/src/setup-cli.mjs` — KooCLI install/doctor logic; honors `HCLOUD_BIN`.
 - `scripts/*.mjs` — validation, version sync, packaging, release helpers.
 - `.superpowers/` + `docs/superpowers/` — planning/spec workflow used for larger changes.
