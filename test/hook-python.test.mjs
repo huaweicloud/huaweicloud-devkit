@@ -142,20 +142,27 @@ test('python hook write-gate blocks word-boundary prefixed write ops (Delete*/Cr
   }
 });
 
-test('D4-25 fix: RecreateDataVolume not misclassified as Create-prefixed write', () => {
-  const result = runEvaluate('terminal', { command: 'hcloud ECS RecreateDataVolume --volume_id=x' });
-  if (pythonUnavailable(result)) return;
-  assert.equal(result.status, 0);
-  const reason = JSON.parse(result.stdout);
-  assert.equal(reason, null, 'RecreateDataVolume should not trigger write-gate via nested Create prefix');
-});
-
-test('D4-25 fix: NovaDeleteServer not misclassified by nested Delete prefix', () => {
-  const result = runEvaluate('terminal', { command: 'hcloud ECS NovaDeleteServer --server_id=x' });
-  if (pythonUnavailable(result)) return;
-  assert.equal(result.status, 0);
-  const reason = JSON.parse(result.stdout);
-  assert.equal(reason, null, 'NovaDeleteServer should not trigger write-gate via nested Delete prefix');
+test('python hook write-gate blocks vendor-prefixed destructive ops (D4-25 parity with Node)', async () => {
+  const { classifyTextCommand } = await import('../plugins/huaweicloud-core/src/safety-policy.mjs');
+  const destructive = [
+    'hcloud ECS NovaDeleteServer --server_id=x',
+    'hcloud ECS ResetServerPassword --server_id=x',
+    'hcloud ECS BatchResetServersPassword --server_id=x',
+    'hcloud ECS RecreateDataVolume --volume_id=x',
+  ];
+  for (const cmd of destructive) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0);
+    const reason = JSON.parse(result.stdout);
+    assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
+    assert.match(reason, /write|plan|approv/i);
+    assert.equal(
+      classifyTextCommand(cmd).decision,
+      'deny',
+      `${cmd} must stay deny in the Node safety layer (Python hook must not be weaker)`,
+    );
+  }
 });
 
 test('python hook write-gate still allows read-only Nova ops', () => {
