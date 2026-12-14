@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
 
 import { fetchWithProxy } from './proxy/proxy-agent.mjs';
 import { SUPPORTED_AGENT_TARGETS } from './auth/agent-registration.mjs';
@@ -233,15 +234,23 @@ function debugLog(message) {
   }
 }
 
-// Safe stringification for debug logs: avoid `[object Object]` when a
-// rejected value has no `message` property (e.g. plain objects, #911).
+// Safe stringification for debug logs (#911): never emit `[object Object]`.
+// Rejected values can carry no `message` at all (plain objects) or a non-string
+// `message`; both must still produce structured text. JSON.stringify throws on
+// circular graphs, so fall back to util.inspect, which renders structure
+// (`{ self: [Circular *1] }`) instead of the useless String() output.
 function errorText(error) {
-  if (error?.message) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
+  if (typeof error === 'string') return error;
+  if (error && typeof error.message === 'string' && error.message) return error.message;
+  if (error !== null && typeof error === 'object') {
+    try {
+      const json = JSON.stringify(error);
+      if (json) return json;
+    } catch {
+      // circular reference / unstringifiable payload → inspect fallback below
+    }
   }
+  return inspect(error, { depth: 2, breakLength: Infinity });
 }
 
 export function queryDistTagsFetch({ timeoutMs = 5000 } = {}) {
