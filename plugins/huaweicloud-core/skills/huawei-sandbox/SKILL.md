@@ -1100,6 +1100,8 @@ echo "Desktop URL: $TUNNEL_URL"
 
 The tool checks `nginx_serving`, `output_dir`, `devbridge_tunnel`, `tunnel_url_accessible`, and (cross-platform only) `qr_code`, then returns `complete`, `score`, `nextStep`, plus a structured conclusion: `status`, `checks.{nginx,devbridge,url,fingerprint}` as `{ok, detail}`, `publicUrl`, and `summary`. Field semantics, SSR skip rules, and the `status`/`publicUrl` consistency constraints: [Deploy Check Contract](references/deploy-check.md).
 
+Gateway error bodies — 404 `tunnel not found`, 404 `port not configured`, 502 `bad gateway`, and the 「服务已迁移」 placeholder — count as unreachable (FAIL), not as content issues; the probe matches the exact body and gates on the status code.
+
 **If `status` is not `"pass"`, follow `nextStep` to resolve before reporting success.** Do not return a deployment URL unless `publicUrl` is non-null — a URL line printed by the check is not proof, `publicUrl` is emitted only when the URL check passed.
 
 | Framework Type              | Must Return               |

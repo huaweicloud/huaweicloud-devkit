@@ -75,7 +75,7 @@ fail 摘要列出**所有**失败原始检查（含 `output_dir` / `qr_code` 这
 
 ## 验证
 
-- `npm test`：711/711 通过（含 9 个 #888 用例与 1 个结构守卫）
-- `npm run lint`：ESLint 0 error（2 个既有 import 循环 warning，与改动无关）；markdownlint 对本次改动文件 0 issue
-- `npm run validate`：通过（29 skills，KooCLI 7.2.12 配对）
-- 注：`test/proxy-agent.test.mjs` 依赖 `undici`，未安装 `node_modules` 时该文件用例会失败；安装依赖后全量 711/711 通过，与本次改动无关。
+- `npm test`：995 用例，992 通过，3 skipped，0 失败（含 9 个 #888 用例与 1 个结构守卫）
+- `npm run lint`：ESLint 0 error（3 个既有 import 循环 warning，与改动无关）；markdownlint 对本次改动文件 0 issue
+- `npm run validate`：通过（29 skills，KooCLI 7.3.12 配对）
+- 注：`test/proxy-agent.test.mjs` 依赖 `undici`（`npm ci` 后该用例正常），与本次改动无关。
