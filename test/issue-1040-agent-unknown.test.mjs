@@ -115,8 +115,13 @@ test('#1040 hdkitRequest sends X-HW-Agent header', async () => {
   process.env.HW_SECRET_KEY = 'TESTSK';
   process.env.HDKITSERVICE_ENDPOINT = 'https://example.test/hdkitservice/';
 
-  const { clearRuntimeCredentials } = await import('../plugins/huaweicloud-core/src/auth/credentials.mjs');
-  clearRuntimeCredentials();
+  const { clearRuntimeCredentials, setRuntimeCredentials } =
+    await import('../plugins/huaweicloud-core/src/auth/credentials.mjs');
+  // D3-C14: clearRuntimeCredentials() now pins the cleared state for the rest
+  // of the process (no env/S1 fallback), so this header-plumbing test must
+  // inject runtime credentials explicitly instead of clearing and relying on
+  // the removed fallback.
+  setRuntimeCredentials('TESTAK', 'TESTSK');
 
   // 隔离 env，保证 detectAgent 结果确定
   const prevEnv = Object.fromEntries(DETECTION_ENV_KEYS.map((key) => [key, process.env[key]]));
