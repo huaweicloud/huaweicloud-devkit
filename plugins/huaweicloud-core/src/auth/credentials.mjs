@@ -301,7 +301,7 @@ export function resolveCredentials(options = {}) {
 
   if (!ak || !sk) {
     if (options.allowMissing) return null;
-throw missingCredentialsError();
+    throw missingCredentialsError();
   }
 
   return { ak, sk, securityToken, region };
