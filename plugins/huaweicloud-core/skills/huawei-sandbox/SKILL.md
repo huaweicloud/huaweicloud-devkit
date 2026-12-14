@@ -1098,22 +1098,9 @@ echo "Desktop URL: $TUNNEL_URL"
 }
 ```
 
-The tool checks:
+The tool checks `nginx_serving`, `output_dir`, `devbridge_tunnel`, `tunnel_url_accessible`, and (cross-platform only) `qr_code`, then returns `complete`, `score`, `nextStep`, plus a structured conclusion: `status`, `checks.{nginx,devbridge,url,fingerprint}` as `{ok, detail}`, `publicUrl`, and `summary`. Field semantics, SSR skip rules, and the `status`/`publicUrl` consistency constraints: [Deploy Check Contract](references/deploy-check.md).
 
-- **nginx_serving** — nginx responds with 2xx/3xx on the app port
-- **output_dir** — build output directory exists and is non-empty
-- **devbridge_tunnel** — DevBridge tunnel is active (version-aware: 0.1.x JSON / 0.2.x table)
-- **tunnel_url_accessible** — tunnel URL returns 200/304 with real content; these all count as FAIL: a gateway migration placeholder page (「服务已迁移」 with HTTP 200), `tunnel not found` (404 — no live host session on the gateway, even if the tunnel still appears in `devbridge list`), `port not configured` (404 — URL port not registered on the tunnel), and `bad gateway` (502 — tunnel alive but the local service is down). The check probes every listed tunnel and selects one that actually serves the port.
-- **qr_code** (cross-platform only) — QR image exists in output dir
-
-Returns `complete: true/false`, `score`, and `nextStep` to fix missing items. It also returns a structured conclusion summary for downstream automation and human review:
-
-- **`status`** — `"pass"` / `"fail"` (mapped from `complete`)
-- **`checks.nginx` / `checks.devbridge` / `checks.url` / `checks.fingerprint`** — each `{ok, detail}`; fingerprint gracefully skips (`ok: true, detail: "skipped (SSR proxy)"`) for SSR proxy deployments
-- **`publicUrl`** — tunnel public address, or `null` when no tunnel is established (never fabricated)
-- **`summary`** — one-line human-readable conclusion (lists failing checks when `status: "fail"`)
-
-**If `complete` is false, follow `nextStep` to resolve before reporting success.** Do not return a deployment URL until `complete: true` (equivalently, `status: "pass"`).
+**If `status` is not `"pass"`, follow `nextStep` to resolve before reporting success.** Do not return a deployment URL unless `publicUrl` is non-null — a URL line printed by the check is not proof, `publicUrl` is emitted only when the URL check passed.
 
 | Framework Type              | Must Return               |
 | --------------------------- | ------------------------- |
@@ -1127,6 +1114,7 @@ Returns `complete: true/false`, `score`, and `nextStep` to fix missing items. It
 ## References
 
 - [Framework Commands](references/framework-commands.md) — command mapping for all supported frameworks
+- [Deploy Check Contract](references/deploy-check.md) — `deploy_check` checks, structured fields, and `status`/`publicUrl` rules
 - [Nginx Templates](references/nginx-templates.md) — nginx configuration templates and fallback
 - [Resource Pool](references/resource-pool.md) — 资源池定稿口径：两沙箱类型、申请/限流参数（持久 2U4G×300 + 4U8G×200、非持久 2U4G×1000、overlayer 5GB/实例、EVS 300TB）、配额 1/类型 与 429+Retry-After 语义
 
