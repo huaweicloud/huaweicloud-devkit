@@ -22,7 +22,7 @@
 
 ### R3 安装引导
 
-- 检测顺序与六层解析链一致；任一层有可用 AK/SK（占位符不算）即视为「已有凭据」。
+- 检测复用运行时同一套分层解析（占位符不算）：按层叠加补齐，跨层补齐（如 env AK + S1 SK）同样视为「已有凭据」；CodeArts 层仅在 CodeArts 上下文内参与，与签名路径口径一致。
 - 无凭据：
   - 打印引导块：网页创建/查看访问密钥入口 URL、`npx huaweicloud-devkit auth init` 命令、平台注入与凭据状态自查入口。
   - 安装退出码保持 `0`；引导不发起交互、不阻塞。
@@ -32,7 +32,7 @@
 ### R2 临时凭据生命周期
 
 - `auth status` 输出：
-  - 当前生效来源：`runtime` / `s1-session` / `env` / `codearts` / `s1` / `koocli` / `none`。
+  - 当前生效来源（解析链实际生效层）：`runtime` / `s1-session` / `env` / `codearts` / `s1` / `koocli` / `none`；跨层补齐时额外标出 AK/SK 各自来源。
   - 临时 STS 状态：`valid` / `expiring_soon`（≤5 分钟）/ `expired` / `unknown`。
   - 到期时间（UTC）与剩余有效期。
   - 过期或临近过期时给出续期入口。
@@ -54,4 +54,6 @@
 - [x] `--no-guide` 或 `CI` 下不出现引导。
 - [x] 引导命令可直接复制执行。
 - [x] `auth status` 展示来源、到期时间与剩余有效期。
+- [x] 六层来源均可显示，且与运行时解析结果一致（不存在「来源 none 但可用」或反之）。
+- [x] `install --no-guide` 在 `help` 中可见。
 - [x] 临时凭据过期时云命令返回中文「凭据已过期，请续期」提示与续期入口。

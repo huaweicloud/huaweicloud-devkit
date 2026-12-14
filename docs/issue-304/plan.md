@@ -57,3 +57,12 @@ hcloud 命令 → isTemporaryStsExpired → CREDENTIAL_EXPIRED（中文续期提
 - 集成：`bin/setup.cjs install --target opencode` 在干净 home 输出引导且退出 0；有 env 凭据时不输出；`CI=1`/`--no-guide` 时不输出。
 - 集成：`auth status` 在临时 STS 下输出来源与剩余有效期。
 - 更新 `hcloud-cli` / `tools` 既有过期断言为中文提示。
+
+## 评审修正（第二轮，PR #1250）
+
+- **检测与运行时同源**：`credentials.resolveCredentialLayers` 承载六层叠加并返回生效层，`resolveCredentials` 与 `detectCredentialSource` 共用同一实现，消除两处口径分歧。
+  - CodeArts 层仅在 `isCodeArtsContext()` 内参与（与运行时一致），不再在非 CodeArts 环境误抑制引导。
+  - 支持跨层补齐（如 env AK + S1 SK）：按 AK 生效层归属来源，并以 `mixed` 标出配对来源。
+- **`auth status` 来源取解析结果**：改用 `getAuthStatus().credentialSource`（六层枚举），不再用存储形态 `credentialPanel.activeSource`，修复 env / CodeArts / KooCLI / s1-session 场景显示 `none` 与 Resolution layer 自相矛盾的问题；`credentialPanel.activeSource` 保留给程序化消费方。
+- **`--no-guide` 写入 CLI help**：选项说明与示例各一处，便于安装后跳过引导。
+- **测试补全**：六层来源逐一覆盖、CodeArts 上下文门控、跨层补齐、检测与运行时一致性矩阵、`expiring_soon` 窗口、`--no-guide` 帮助可见性。
