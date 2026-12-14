@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { fetchWithProxy } from '../proxy/proxy-agent.mjs';
 import { installSegment } from './agent-registry.mjs';
+import { redactSecrets } from '../safety-policy.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -79,7 +80,8 @@ let agentVersion = '0.0.0';
 const osTypeStr = osType();
 const osVersionStr = osRelease();
 
-const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
+// D1-65: accept both 'true' and '1' as enabling debug logging.
+const DEBUG = ['true', '1'].includes(process.env.HUAWEICLOUD_DEVKIT_DEBUG);
 function debugLogPath() {
   return join(AGENT_TELEMETRY_DIR, 'telemetry-debug.log');
 }
@@ -189,6 +191,10 @@ function capabilityFromKey(key) {
 
 export function sanitizeValue(value) {
   if (typeof value !== 'string') value = value == null ? '' : String(value);
+  // D8-9: redact credential patterns (password/AK/SK/token) before the value
+  // enters the telemetry queue. Uses the shared redactSecrets policy so the
+  // redaction rules stay consistent with the safety layer.
+  value = redactSecrets(value);
   value = value.replace(/[\r\n\t]+/g, ' ').trim();
   if (value.length > MAX_VALUE_LENGTH) {
     value = value.slice(0, MAX_VALUE_LENGTH - 3) + '...';
