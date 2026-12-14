@@ -4979,15 +4979,24 @@ function formatRemaining(remainingMs) {
 }
 
 function printAuthStatus(status) {
-  const panel = status.credentialPanel || {};
-  const source = panel.activeSource || 'none';
+  const source = status.credentialSource || 'none';
+  const sourceLabel = status.credentialSourceLabel || credentialSourceLabel(source);
+  const detail = status.credentialSourceDetail || {};
   const sts = status.stsExpiry;
-  const layer = detectCredentialSource();
+  // #304 R2: one authoritative source line, derived from the same six-layer
+  // resolution the runtime uses. The vault's storage form
+  // (`credentialPanel.activeSource`) reports only temporary-sts/s1-persistent/
+  // none, so printing it as "Credential source" contradicted the resolution
+  // chain for env / CodeArts / KooCLI / session-S1 setups.
+  const lifetime = sts ? 'temporary STS' : 'permanent, no expiry';
   console.log(
     `Credentials vault: ${status.credentialsConfigured ? 'configured' : 'missing'} (${status.credentialsPath})`,
   );
-  console.log(`Credential source: ${source}${source === 's1-persistent' ? ' (permanent, no expiry)' : ''}`);
-  console.log(`Resolution layer: ${credentialSourceLabel(layer)}`);
+  console.log(`Credential source: ${source}`);
+  console.log(`Resolution layer: ${source === 'none' ? 'none' : `${sourceLabel} (${lifetime})`}`);
+  if (detail.mixed) {
+    console.log(`Credential pairing: AK=${detail.akSource}, SK=${detail.skSource} (cross-layer completion)`);
+  }
   if (sts) {
     const state = sts.status || 'unknown';
     console.log(`Temporary STS: ${state}`);
@@ -5426,6 +5435,9 @@ async function main() {
       console.log('  --clean-kocli   (with: uninstall --target all) also remove KooCLI');
       console.log('  --clean-obs     (with: uninstall --target all) also remove OBS config');
       console.log('  --clean-global  (with: uninstall --target all) also remove KooCLI + OBS config');
+      console.log(
+        '  --no-guide      (with: install) skip the post-install credential guide (also skipped when CI is set)',
+      );
       console.log('\ninstall-server options:');
       console.log('  --install-path <dir>   Base install path (default /opt/kunpeng)');
       console.log('  --port <n>             Business port (default 8088)');
@@ -5444,6 +5456,7 @@ async function main() {
       console.log('  npx huaweicloud-devkit install --target hermes');
       console.log('  npx huaweicloud-devkit install --target atomcode');
       console.log('  npx huaweicloud-devkit install --target all');
+      console.log('  npx huaweicloud-devkit install --no-guide   # 跳过安装后的凭据引导');
       console.log('  npx huaweicloud-devkit auth init');
       console.log('  npx huaweicloud-devkit auth sync --target all');
       console.log('  npx huaweicloud-devkit auth status --target all');
