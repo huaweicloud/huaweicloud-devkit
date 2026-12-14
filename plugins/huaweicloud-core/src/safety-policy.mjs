@@ -521,6 +521,12 @@ function extractHcloudSubcommand(text) {
   return stripped.slice(hcloudIndex);
 }
 
+// #558 review: read-only viewers whose text merely mentions the confirm CLI
+// (grep/cat over docs) are exempt from the R3 deny — see the R3 block in
+// classifyTextCommand. sed counts only in print mode (-n without -i).
+const CONFIRM_READ_ONLY_VIEWER_RE = /^\s*(?:env\s+)?(?:grep|rg|cat|head|tail|less|more|findstr)\b/i;
+const SED_PRINT_RE = /^\s*sed\s+-[a-zA-Z]*n\b(?![a-zA-Z]*i\b)/i;
+
 export function classifyTextCommand(command, options = {}) {
   const policy = options.policy || DEFAULT_POLICY;
   const text = String(command || '');
@@ -564,8 +570,17 @@ export function classifyTextCommand(command, options = {}) {
   // requires, bypassing fail-closed. Deny every call shape that invokes the
   // confirm subcommand or touches the grant store, so the confirmation can
   // only come from the host / user terminal outside the agent tool surface.
+  // #558 review: a plain read-only inspection that merely *mentions* the
+  // confirm command (grep/cat/sed -n over docs, no redirection, no store
+  // access) is not self-approval — exempt those so agents can still read the
+  // recovery instructions. Reads of the grant store itself stay denied: the
+  // grants are release signals.
   for (const candidate of candidates) {
     if (matchesAny(candidate, policy.blockedConfirmChannelCommands || [])) {
+      const readOnlyViewer = CONFIRM_READ_ONLY_VIEWER_RE.test(candidate) || SED_PRINT_RE.test(candidate);
+      const noWriteRedirect = !/[>]|tee\b/i.test(candidate);
+      const notStoreAccess = !/confirm-grants\.json/i.test(candidate);
+      if (readOnlyViewer && noWriteRedirect && notStoreAccess) continue;
       return {
         decision: 'deny',
         risk: 'credential',

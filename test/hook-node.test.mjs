@@ -89,3 +89,20 @@ test('node hook blocks direct grant-store writes (#558 R3)', () => {
   assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /confirm|grant store/i);
 });
+
+test('node hook allows read-only mentions of the confirm CLI (#558 review)', () => {
+  const result = runHook({
+    tool_name: 'Bash',
+    tool_input: {
+      command: 'grep -n "npx huaweicloud-devkit confirm" docs/host-confirmation-integration.md',
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  // allow() prints nothing; any deny output must not be the confirm self-approval one
+  const output = result.stdout ? JSON.parse(result.stdout) : null;
+  if (output) {
+    assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+    assert.doesNotMatch(output.hookSpecificOutput.permissionDecisionReason || '', /self-approv|grant store/i);
+  }
+});

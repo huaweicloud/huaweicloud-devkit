@@ -78,6 +78,22 @@ CRED_VAR_REF_RE = re.compile(
 )
 HCLOUD_RE = re.compile(r"(^|\s)hcloud(\.exe)?\s+", re.I)
 READ_OPERATION_RE = re.compile(r"\b(List|Show|Get|Describe|NovaList|NovaShow)\w*", re.I)
+# #558 review: plain read-only inspections that merely *mention* the confirm
+# command (grep/cat/sed -n over docs, no redirection, no store access) are not
+# self-approval — exempt them from the R3 deny. Reads of the grant store
+# itself stay denied: the grants are release signals. Aligned with
+# safety-policy.mjs CONFIRM_READ_ONLY_VIEWER_RE / SED_PRINT_RE.
+CONFIRM_READ_ONLY_VIEWER_RE = re.compile(
+    r"^\s*(?:env\s+)?(?:grep|rg|cat|head|tail|less|more|findstr)\b", re.I
+)
+CONFIRM_SED_PRINT_RE = re.compile(r"^\s*sed\s+-[a-zA-Z]*n\b(?![a-zA-Z]*i\b)", re.I)
+CONFIRM_WRITE_REDIRECT_RE = re.compile(r"[>]|tee\b", re.I)
+CONFIRM_STORE_RE = re.compile(r"confirm-grants\.json", re.I)
+
+
+def confirm_read_only_inspection(text):
+    viewer = CONFIRM_READ_ONLY_VIEWER_RE.search(text) or CONFIRM_SED_PRINT_RE.search(text)
+    return bool(viewer) and not CONFIRM_WRITE_REDIRECT_RE.search(text) and not CONFIRM_STORE_RE.search(text)
 
 
 def deny(reason, hermes=False):
@@ -198,7 +214,7 @@ def evaluate(tool_name, tool_input):
 
     if CONFIG_FILE_RE and CONFIG_FILE_RE.search(text):
         return "reading Huawei Cloud credential/profile files can expose AK/SK or tokens. Use redacted toolkit tools."
-    if CONFIRM_CHANNEL_RE and CONFIRM_CHANNEL_RE.search(text):
+    if CONFIRM_CHANNEL_RE and CONFIRM_CHANNEL_RE.search(text) and not confirm_read_only_inspection(text):
         return (
             "self-approving a write release through the devkit confirm CLI or the confirm grant store is blocked. "
             "The confirmation must come from the user or the host terminal, outside the agent tool surface."

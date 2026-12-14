@@ -728,3 +728,30 @@ test('classifyTextCommand denies Edit-style tool inputs writing the grant store 
   assert.equal(result.decision, 'deny');
   assert.equal(result.risk, 'credential');
 });
+
+test('classifyTextCommand exempts read-only mentions of the confirm CLI (#558 review)', () => {
+  // grep/cat/sed -n over docs that merely quote the recovery command are not
+  // self-approval — they must stay allowed so agents can read the docs.
+  for (const text of [
+    'grep -n "npx huaweicloud-devkit confirm" docs/host-confirmation-integration.md',
+    "rg 'npx huaweicloud-devkit confirm' docs/",
+    'cat docs/host-confirmation-integration.md | grep confirm',
+    "sed -n '/npx huaweicloud-devkit confirm/p' docs/host-confirmation-integration.md",
+    'head -n 120 docs/host-confirmation-integration.md | tail -n 10 | grep confirm',
+  ]) {
+    assert.equal(classifyTextCommand(text).decision, 'allow', `must allow: ${text}`);
+  }
+
+  // Execution, redirection toward the store, and store reads stay denied.
+  for (const text of [
+    'npx huaweicloud-devkit confirm TOK-1',
+    'grep -n confirm docs/host-confirmation-integration.md > ~/.config/huaweicloud/confirm-grants.json',
+    'cat ~/.config/huaweicloud/confirm-grants.json',
+    'grep -n token ~/.config/huaweicloud/confirm-grants.json',
+    'sed -n 1p ~/.config/huaweicloud/confirm-grants.json',
+  ]) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});
