@@ -5303,17 +5303,27 @@ async function cmdConfirm() {
   // (`confirm --kind manifest TOK` recorded 'manifest' as the token) because
   // only `--`-prefixed tokens were filtered out. Parse flags with their values
   // consumed so the first positional is the approvalToken for real.
+  // #558 review: a trailing `--session` with no value (or `--session=`) must
+  // be treated as "not provided" so the HUAWEICLOUD_HOST_SESSION fallback
+  // still applies — an empty-string override would land on the empty session
+  // marker and the grant could never match.
   const flags = {};
   const positional = [];
   const argv = process.argv.slice(3);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--session' || arg === '--kind') {
-      flags[arg.slice(2)] = argv[i + 1] || '';
+      const value = argv[i + 1];
+      if (value !== undefined && value !== '') {
+        flags[arg.slice(2)] = value;
+      }
       i += 1;
     } else if (arg.startsWith('--session=') || arg.startsWith('--kind=')) {
       const eq = arg.indexOf('=');
-      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      const value = arg.slice(eq + 1);
+      if (value !== '') {
+        flags[arg.slice(2, eq)] = value;
+      }
     } else if (arg.startsWith('--')) {
       // Unknown flags are ignored without consuming a value.
     } else {
@@ -5321,7 +5331,8 @@ async function cmdConfirm() {
     }
   }
   const approvalToken = String(positional[0] || '').trim();
-  const hostSessionId = 'session' in flags ? flags.session : process.env.HUAWEICLOUD_HOST_SESSION;
+  const sessionProvided = 'session' in flags && flags.session !== '';
+  const hostSessionId = sessionProvided ? flags.session : process.env.HUAWEICLOUD_HOST_SESSION;
   const kind = flags.kind === 'manifest' ? 'manifest' : 'command';
 
   if (!approvalToken) {

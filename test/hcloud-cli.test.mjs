@@ -1281,3 +1281,44 @@ test('R3 review: confirm CLI rejects tokens that were never planned', async () =
     assert.ok(!existsSync(grantsPath), 'a rejected token must not write any grant');
   });
 });
+
+test('R3 review: a trailing empty --session falls back to HUAWEICLOUD_HOST_SESSION', async () => {
+  clearHostAnswerer();
+  try {
+    await withTempAuthHome(async (home) => {
+      const env = withFakeHcloudMarker();
+      try {
+        const plan = await callTool(
+          'huaweicloud_plan_cli_command',
+          { args: WRITE_ARGS, allowWrites: true },
+          { hostSessionId: 'env-session' },
+        );
+        // A trailing `--session` with no value used to override the env
+        // fallback with the empty-string session; the grant could never match.
+        const cli = spawnSync(process.execPath, [setupCliPath, 'confirm', plan.approvalToken, '--session'], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            HUAWEICLOUD_HOME: home,
+            HUAWEICLOUD_HOST_SESSION: 'env-session',
+            HUAWEICLOUD_DEVKIT_SKIP_UPDATE: '1',
+          },
+        });
+        assert.equal(cli.status, 0, `confirm CLI failed: ${cli.stderr}`);
+        assert.match(cli.stdout, /Host confirmation recorded/);
+
+        const result = await callTool(
+          'huaweicloud_run_approved_command',
+          { args: WRITE_ARGS, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+          { hostSessionId: 'env-session' },
+        );
+        assert.equal(result.approved, true);
+        assert.ok(existsSync(env.marker), 'the env-fallback session must still release the write');
+      } finally {
+        env.restore();
+      }
+    });
+  } finally {
+    registerHostAnswerer(async () => true);
+  }
+});
