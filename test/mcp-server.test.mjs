@@ -334,3 +334,67 @@ test('MCP server waits for incomplete Content-Length frames instead of spinning'
     client.close();
   }
 });
+
+// #558 S1: the host/answerer confirmation arrives over the MCP channel and is
+// one-time, token-scoped, and session-bound. Without it the write fails closed.
+test('#558: huaweicloud/confirm releases an approved write for the current session', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'hcdk-558-mcp-home-'));
+  const bin = mkdtempSync(join(tmpdir(), 'hcdk-558-mcp-bin-'));
+  const script = join(bin, 'fake-hcloud.mjs');
+  writeFileSync(script, 'console.log(JSON.stringify({ ok: true }));', 'utf8');
+  const previous = {
+    home: process.env.HUAWEICLOUD_HOME,
+    bin: process.env.HCLOUD_BIN,
+    args: process.env.HCLOUD_BIN_ARGS_JSON,
+  };
+  process.env.HUAWEICLOUD_HOME = home;
+  process.env.HCLOUD_BIN = process.execPath;
+  process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([script]);
+
+  const client = createClient();
+  const args = ['VPC', 'DeleteVpc', '--vpc_id=vpc-123'];
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '0.0.0' },
+    });
+
+    const planned = await client.request('tools/call', {
+      name: 'huaweicloud_plan_cli_command',
+      arguments: { args, allowWrites: true },
+    });
+    const plan = JSON.parse(planned.result.content[0].text);
+    assert.ok(plan.approvalToken);
+
+    // Without a host grant the write path is fail-closed.
+    const denied = await client.request('tools/call', {
+      name: 'huaweicloud_run_approved_command',
+      arguments: { args, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+    });
+    const deniedBody = JSON.parse(denied.result.content[0].text);
+    assert.equal(deniedBody.status, 'rejected');
+    assert.equal(deniedBody.code, 'CONFIRM_CHANNEL_UNAVAILABLE');
+
+    const confirmed = await client.request('huaweicloud/confirm', { approvalToken: plan.approvalToken });
+    assert.equal(confirmed.result.acknowledged, true);
+
+    const ran = await client.request('tools/call', {
+      name: 'huaweicloud_run_approved_command',
+      arguments: { args, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+    });
+    const ranBody = JSON.parse(ran.result.content[0].text);
+    assert.equal(ranBody.approved, true);
+    assert.equal(ranBody.ok, true);
+  } finally {
+    client.close();
+    if (previous.home === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = previous.home;
+    if (previous.bin === undefined) delete process.env.HCLOUD_BIN;
+    else process.env.HCLOUD_BIN = previous.bin;
+    if (previous.args === undefined) delete process.env.HCLOUD_BIN_ARGS_JSON;
+    else process.env.HCLOUD_BIN_ARGS_JSON = previous.args;
+    rmSync(home, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});

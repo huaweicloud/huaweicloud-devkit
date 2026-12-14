@@ -22,6 +22,7 @@ import {
   setRuntimeCredentials,
 } from '../plugins/huaweicloud-core/src/auth/credentials.mjs';
 import { getKooCliVersion } from '../plugins/huaweicloud-core/src/koocli-version.mjs';
+import { clearHostAnswerer, registerHostAnswerer } from '../plugins/huaweicloud-core/src/host-confirm.mjs';
 
 test('runVersionCheck uses hcloud version instead of --version', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'huaweicloud-toolkit-version-'));
@@ -149,8 +150,11 @@ function withManifestTestEnv() {
   process.env.HUAWEICLOUD_HOME = home;
   process.env.HCLOUD_BIN = process.execPath;
   process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([script]);
+  // #558: these tests cover manifest token mechanics, not the host channel.
+  registerHostAnswerer(async () => true);
   return {
     restore() {
+      clearHostAnswerer();
       if (previous.home === undefined) delete process.env.HUAWEICLOUD_HOME;
       else process.env.HUAWEICLOUD_HOME = previous.home;
       if (previous.bin === undefined) delete process.env.HCLOUD_BIN;

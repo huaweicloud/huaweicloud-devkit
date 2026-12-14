@@ -17,7 +17,17 @@ import {
   redactOutput,
 } from '../plugins/huaweicloud-core/src/hcloud-cli.mjs';
 import { clearRuntimeCredentials, setRuntimeCredentials } from '../plugins/huaweicloud-core/src/auth/credentials.mjs';
+import {
+  clearHostAnswerer,
+  recordHostConfirmation,
+  registerHostAnswerer,
+} from '../plugins/huaweicloud-core/src/host-confirm.mjs';
 import { callTool } from '../plugins/huaweicloud-core/src/tools.mjs';
+
+// The positive-path tests below exercise token/session mechanics, not the host
+// answerer. Register an always-grant answerer so they keep their original
+// assertions; #558-specific tests clear it to prove the fail-closed default.
+registerHostAnswerer(async () => true);
 
 async function withTempAuthHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'huaweicloud-toolkit-auth-'));
@@ -882,4 +892,173 @@ test('runApprovedCommand: unknown token returns {status:rejected, code:CONFIRM_T
     assert.equal(result.status, 'rejected');
     assert.equal(result.code, 'CONFIRM_TOKEN_NOT_FOUND');
   });
+});
+
+// #558 S1/S2: host confirmation channel + host-session token binding.
+function withFakeHcloudMarker() {
+  const dir = mkdtempSync(join(tmpdir(), 'hcdk-558-'));
+  const marker = join(dir, 'ran.txt');
+  const fake = fakeHcloudExecutable(`
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(marker)}, 'ran', 'utf8');
+console.log(JSON.stringify({ ok: true }));
+`);
+  const previousBin = process.env.HCLOUD_BIN;
+  process.env.HCLOUD_BIN = fake;
+  return {
+    marker,
+    restore() {
+      if (previousBin === undefined) delete process.env.HCLOUD_BIN;
+      else process.env.HCLOUD_BIN = previousBin;
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const WRITE_ARGS = ['VPC', 'DeleteVpc', '--vpc_id=vpc-123'];
+
+test('S2: a token minted in host session A is rejected in host session B (no execution)', async () => {
+  await withTempAuthHome(async () => {
+    const env = withFakeHcloudMarker();
+    try {
+      const plan = await callTool(
+        'huaweicloud_plan_cli_command',
+        { args: WRITE_ARGS, allowWrites: true },
+        { hostSessionId: 'session-a' },
+      );
+      assert.ok(plan.approvalToken);
+      const result = await callTool(
+        'huaweicloud_run_approved_command',
+        { args: WRITE_ARGS, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+        { hostSessionId: 'session-b' },
+      );
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.code, 'CONFIRM_TOKEN_SESSION_MISMATCH');
+      assert.ok(!existsSync(env.marker), 'cross-session write must not reach hcloud');
+    } finally {
+      env.restore();
+    }
+  });
+});
+
+test('S2: same host session plan→run still executes the approved command', async () => {
+  await withTempAuthHome(async () => {
+    const env = withFakeHcloudMarker();
+    try {
+      const plan = await callTool(
+        'huaweicloud_plan_cli_command',
+        { args: WRITE_ARGS, allowWrites: true },
+        { hostSessionId: 'session-same' },
+      );
+      const result = await callTool(
+        'huaweicloud_run_approved_command',
+        { args: WRITE_ARGS, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+        { hostSessionId: 'session-same' },
+      );
+      assert.equal(result.approved, true);
+      assert.ok(existsSync(env.marker), 'same-session approved command must execute');
+    } finally {
+      env.restore();
+    }
+  });
+});
+
+test('S1: runApprovedCommand fails closed without a host confirmation channel', async () => {
+  clearHostAnswerer();
+  try {
+    await withTempAuthHome(async () => {
+      const env = withFakeHcloudMarker();
+      try {
+        const plan = await callTool('huaweicloud_plan_cli_command', { args: WRITE_ARGS, allowWrites: true });
+        // approvedByUser=true must not be a release basis on its own.
+        const result = await callTool('huaweicloud_run_approved_command', {
+          args: WRITE_ARGS,
+          approvalToken: plan.approvalToken,
+          approvedByUser: true,
+          maxRetries: 0,
+        });
+        assert.equal(result.status, 'rejected');
+        assert.equal(result.code, 'CONFIRM_CHANNEL_UNAVAILABLE');
+        assert.ok(!existsSync(env.marker), 'no host channel must not execute any hcloud write');
+      } finally {
+        env.restore();
+      }
+    });
+  } finally {
+    registerHostAnswerer(async () => true);
+  }
+});
+
+test('S1: a host-pushed one-time confirmation releases a write for the same session only', async () => {
+  clearHostAnswerer();
+  try {
+    await withTempAuthHome(async () => {
+      const env = withFakeHcloudMarker();
+      try {
+        const plan = await callTool(
+          'huaweicloud_plan_cli_command',
+          { args: WRITE_ARGS, allowWrites: true },
+          { hostSessionId: 'session-grant' },
+        );
+        recordHostConfirmation({ approvalToken: plan.approvalToken, hostSessionId: 'session-grant' });
+        const result = await callTool(
+          'huaweicloud_run_approved_command',
+          { args: WRITE_ARGS, approvalToken: plan.approvalToken, approvedByUser: true, maxRetries: 0 },
+          { hostSessionId: 'session-grant' },
+        );
+        assert.equal(result.approved, true);
+        assert.ok(existsSync(env.marker));
+      } finally {
+        env.restore();
+      }
+    });
+  } finally {
+    clearHostAnswerer();
+    registerHostAnswerer(async () => true);
+  }
+});
+
+test('S2: manifest tokens are also bound to the host session', async () => {
+  await withTempAuthHome(async () => {
+    const env = withFakeHcloudMarker();
+    try {
+      const commands = [{ args: WRITE_ARGS }];
+      const plan = await callTool('huaweicloud_plan_manifest', { commands }, { hostSessionId: 'manifest-a' });
+      const result = await callTool(
+        'huaweicloud_run_approved_manifest',
+        { commands, approvalToken: plan.approvalToken, approvedByUser: true },
+        { hostSessionId: 'manifest-b' },
+      );
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.code, 'CONFIRM_TOKEN_SESSION_MISMATCH');
+      assert.ok(!existsSync(env.marker));
+    } finally {
+      env.restore();
+    }
+  });
+});
+
+test('S1: hook-unavailable (MCP-only) clients still fail closed on the manifest write path', async () => {
+  clearHostAnswerer();
+  try {
+    await withTempAuthHome(async () => {
+      const env = withFakeHcloudMarker();
+      try {
+        const commands = [{ args: WRITE_ARGS }];
+        const plan = await callTool('huaweicloud_plan_manifest', { commands });
+        const result = await callTool('huaweicloud_run_approved_manifest', {
+          commands,
+          approvalToken: plan.approvalToken,
+          approvedByUser: true,
+        });
+        assert.equal(result.status, 'rejected');
+        assert.equal(result.code, 'CONFIRM_CHANNEL_UNAVAILABLE');
+        assert.ok(!existsSync(env.marker), 'manifest must not execute without host confirmation');
+      } finally {
+        env.restore();
+      }
+    });
+  } finally {
+    registerHostAnswerer(async () => true);
+  }
 });
