@@ -15,6 +15,7 @@ import {
   writeObsConfig,
 } from './credentials.mjs';
 import { buildOnboardingSteps, errorFromTable } from './guidance.mjs';
+import { credentialSourceLabel, detectCredentialSourceDetail } from './install-guide.mjs';
 import {
   fingerprint,
   exportStateForStatus,
@@ -167,6 +168,12 @@ export function getAuthStatus(target = 'all') {
   const s4Creds = readCodeArtsCredentials();
   const onboarding = computeOnboarding({ credentials, reconciled });
   const stsExpiry = computeStsExpiry();
+  // #304 R2: the reported source must be the layer that actually supplied the
+  // effective credentials — the six-layer resolution enum (runtime / s1-session
+  // / env / codearts / s1 / koocli / none), not the vault's storage form.
+  // `credentialPanel.activeSource` stays the storage taxonomy
+  // (temporary-sts / s1-persistent / none) for programmatic consumers.
+  const credentialSource = detectCredentialSourceDetail();
   const credentialPanel = {
     sts: stsExpiry, // 临时 STS（MCP==沙箱同源）
     s1: {
@@ -178,6 +185,9 @@ export function getAuthStatus(target = 'all') {
   };
   return {
     target,
+    credentialSource: credentialSource.source || 'none',
+    credentialSourceLabel: credentialSourceLabel(credentialSource.source),
+    credentialSourceDetail: credentialSource,
     credentialsConfigured: Boolean(credentials?.ak && credentials?.sk),
     credentialsPath: globalCredentialsPath(),
     mcpSettingsConfigured: Boolean(s4Creds?.ak && s4Creds?.sk),

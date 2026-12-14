@@ -9,8 +9,8 @@
 import {
   hasRuntimeCredentials,
   isPlaceholder,
-  readCodeArtsCredentials,
   readGlobalCredentials,
+  resolveCredentialLayers,
 } from './credentials.mjs';
 import { readKooCliProfiles } from './reconcile.mjs';
 
@@ -32,32 +32,41 @@ export function isCiEnvironment(env = process.env) {
   return isTrueFlag(env.CI);
 }
 
-// Resolve the effective credential source using the same precedence the runtime
-// uses. Returning the winning layer lets `auth status` and tests explain *why*
-// the installer stayed quiet without ever touching the secret values.
-export function detectCredentialSource({ env = process.env } = {}) {
-  if (hasRuntimeCredentials()) return 'runtime';
+// Resolve the effective credential source using the *same* precedence the
+// runtime applies. `resolveCredentialLayers` is the runtime's own layering code
+// (#304 R2 review): re-walking the six layers here required a full AK+SK per
+// layer and probed CodeArts outside a CodeArts context, so the installer showed
+// guidance on hosts where signing worked and stayed silent where it could not.
+// Returning the winning layer lets `install` and `auth status` explain *why*
+// without ever touching the secret values. The detail form also reports which
+// layer supplied each half of the pair, because the runtime completes a
+// half-configured env from the vault (cross-layer pairing).
+export function detectCredentialSourceDetail({ env = process.env } = {}) {
+  if (hasRuntimeCredentials()) {
+    return { source: 'runtime', akSource: 'runtime', skSource: 'runtime', mixed: false };
+  }
 
-  const s1 = readGlobalCredentials();
-  const s1Ak = present(s1?.ak);
-  const s1Sk = present(s1?.sk);
+  const layers = resolveCredentialLayers({ env, allowMissing: true });
+  if (layers.complete) {
+    return { source: layers.source, akSource: layers.akSource, skSource: layers.skSource, mixed: layers.mixed };
+  }
 
-  if (s1?.configuredBySession === true && s1Ak && s1Sk) return 's1-session';
-
-  if (present(env.HW_ACCESS_KEY) && present(env.HW_SECRET_KEY)) return 'env';
-
-  const codeArts = readCodeArtsCredentials();
-  if (present(codeArts?.ak) && present(codeArts?.sk)) return 'codearts';
-
-  if (s1Ak && s1Sk) return 's1';
-
+  // Layer 6: a KooCLI profile is consumed by `hcloud` itself rather than by the
+  // in-process signer, so it never appears in the layering above and is only
+  // consulted once no in-process credential exists.
   const kooCli = readKooCliProfiles();
   if (!kooCli?.error) {
     const current = (kooCli.profiles || []).find((p) => p.name === kooCli.current);
-    if (current && (current.encrypted === true || present(current.accessKeyId))) return 'koocli';
+    if (current && (current.encrypted === true || present(current.accessKeyId))) {
+      return { source: 'koocli', akSource: 'koocli', skSource: 'koocli', mixed: false };
+    }
   }
 
-  return null;
+  return { source: null, akSource: null, skSource: null, mixed: false };
+}
+
+export function detectCredentialSource({ env = process.env } = {}) {
+  return detectCredentialSourceDetail({ env }).source;
 }
 
 export function resolveGuideRegion({ env = process.env } = {}) {
