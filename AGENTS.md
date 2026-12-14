@@ -24,7 +24,7 @@ This is an **agent guidance + safety package**, not a service encyclopedia. Six 
 ```
 plugins/huaweicloud-core/
   skills/           ← 6 meta-skills + service skills
-  src/              ← Node.js MCP server (stdio/remote JSON-RPC, 43 tools in tools.mjs)
+  src/              ← Node.js MCP server (stdio/remote JSON-RPC, 50 tools in tools.mjs)
   safety/           ← shared policy.json + risk rules
   hooks/            ← PreToolUse hook (Node huaweicloud-safety.mjs, wired via hooks.json; .py variant kept for compatibility)
   .codex-plugin/    ← Codex plugin manifest
@@ -42,8 +42,8 @@ Also in the repo:
 
 - `bin/setup.cjs` — interactive installer (`huaweicloud-devkit`); dispatches to each agent's plugin dir.
 - `integrations/` — per-agent adapter configs (opencode, dsh, hermes, workbuddy, atomcode), separate from the plugin.
-- `src/tools.mjs` — 41 MCP tool definitions (hcloud CLI, hooks, catalog, auth, sandbox, voucher, update). `src/mcp-server-remote.mjs` — remote (HTTP) transport alongside stdio.
-- `src/setup-cli.mjs` — KooCLI install/doctor logic; honors `HCLOUD_BIN`.
+- `plugins/huaweicloud-core/src/tools.mjs` — single source of truth for the 50 MCP tool definitions (hcloud CLI, hooks, catalog, auth, sandbox, voucher, update). `plugins/huaweicloud-core/src/mcp-server-remote.mjs` — remote (HTTP) transport alongside stdio. Any tool count stated in docs must equal `TOOL_DEFINITIONS.length`; `npm run validate` asserts it.
+- `plugins/huaweicloud-core/src/setup-cli.mjs` — KooCLI install/doctor logic; honors `HCLOUD_BIN`.
 - `scripts/*.mjs` — validation, version sync, packaging, release helpers.
 - `.superpowers/` + `docs/superpowers/` — planning/spec workflow used for larger changes.
 
