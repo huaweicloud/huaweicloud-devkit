@@ -22,7 +22,7 @@ The toolkit assumes coding agents can accidentally expose secrets or perform exp
 
 ## Write Operations
 
-The default write path is planning: `huaweicloud_plan_cli_command` returns a command for review. The optional execution path is `huaweicloud_run_approved_command`, which requires an exact command string already shown to the user plus explicit approval. This is an agent workflow guardrail, not a substitute for IAM least privilege or human review.
+The default write path is planning: `huaweicloud_plan_cli_command` returns a command for review. The optional execution path is `huaweicloud_run_approved_command`, which requires an exact command string already shown to the user plus a host/answerer one-time confirmation bound to the `approvalToken` and host session (#558). When no confirmation channel exists it fails closed with `CONFIRM_CHANNEL_UNAVAILABLE`; the model-supplied `approvedByUser` field is compatibility/display only and never releases a write. This is an agent workflow guardrail, not a substitute for IAM least privilege or human review.
 
 ## Design Decision: session-level approval pass-through (rejected, #921 B)
 

@@ -22,11 +22,26 @@ The agent may show `command` to the user for review. The agent MUST NOT attempt 
 
 The run step validates:
 
-1. `approvedByUser === true`
-2. `approvalToken` is valid and not expired (5 minute TTL)
-3. `args` JSON-serialized form matches the stored args from plan
+1. `approvalToken` is valid, not expired, not consumed, and was minted in the current host session
+2. `args` JSON-serialized form matches the stored args from plan
+3. A host/answerer one-time confirmation exists for this exact token and host session
 
-If all checks pass, the stored args are used to execute `runHcloud`.
+`approvedByUser` remains a required compatibility/display field, but it is **not** consulted for authorization. If checks 1-2 pass but no confirmation channel is reachable, the run is rejected with `CONFIRM_CHANNEL_UNAVAILABLE` and no `hcloud` process is spawned.
+
+#### Host confirmation channel (#558 S1)
+
+The model cannot release a write. The release signal must come from the host side:
+
+- **Pushed grant**: the host/answerer calls the MCP method `huaweicloud/confirm` with `{ "approvalToken": "<token>" }` after the user approves. The server stores a one-time grant keyed by token + host-session hash (2-minute grant TTL).
+- **In-process answerer**: an embedding host (or tests) registers an async answerer via `registerHostAnswerer(fn)` that receives `{ approvalToken, hostSessionId, kind }` and returns `true` to grant.
+
+Both are one-time and bound to the token. If the host supports neither, the write path is fail-closed.
+
+#### Host session binding (#558 S2)
+
+`createApprovalToken(rawArgs, { hostSessionId })` stores `sessionHash = sha256("session:" + hostSessionId)`. The host session is resolved from, in order: the MCP `initialize` `hostSessionId` / transport session, the `HUAWEICLOUD_HOST_SESSION` environment variable, then the empty marker. Only the hash is persisted — never the raw session id.
+
+Consuming a token whose stored `sessionHash` differs from the current session returns `CONFIRM_TOKEN_SESSION_MISMATCH`. A legitimate plan→run in the same host session still succeeds.
 
 #### Token lifecycle states (D4-24 precise JSON contract, #745)
 
@@ -34,12 +49,20 @@ A token transitions through these states. Non-success states return a
 structured JSON result (they do **not** throw a generic Error) so clients
 can machine-assert each case:
 
-| State              | Trigger                                                                 | Result shape                                              |
-| ------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------- |
-| `valid`            | token exists, not expired, not yet consumed                             | normal execution result                                   |
-| `expired`          | `createdAt` is past `APPROVAL_TTL_MS` (5 min)                           | `{ status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' }`   |
-| `already_consumed` | same token submitted a second time                                      | `{ status: 'ok', outcome: 'already_processed' }`          |
-| `not_found`        | token was never created (typo / unknown / pruned past tombstone window) | `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }` |
+| State              | Trigger                                                                 | Result shape                                                     |
+| ------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `valid`            | token exists, not expired, not consumed, session matches                | normal execution result                                          |
+| `expired`          | `createdAt` is past `APPROVAL_TTL_MS` (5 min)                           | `{ status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' }`          |
+| `already_consumed` | same token submitted a second time                                      | `{ status: 'ok', outcome: 'already_processed' }`                 |
+| `not_found`        | token was never created (typo / unknown / pruned past tombstone window) | `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' }`        |
+| `session_mismatch` | token minted in a different host session (#558 S2)                      | `{ status: 'rejected', code: 'CONFIRM_TOKEN_SESSION_MISMATCH' }` |
+
+Additional rejection codes for the confirmation gate (#558 S1):
+
+| Situation                             | Result shape                                                  |
+| ------------------------------------- | ------------------------------------------------------------- |
+| no host/answerer channel is reachable | `{ status: 'rejected', code: 'CONFIRM_CHANNEL_UNAVAILABLE' }` |
+| channel exists but declined the token | `{ status: 'rejected', code: 'CONFIRM_REJECTED' }`            |
 
 A consumed token leaves a **tombstone** (`{ consumedAt, createdAt }`) in the
 approval store so a second submission is classified as `already_consumed`
@@ -54,27 +77,28 @@ and an unknown token returns `{ status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOU
 
 ### Token Storage
 
-Tokens are stored in an in-memory `Map` in the MCP server process:
+Tokens are persisted to a per-user JSON file (`~/.config/huaweicloud/approvals.json`, overridable via `HUAWEICLOUD_HOME`) so plan and run can land in different processes (#578). The file is written `0600` with an atomic `rename`.
 
 ```js
-const approvalStore = new Map(); // token → { rawArgs, createdAt }
-const APPROVAL_TTL_MS = 5 * 60_000; // 5 minutes
+// token → { argsHash, argsRedacted, sessionHash, createdAt }
 ```
 
 - Token is a UUID v4
 - Tokens are single-use (consumed on first retrieval)
 - Tokens expire after 5 minutes
-- Periodic cleanup runs every 20 stored tokens
+- Only `argsHash`, the redacted args, and `sessionHash` are stored — never raw args or the raw host session id
+- Tombstones (`{ consumedAt, createdAt }`) age out past `APPROVAL_TTL_MS`
 
 ### Key Functions
 
-| Function                       | Location         | Purpose                                     |
-| ------------------------------ | ---------------- | ------------------------------------------- |
-| `createApprovalToken(rawArgs)` | `hcloud-cli.mjs` | Stores args, returns token                  |
-| `inspectApprovalToken(token)`  | `hcloud-cli.mjs` | Classifies token state without consuming it |
-| `consumeApprovalToken(token)`  | `hcloud-cli.mjs` | Validates, returns args, writes tombstone   |
-| `planHcloudCommand()`          | `hcloud-cli.mjs` | Returns `approvalToken` in result           |
-| `runApprovedCommand()`         | `tools.mjs`      | Validates token, executes with stored args  |
+| Function                            | Location           | Purpose                                           |
+| ----------------------------------- | ------------------ | ------------------------------------------------- |
+| `createApprovalToken(rawArgs, ctx)` | `hcloud-cli.mjs`   | Stores args + session hash, returns token         |
+| `inspectApprovalToken(token, ctx)`  | `hcloud-cli.mjs`   | Classifies token state without consuming it       |
+| `consumeApprovalToken(token, ctx)`  | `hcloud-cli.mjs`   | Validates session, returns args, writes tombstone |
+| `requestHostConfirmation(req)`      | `host-confirm.mjs` | Consumes a host grant or asks the answerer        |
+| `planHcloudCommand()`               | `hcloud-cli.mjs`   | Returns `approvalToken` in result                 |
+| `runApprovedCommand()`              | `tools.mjs`        | Validates token/session/confirmation, executes    |
 
 ## Why Token Instead of String Comparison
 
@@ -92,7 +116,9 @@ Token-based approval eliminates the string round-trip entirely. Args stay in the
 
 ❌ Do NOT attempt to match `approvedCommand` string against `plan.command`.
 
-❌ Do NOT store approval tokens in files or external storage. In-memory Map is sufficient.
+❌ Do NOT treat `approvedByUser` (a model-supplied field) as an approval signal.
+
+❌ Do NOT persist raw args, raw host session ids, or secrets in the approval store.
 
 ## Migration
 
