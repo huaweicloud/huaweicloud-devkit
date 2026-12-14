@@ -32,16 +32,28 @@ The run step validates:
 
 The model cannot release a write. The release signal must come from the host side:
 
-- **Pushed grant**: the host/answerer calls the MCP method `huaweicloud/confirm` with `{ "approvalToken": "<token>" }` after the user approves. The server stores a one-time grant keyed by token + host-session hash (2-minute grant TTL).
-- **In-process answerer**: an embedding host (or tests) registers an async answerer via `registerHostAnswerer(fn)` that receives `{ approvalToken, hostSessionId, kind }` and returns `true` to grant.
+- **Pushed grant**: the host/answerer calls the MCP method `huaweicloud/confirm` with `{ "approvalToken": "<token>", "kind": "command" | "manifest" }` after the user approves. The server stores a one-time grant keyed by token + host-session hash (2-minute grant TTL). The zero-code equivalent for any host is `npx huaweicloud-devkit confirm <approvalToken>`, which writes the same persisted grant.
+- **In-process answerer**: an embedding host (or tests) registers an async answerer via `registerHostAnswerer(fn)` that receives `{ approvalToken, hostSessionId, kind }` and returns `true` to grant. In-process only — it is not consulted from another process.
 
 Both are one-time and bound to the token. If the host supports neither, the write path is fail-closed.
+
+Grant storage is shared with the token store so a host process and the MCP
+process that runs the write can differ (fixes #558 M1): grants live in
+`$HUAWEICLOUD_HOME/.config/huaweicloud/confirm-grants.json` (`0600`, atomic
+rename). A failed token consumption does not destroy the grant — consumption is
+committed only after the approval token is consumed, so a retry keeps the user's
+approval (fixes the #558 L2 race).
 
 #### Host session binding (#558 S2)
 
 `createApprovalToken(rawArgs, { hostSessionId })` stores `sessionHash = sha256("session:" + hostSessionId)`. The host session is resolved from, in order: the MCP `initialize` `hostSessionId` / transport session, the `HUAWEICLOUD_HOST_SESSION` environment variable, then the empty marker. Only the hash is persisted — never the raw session id.
 
 Consuming a token whose stored `sessionHash` differs from the current session returns `CONFIRM_TOKEN_SESSION_MISMATCH`. A legitimate plan→run in the same host session still succeeds.
+
+**Limitation (#558 M2):** on stdio with no injected id, the "empty marker" is a
+constant, so every stdio session of the same user shares one hash and S2 provides
+no cross-session isolation. Isolation becomes real only when the host injects a
+per-session id (S3). Do not claim per-session isolation for stdio before that.
 
 #### Token lifecycle states (D4-24 precise JSON contract, #745)
 
@@ -68,6 +80,17 @@ A consumed token leaves a **tombstone** (`{ consumedAt, createdAt }`) in the
 approval store so a second submission is classified as `already_consumed`
 rather than `not_found`. Tombstones age out past `APPROVAL_TTL_MS` via the
 normal prune sweep.
+
+#### Trust boundary of the confirmation channel (#558 L1)
+
+`huaweicloud/confirm` carries no credential of its own: on stdio the only gate is
+whoever owns the child process pipes, on streamable HTTP the `mcp-session-id`
+header is an identifier, not a secret. The guarantee this provides is therefore
+"the release signal came from outside the model's tool surface", not
+"the release signal is cryptographically attested". Keep the HTTP transport
+loopback-only / password-protected on shared hosts, and never expose a generic
+"call any MCP method" tool to the model. Full statement:
+`docs/host-confirmation-integration.md`.
 
 `huaweicloud_auth_confirm` follows the same contract: a repeat call with an
 already-consumed `confirmToken` returns `{ status: 'ok', outcome: 'already_processed' }`,
@@ -96,7 +119,7 @@ Tokens are persisted to a per-user JSON file (`~/.config/huaweicloud/approvals.j
 | `createApprovalToken(rawArgs, ctx)` | `hcloud-cli.mjs`   | Stores args + session hash, returns token         |
 | `inspectApprovalToken(token, ctx)`  | `hcloud-cli.mjs`   | Classifies token state without consuming it       |
 | `consumeApprovalToken(token, ctx)`  | `hcloud-cli.mjs`   | Validates session, returns args, writes tombstone |
-| `requestHostConfirmation(req)`      | `host-confirm.mjs` | Consumes a host grant or asks the answerer        |
+| `requestHostConfirmation(req)`      | `host-confirm.mjs` | Peeks a persisted host grant or asks the answerer |
 | `planHcloudCommand()`               | `hcloud-cli.mjs`   | Returns `approvalToken` in result                 |
 | `runApprovedCommand()`              | `tools.mjs`        | Validates token/session/confirmation, executes    |
 

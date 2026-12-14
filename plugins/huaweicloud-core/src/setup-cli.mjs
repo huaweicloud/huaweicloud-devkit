@@ -37,6 +37,7 @@ import {
   getProxySettings,
 } from './proxy/proxy-config.mjs';
 import { removeKooCli, removeObsConfig } from './sandbox/uninstall-cleanup.mjs';
+import { recordHostConfirmation } from './host-confirm.mjs';
 import {
   mergeCommandStyle,
   mergeArgsStyle,
@@ -5291,6 +5292,41 @@ function cmdVersion() {
   console.log('\nRun `npx huaweicloud-devkit update --target <agent>` to refresh installed agent plugins.');
 }
 
+async function cmdConfirm() {
+  // #558 S1/A-mode: the zero-code host confirmation path. Writes the same
+  // persisted one-time grant that the MCP `huaweicloud/confirm` method writes,
+  // so a separate MCP process can pick it up. The host session must match the
+  // MCP server's (--session, else HUAWEICLOUD_HOST_SESSION, else the empty
+  // marker), and HUAWEICLOUD_HOME must point at the same store.
+  const rest = process.argv.slice(3).filter((arg) => !arg.startsWith('--'));
+  const approvalToken = String(rest[0] || '').trim();
+  const sessionIdx = process.argv.indexOf('--session');
+  const hostSessionId = sessionIdx === -1 ? process.env.HUAWEICLOUD_HOST_SESSION : process.argv[sessionIdx + 1] || '';
+  const kindIdx = process.argv.indexOf('--kind');
+  const kind = kindIdx === -1 || process.argv[kindIdx + 1] !== 'manifest' ? 'command' : 'manifest';
+
+  if (!approvalToken) {
+    console.error(
+      'Usage: npx huaweicloud-devkit confirm <approvalToken> [--session <hostSessionId>] [--kind command|manifest]',
+    );
+    console.error('');
+    console.error('Use the approvalToken returned by huaweicloud_plan_cli_command or huaweicloud_plan_manifest.');
+    console.error('The grant is single-use and expires after 120 seconds.');
+    process.exitCode = 2;
+    return;
+  }
+
+  const grant = recordHostConfirmation({ approvalToken, hostSessionId, kind });
+  console.log('Host confirmation recorded.');
+  console.log(`  approvalToken: ${grant.approvalToken}`);
+  console.log(`  kind:          ${grant.kind}`);
+  console.log(`  session:       ${hostSessionId ? hostSessionId : '(default: no host session injected)'}`);
+  console.log(`  expires in:    ${Math.round(grant.expiresInMs / 1000)}s`);
+  console.log('');
+  console.log('Now call the write tool with this approvalToken from the same host session:');
+  console.log(`  huaweicloud_run_approved_${kind === 'manifest' ? 'manifest' : 'command'}`);
+}
+
 async function main() {
   const cmd = process.argv[2] || 'help';
 
@@ -5333,6 +5369,9 @@ async function main() {
     case 'proxy':
       await cmdProxy();
       break;
+    case 'confirm':
+      await cmdConfirm();
+      break;
     case 'version':
     case '--version':
     case '-v':
@@ -5359,6 +5398,7 @@ async function main() {
       console.log('  uninstall-server  Remove server-mode services and files');
       console.log('  auth         Manage unified auth: init | sync | status | reconcile');
       console.log('  proxy        Manage proxy config: init | show | clear');
+      console.log('  confirm      Record a host one-time confirmation for an approvalToken (write release)');
       console.log('  version      Print CLI version and installed plugin version per agent');
       console.log('  help         Show this help');
       console.log('\nOptions:');
