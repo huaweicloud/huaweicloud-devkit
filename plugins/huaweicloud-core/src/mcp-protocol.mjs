@@ -90,6 +90,11 @@ export async function dispatch(method, params, opts = {}) {
   // #558 S1: host/answerer confirmation channel. The host (never the model)
   // pushes a one-time confirmation for the exact approvalToken before calling
   // the write tool. Without this grant the write path fails closed.
+  // Trust boundary (documented in docs/host-confirmation-integration.md): this
+  // method is not authenticated beyond the transport session — anything that can
+  // speak to this MCP server on behalf of the agent process can call it, so the
+  // transport itself must stay loopback-only and the model must not be given a
+  // generic "call any MCP method" tool.
   if (method === 'huaweicloud/confirm') {
     const approvalToken = String(params.approvalToken || '');
     if (!approvalToken) {
@@ -97,8 +102,9 @@ export async function dispatch(method, params, opts = {}) {
       invalidParamsError.code = -32602;
       throw invalidParamsError;
     }
-    recordHostConfirmation({ approvalToken, hostSessionId: hostSessionFor(opts) });
-    return { acknowledged: true, approvalToken };
+    const kind = params.kind === 'manifest' ? 'manifest' : 'command';
+    const grant = recordHostConfirmation({ approvalToken, hostSessionId: hostSessionFor(opts), kind });
+    return { acknowledged: true, approvalToken, kind, expiresInMs: grant.expiresInMs };
   }
 
   if (method === 'tools/list') {

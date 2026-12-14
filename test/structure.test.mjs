@@ -1277,3 +1277,37 @@ test('gateway tunnel-error bodies are treated as unreachable, not content issues
   assert.match(sandbox, /bad gateway/);
   assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
 });
+
+test('#558: agent-facing docs describe the host confirmation gate, not approvedByUser', () => {
+  // #558 R1: the release rule changed from "approvedByUser=true" to "host/answerer
+  // one-time confirmation bound to the approvalToken". Agent-facing guidance that
+  // still teaches the old rule makes agents claim a write was approved when it is
+  // rejected, so guard both directions.
+  const safetySkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-safety', 'SKILL.md'), 'utf8');
+  const coreSkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-core', 'SKILL.md'), 'utf8');
+  const cliSkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-cli-and-auth', 'SKILL.md'), 'utf8');
+  const agentsMd = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+
+  for (const [label, text] of [
+    ['huaweicloud-safety', safetySkill],
+    ['huaweicloud-core', coreSkill],
+    ['huaweicloud-cli-and-auth', cliSkill],
+    ['AGENTS.md', agentsMd],
+  ]) {
+    assert.match(text, /CONFIRM_CHANNEL_UNAVAILABLE/, `${label} must document the fail-closed code`);
+  }
+  assert.match(safetySkill, /approvedByUser/, 'safety skill must state approvedByUser is not the release signal');
+  assert.match(safetySkill, /npx huaweicloud-devkit confirm/, 'safety skill must give the recovery command');
+
+  // #558 R2: hosts need a call contract plus a migration path; without the doc an
+  // upgraded install only reports CONFIRM_CHANNEL_UNAVAILABLE with no recovery.
+  const integration = join(root, 'docs', 'host-confirmation-integration.md');
+  assert.ok(existsSync(integration), 'missing docs/host-confirmation-integration.md');
+  const doc = readFileSync(integration, 'utf8');
+  assert.match(doc, /huaweicloud\/confirm/, 'doc must define the MCP method');
+  assert.match(doc, /CONFIRM_REJECTED/, 'doc must cover the rejected code');
+  assert.match(doc, /Trust boundary/, 'doc must state the trust boundary (#558 L1)');
+  assert.match(doc, /Migration/, 'doc must include the migration path');
+  assert.match(doc, /confirm-grants\.json/, 'doc must state where grants are persisted (#558 M1)');
+  assert.match(doc, /empty marker/, 'doc must not overstate stdio session isolation (#558 M2)');
+});

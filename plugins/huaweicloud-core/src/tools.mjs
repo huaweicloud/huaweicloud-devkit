@@ -2518,9 +2518,13 @@ async function runApprovedManifest(args = {}, ctx = {}) {
     }
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
-  if (stored.argsHash !== hashArgs(synthetic)) {
+  if (!stored.argsHash || stored.argsHash !== hashArgs(synthetic)) {
     throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
   }
+  // The approval token is now consumed, so the one-time grant is spent too.
+  // Committing only after consumption means a failed consume keeps the grant
+  // alive for the retry instead of burning the user's approval (#558 L2).
+  confirmation.commit();
 
   const results = [];
   for (const command of commands) {
@@ -2630,6 +2634,10 @@ async function runApprovedCommand(args = {}, ctx = {}) {
     }
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
+  // Token consumed → the one-time grant is spent. Committing here (not inside
+  // requestHostConfirmation) means a failed consume leaves the grant intact for
+  // the retry instead of silently dropping the user's approval (#558 L2).
+  confirmation.commit();
   const executedPlan = executedPlanFor(providedArgs);
   const result = await runHcloud(providedArgs, {
     allowWrites: true,
