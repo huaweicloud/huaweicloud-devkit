@@ -9,14 +9,18 @@ import test from 'node:test';
 import {
   buildInstallGuide,
   detectCredentialSource,
+  detectCredentialSourceDetail,
   isCiEnvironment,
 } from '../plugins/huaweicloud-core/src/auth/install-guide.mjs';
 import {
   clearRuntimeCredentials,
   globalCredentialsPath,
   readGlobalCredentials,
+  resolveCredentials,
+  setRuntimeCredentials,
   writeGlobalCredentials,
 } from '../plugins/huaweicloud-core/src/auth/credentials.mjs';
+import { getAuthStatus } from '../plugins/huaweicloud-core/src/auth/service.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const setupCli = join(root, 'bin', 'setup.cjs');
@@ -187,8 +191,10 @@ test('R2: auth status reports the temporary STS source and remaining validity', 
       HW_REGION: 'cn-north-4',
     });
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /Credential source: temporary-sts/);
-    assert.match(res.stdout, /Resolution layer: 环境变量/);
+    // #304 R2: the source line is the six-layer resolution enum, not the vault
+    // storage form, so it agrees with the resolution layer below it.
+    assert.match(res.stdout, /Credential source: env/);
+    assert.match(res.stdout, /Resolution layer: 环境变量\(HW_ACCESS_KEY\/HW_SECRET_KEY\) \(temporary STS\)/);
     assert.match(res.stdout, /Temporary STS: valid/);
     assert.match(res.stdout, /Remaining: \d+/);
   } finally {
@@ -226,4 +232,243 @@ test('R3: credential detection never mutates the vault', () => {
     assert.equal(readGlobalCredentials().ak, 'S1_AK_1234567890123456');
     assert.ok(home);
   });
+});
+
+// --- Layer coverage: every layer of the six-layer chain must be reportable ---
+
+test('R2: detectCredentialSource reports the runtime layer', () => {
+  withTempHome(() => {
+    setRuntimeCredentials('RT_AK_1234567890123456', 'RT_SK_1234567890123456', '', 'cn-north-4');
+    assert.equal(detectCredentialSource(), 'runtime');
+  });
+});
+
+test('R2: detectCredentialSource reports the session S1 layer and lets it win over env', () => {
+  withTempHome(() => {
+    writeGlobalCredentials({
+      ak: 'SESS_AK_1234567890123456',
+      sk: 'SESS_SK_1234567890123456',
+      region: 'cn-north-4',
+      configuredBySession: true,
+    });
+    process.env.HW_ACCESS_KEY = 'ENV_AK_1234567890123456';
+    process.env.HW_SECRET_KEY = 'ENV_SK_1234567890123456';
+    assert.equal(detectCredentialSource(), 's1-session');
+    // Same precedence the runtime applies: the session vault outranks env.
+    assert.equal(resolveCredentials().ak, 'SESS_AK_1234567890123456');
+  });
+});
+
+test('R2: codearts layer is only reported inside a CodeArts context', () => {
+  withTempHome((home) => {
+    const codeartsDir = join(home, '.codeartsdoer', 'mcp');
+    mkdirSync(codeartsDir, { recursive: true });
+    writeFileSync(
+      join(codeartsDir, 'mcp_settings.json'),
+      JSON.stringify({
+        mcpServers: {
+          'huaweicloud-devkit': {
+            env: { HW_ACCESS_KEY: 'CODEARTS_AK_123456789', HW_SECRET_KEY: 'CODEARTS_SK_123456789' },
+          },
+        },
+      }),
+      'utf8',
+    );
+    // Inside the context (marker dir present under HOME) the layer resolves.
+    assert.equal(detectCredentialSource(), 'codearts');
+    assert.equal(resolveCredentials().ak, 'CODEARTS_AK_123456789');
+
+    // Same settings, but no CodeArts context marker anywhere: the runtime would
+    // not use them either, so the installer must not stay silent on their behalf.
+    const projectDir = join(home, 'project');
+    const projectSettings = join(projectDir, '.codeartsdoer', 'mcp');
+    mkdirSync(projectSettings, { recursive: true });
+    writeFileSync(
+      join(projectSettings, 'mcp_settings.json'),
+      JSON.stringify({
+        mcpServers: {
+          'huaweicloud-devkit': {
+            env: { HW_ACCESS_KEY: 'CODEARTS_AK_123456789', HW_SECRET_KEY: 'CODEARTS_SK_123456789' },
+          },
+        },
+      }),
+      'utf8',
+    );
+    rmSync(join(home, '.codeartsdoer'), { recursive: true, force: true });
+    process.env.CODEARTS_PROJECT_DIR = projectDir;
+
+    // The test process runs from the repo root, which carries a tracked
+    // .codeartsdoer/ marker; step out of it so "no context" is real.
+    const previousCwd = process.cwd();
+    process.chdir(home);
+    try {
+      assert.equal(detectCredentialSource(), null);
+      assert.equal(resolveCredentials({ allowMissing: true }), null);
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+});
+
+test('R2: cross-layer pairing is detected and shown, not mis-reported as missing', () => {
+  withTempHome(() => {
+    writeGlobalCredentials({ ak: 'S1_AK_1234567890123456', sk: 'S1_SK_1234567890123456', region: 'cn-north-4' });
+    // Half-configured env: the runtime completes the SK from the vault.
+    process.env.HW_ACCESS_KEY = 'ENV_ONLY_AK_1234567890';
+    assert.equal(detectCredentialSource(), 'env');
+    const detail = detectCredentialSourceDetail();
+    assert.equal(detail.akSource, 'env');
+    assert.equal(detail.skSource, 's1');
+    assert.equal(detail.mixed, true);
+    assert.equal(resolveCredentials().sk, 'S1_SK_1234567890123456');
+    // Usable credentials => no onboarding guidance.
+    assert.equal(buildInstallGuide({ source: detectCredentialSource() }).show, false);
+  });
+});
+
+test('R2: source detection never disagrees with runtime resolution', () => {
+  // KooCLI profiles are the documented exception: `hcloud` consumes them itself
+  // instead of the in-process signer, so they are layer 6 of detection only.
+  const setups = [
+    ['empty', () => {}],
+    [
+      'env pair',
+      () => setupEnv({ HW_ACCESS_KEY: 'ENV_AK_1234567890123456', HW_SECRET_KEY: 'ENV_SK_1234567890123456' }),
+    ],
+    ['env AK only', () => setupEnv({ HW_ACCESS_KEY: 'ENV_AK_1234567890123456' })],
+    ['env SK only', () => setupEnv({ HW_SECRET_KEY: 'ENV_SK_1234567890123456' })],
+    ['vault', () => writeGlobalCredentials({ ak: 'S1_AK_1234567890123456', sk: 'S1_SK_1234567890123456' })],
+    [
+      'vault SK + env AK',
+      () => {
+        writeGlobalCredentials({ ak: 'S1_AK_1234567890123456', sk: 'S1_SK_1234567890123456' });
+        setupEnv({ HW_ACCESS_KEY: 'ENV_AK_1234567890123456' });
+      },
+    ],
+    [
+      'session vault + env triplet',
+      () => {
+        writeGlobalCredentials({
+          ak: 'SESS_AK_1234567890123456',
+          sk: 'SESS_SK_1234567890123456',
+          configuredBySession: true,
+        });
+        setupEnv({
+          HW_ACCESS_KEY: 'ENV_AK_1234567890123456',
+          HW_SECRET_KEY: 'ENV_SK_1234567890123456',
+          HW_SECURITY_TOKEN: 'ENV_TOKEN_1234567890',
+        });
+      },
+    ],
+    [
+      'placeholder env only',
+      () => setupEnv({ HW_ACCESS_KEY: '<HW_ACCESS_KEY>', HW_SECRET_KEY: '${HW_SECRET_KEY}' }),
+    ],
+  ];
+
+  for (const [name, setup] of setups) {
+    withTempHome(() => {
+      setup();
+      const source = detectCredentialSource();
+      let resolved;
+      try {
+        resolved = resolveCredentials({ allowMissing: true });
+      } catch {
+        resolved = null;
+      }
+      assert.equal(
+        source === null,
+        resolved === null,
+        `${name}: detection reported ${String(source)} but resolution was ${resolved === null ? 'missing' : 'usable'}`,
+      );
+    });
+  }
+});
+
+function setupEnv(values) {
+  for (const [key, value] of Object.entries(values)) process.env[key] = value;
+}
+
+test('R2: auth status prints the resolution source for the vault and for koocli', () => {
+  withTempHome(() => {
+    writeGlobalCredentials({ ak: 'S1_AK_1234567890123456', sk: 'S1_SK_1234567890123456', region: 'cn-north-4' });
+    const vaultStatus = getAuthStatus('all');
+    assert.equal(vaultStatus.credentialSource, 's1');
+    assert.equal(vaultStatus.credentialSourceLabel, '已保存凭据(S1)');
+    // Storage-form taxonomy stays available for programmatic consumers.
+    assert.equal(vaultStatus.credentialPanel.activeSource, 's1-persistent');
+
+    rmSync(globalCredentialsPath(), { force: true });
+    const configPath = process.env.HCLOUD_CONFIG_PATH;
+    mkdirSync(dirname(configPath), { recursive: true });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        current: 'default',
+        profiles: [{ name: 'default', accessKeyId: 'KOOCLI_AK_1234567890', secretAccessKey: 'KOOCLI_SK_1234567890' }],
+      }),
+      'utf8',
+    );
+    const koocliStatus = getAuthStatus('all');
+    assert.equal(koocliStatus.credentialSource, 'koocli');
+    assert.equal(koocliStatus.credentialPanel.activeSource, 'none');
+  });
+});
+
+test('R2: auth status never reports none while a resolution layer supplies credentials', () => {
+  const home = mkdtempSync(join(tmpdir(), 'issue304-status-layer-'));
+  try {
+    writeGlobalCredentialsAt(home, {
+      ak: 'S1_AK_1234567890123456',
+      sk: 'S1_SK_1234567890123456',
+      region: 'cn-north-4',
+    });
+    const res = runSetup(['auth', 'status', '--target', 'all'], home, { HUAWEICLOUD_HOME: home });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Credential source: s1/);
+    assert.match(res.stdout, /Resolution layer: 已保存凭据\(S1\) \(permanent, no expiry\)/);
+    assert.doesNotMatch(res.stdout, /Credential source: none/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+function writeGlobalCredentialsAt(home, credentials) {
+  const path = join(home, '.config', 'huaweicloud', 'credentials.json');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(credentials), { encoding: 'utf8', mode: 0o600 });
+}
+
+test('R2: auth status flags a temporary STS inside the 5-minute expiring window', () => {
+  const home = mkdtempSync(join(tmpdir(), 'issue304-status-soon-'));
+  try {
+    // Fixed clock relative to "now": the assertion is a status class, not a
+    // millisecond-exact timestamp, so it cannot flake on scheduler drift.
+    const expiresAt = Math.floor(Date.now() / 1000) + 120;
+    const token = Buffer.from(JSON.stringify({ exp: expiresAt })).toString('base64url');
+    const res = runSetup(['auth', 'status', '--target', 'all'], home, {
+      HW_ACCESS_KEY: 'ENV_AK_1234567890123456',
+      HW_SECRET_KEY: 'ENV_SK_1234567890123456',
+      HW_SECURITY_TOKEN: token,
+      HW_REGION: 'cn-north-4',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Temporary STS: expiring_soon/);
+    assert.match(res.stdout, /Remaining: [0-9]+m/);
+    assert.match(res.stdout, /请续期/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('R3: --no-guide is documented in the CLI help', () => {
+  const home = mkdtempSync(join(tmpdir(), 'issue304-help-'));
+  try {
+    const res = runSetup(['help'], home);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /--no-guide/);
+    assert.match(res.stdout, /install --no-guide/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
