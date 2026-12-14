@@ -4,11 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import {
-  assertAgentsToolCount,
-  assertSurfaceToolCount,
-  TOOL_COUNT_SURFACES,
-} from '../scripts/agents-tool-count.mjs';
+import { assertAgentsToolCount, assertSurfaceToolCount, TOOL_COUNT_SURFACES } from '../scripts/agents-tool-count.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
@@ -1307,10 +1303,7 @@ test('tool count guard rejects drift on every guarded surface (#693)', () => {
     () => assertSurfaceToolCount(agents, '43 tools in tools.mjs', actual),
     /AGENTS\.md:1 states "43 tools".*defines 50/,
   );
-  assert.throws(
-    () => assertSurfaceToolCount(agents, '3 tools need approval', actual),
-    /must declare the tool count/,
-  );
+  assert.throws(() => assertSurfaceToolCount(agents, '3 tools need approval', actual), /must declare the tool count/);
 
   const openclaw = surfaceByPath.get('plugins/huaweicloud-core/openclaw.plugin.json');
   assert.doesNotThrow(() => assertSurfaceToolCount(openclaw, 'SDKs, 50 MCP tools, skills', actual));

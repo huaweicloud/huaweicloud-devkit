@@ -62,9 +62,7 @@ export function assertSurfaceToolCount(surface, text, expected = TOOL_DEFINITION
 
   const distinct = [...new Set(hits.map((hit) => hit.value))];
   if (distinct.length > 1) {
-    const detail = hits
-      .map((hit) => `${hit.value} at line ${hit.line} ("${hit.snippet}")`)
-      .join(', ');
+    const detail = hits.map((hit) => `${hit.value} at line ${hit.line} ("${hit.snippet}")`).join(', ');
     assert.fail(`${surface.label} declares conflicting tool counts: ${detail}`);
   }
 
