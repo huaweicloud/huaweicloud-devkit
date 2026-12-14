@@ -17,6 +17,13 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 import { getAuthStatus, syncAuth } from './auth/service.mjs';
+import {
+  buildInstallGuide,
+  credentialSourceLabel,
+  detectCredentialSource,
+  isCiEnvironment,
+  resolveGuideRegion,
+} from './auth/install-guide.mjs';
 import { resolveAndApplyProjectId } from './auth/project-id.mjs';
 import { installServerCli, uninstallServerCli } from './server-install.mjs';
 import { SUPPORTED_AGENT_TARGETS } from './auth/agent-registration.mjs';
@@ -3740,19 +3747,37 @@ async function cmdInstall() {
     console.log(`\nKooCLI (hcloud) detected.`);
   }
 
-  console.log(`\n\x1b[1m下一步：\x1b[0m`);
-  console.log(`  1. 配置统一凭据：npx huaweicloud-devkit auth init`);
-  console.log(`  2. 配置代理（企业内网）：npx huaweicloud-devkit proxy init`);
-  if (target === 'officeace') {
-    console.log(`  3. 打开连接器 → 我的连接器 → huaweicloud-devkit → 连接 → 回到对话 → 输入框开启连接器`);
-  } else if (target === 'workbuddy') {
-    console.log(`  3. 前往连接器 → 自定义连接器，确认 huaweicloud-devkit 已添加信任并启用`);
-  } else if (target === 'codex-desktop') {
-    console.log('  3. 新会话中生效（如未自动加载，请到插件 → 个人 → 安装）');
-  } else {
-    console.log(`  3. 重启 ${appName} 会话（MCP 工具重启后生效）`);
+  const noGuide = process.argv.includes('--no-guide');
+  const ci = isCiEnvironment();
+  const credentialSource = detectCredentialSource();
+  const guideSuppressed = noGuide || ci;
+  const guide = buildInstallGuide({
+    source: credentialSource,
+    region: resolveGuideRegion(),
+    ci,
+    noGuide,
+  });
+  if (guide.show) {
+    console.log(`\n\x1b[1m凭据引导：\x1b[0m`);
+    console.log(guide.text);
   }
-  console.log(`  4. 运行自检：npx huaweicloud-devkit doctor`);
+
+  console.log(`\n\x1b[1m下一步：\x1b[0m`);
+  let nextStep = 1;
+  if (!credentialSource && !guideSuppressed) {
+    console.log(`  ${nextStep++}. 配置统一凭据：npx huaweicloud-devkit auth init`);
+  }
+  console.log(`  ${nextStep++}. 配置代理（企业内网）：npx huaweicloud-devkit proxy init`);
+  if (target === 'officeace') {
+    console.log(`  ${nextStep++}. 打开连接器 → 我的连接器 → huaweicloud-devkit → 连接 → 回到对话 → 输入框开启连接器`);
+  } else if (target === 'workbuddy') {
+    console.log(`  ${nextStep++}. 前往连接器 → 自定义连接器，确认 huaweicloud-devkit 已添加信任并启用`);
+  } else if (target === 'codex-desktop') {
+    console.log(`  ${nextStep++}. 新会话中生效（如未自动加载，请到插件 → 个人 → 安装）`);
+  } else {
+    console.log(`  ${nextStep++}. 重启 ${appName} 会话（MCP 工具重启后生效）`);
+  }
+  console.log(`  ${nextStep}. 运行自检：npx huaweicloud-devkit doctor`);
 
   if (target === 'opencode' || target === 'all') {
     console.log('Or describe your Huawei Cloud task in OpenCode');
@@ -4944,10 +4969,48 @@ function printAuthAgents(agents = {}) {
   }
 }
 
+function formatRemaining(remainingMs) {
+  if (!Number.isFinite(remainingMs)) return 'unknown';
+  if (remainingMs <= 0) return '0m (已过期)';
+  const totalMinutes = Math.floor(remainingMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
 function printAuthStatus(status) {
+  const source = status.credentialSource || 'none';
+  const sourceLabel = status.credentialSourceLabel || credentialSourceLabel(source);
+  const detail = status.credentialSourceDetail || {};
+  const sts = status.stsExpiry;
+  // #304 R2: one authoritative source line, derived from the same six-layer
+  // resolution the runtime uses. The vault's storage form
+  // (`credentialPanel.activeSource`) reports only temporary-sts/s1-persistent/
+  // none, so printing it as "Credential source" contradicted the resolution
+  // chain for env / CodeArts / KooCLI / session-S1 setups.
+  const lifetime = sts ? 'temporary STS' : 'permanent, no expiry';
   console.log(
     `Credentials vault: ${status.credentialsConfigured ? 'configured' : 'missing'} (${status.credentialsPath})`,
   );
+  console.log(`Credential source: ${source}`);
+  console.log(`Resolution layer: ${source === 'none' ? 'none' : `${sourceLabel} (${lifetime})`}`);
+  if (detail.mixed) {
+    console.log(`Credential pairing: AK=${detail.akSource}, SK=${detail.skSource} (cross-layer completion)`);
+  }
+  if (sts) {
+    const state = sts.status || 'unknown';
+    console.log(`Temporary STS: ${state}`);
+    if (sts.expiresAt != null) {
+      console.log(`  Expires at (UTC): ${sts.expiresAtUtc || new Date(sts.expiresAt).toISOString()}`);
+      console.log(`  Remaining: ${formatRemaining(sts.remainingMs)}`);
+    } else {
+      console.log('  Expires at: unknown (security token carries no parseable expiry)');
+    }
+    if (state === 'expired' || state === 'expiring_soon') {
+      console.log('  Renewal: 凭据已过期/即将过期，请续期 — 重新登录或重启会话以注入新的平台临时凭据，');
+      console.log('           或用新的临时凭据运行 npx huaweicloud-devkit auth init（含 HW_SECURITY_TOKEN）。');
+    }
+  }
   console.log(`OBS config: ${status.obsConfigured ? 'configured' : 'missing'} (${status.obsConfigPath})`);
   console.log(`KooCLI: ${status.kooCliInstalled ? 'installed' : 'missing'}`);
   console.log('Agent MCP registration:');
@@ -5372,6 +5435,9 @@ async function main() {
       console.log('  --clean-kocli   (with: uninstall --target all) also remove KooCLI');
       console.log('  --clean-obs     (with: uninstall --target all) also remove OBS config');
       console.log('  --clean-global  (with: uninstall --target all) also remove KooCLI + OBS config');
+      console.log(
+        '  --no-guide      (with: install) skip the post-install credential guide (also skipped when CI is set)',
+      );
       console.log('\ninstall-server options:');
       console.log('  --install-path <dir>   Base install path (default /opt/kunpeng)');
       console.log('  --port <n>             Business port (default 8088)');
@@ -5390,6 +5456,7 @@ async function main() {
       console.log('  npx huaweicloud-devkit install --target hermes');
       console.log('  npx huaweicloud-devkit install --target atomcode');
       console.log('  npx huaweicloud-devkit install --target all');
+      console.log('  npx huaweicloud-devkit install --no-guide   # 跳过安装后的凭据引导');
       console.log('  npx huaweicloud-devkit auth init');
       console.log('  npx huaweicloud-devkit auth sync --target all');
       console.log('  npx huaweicloud-devkit auth status --target all');

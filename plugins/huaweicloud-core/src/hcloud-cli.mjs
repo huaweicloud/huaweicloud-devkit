@@ -456,7 +456,8 @@ export async function runHcloud(args, options = {}) {
       ok: false,
       code: 'CREDENTIAL_EXPIRED',
       error:
-        'Temporary STS credentials have expired. Re-login or start a new session so the platform injects fresh credentials, then retry.',
+        '凭据已过期，请续期 (temporary STS security token has expired). 重新登录或重启会话以注入新的平台临时凭据，或用新的临时凭据运行 npx huaweicloud-devkit auth init（含 HW_SECURITY_TOKEN），然后重试。',
+      nextStep: 'npx huaweicloud-devkit auth status 查看到期时间并重新获取临时凭据',
       stderr: '',
       stdout: '',
       plan,

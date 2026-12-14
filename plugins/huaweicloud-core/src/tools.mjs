@@ -2975,7 +2975,7 @@ function explainError({ service = 'unknown', errorCode = '', message = '', reque
     const expiry = parseStsExpiry({ securityToken: activeCreds.securityToken });
     if (expiry !== null && expiry <= Date.now()) {
       suggestions.push(
-        'CREDENTIAL_EXPIRED: the temporary STS security token has expired. Re-authenticate to obtain fresh credentials (e.g. run "npx huaweicloud-devkit auth init" or re-login / restart the session).',
+        'CREDENTIAL_EXPIRED: 凭据已过期，请续期 (the temporary STS security token has expired). 重新登录或重启会话以注入新的平台临时凭据，或用新的临时凭据运行 "npx huaweicloud-devkit auth init"（含 HW_SECURITY_TOKEN），然后重试。',
       );
     }
   }

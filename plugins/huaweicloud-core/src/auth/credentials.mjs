@@ -217,17 +217,43 @@ export function writeObsConfig(credentials = {}) {
   return { path, endpoint };
 }
 
-export function resolveCredentials(options = {}) {
+// Single model of the credential resolution chain, shared by the signing path
+// (resolveCredentials) and diagnostics (install guide / `auth status`). #304 R2
+// requires the reported source to be the layer that actually supplied the
+// credentials, so the attribution is captured *while* the layers are applied —
+// a caller-side re-implementation of the precedence would drift again.
+//
+// Layers, in application order: env → CodeArts (only inside a CodeArts context)
+// → S1 vault (fills gaps) → S1 `configuredBySession` override → S1 over an env
+// triplet. Layers fill gaps rather than requiring a full AK+SK pair, which is
+// why a half-configured env can legitimately complete from the vault.
+//
+// `source` is the layer that supplied the effective AK (`akSource`, preferred)
+// or, for an SK-only mix, the SK layer; `mixed` flags a cross-layer pair.
+export function resolveCredentialLayers(options = {}) {
   // R11: placeholder/masked env values are "not configured", never credentials.
-  let ak = present(process.env.HW_ACCESS_KEY) ? process.env.HW_ACCESS_KEY : '';
-  let sk = present(process.env.HW_SECRET_KEY) ? process.env.HW_SECRET_KEY : '';
-  let securityToken = present(process.env.HW_SECURITY_TOKEN) ? process.env.HW_SECURITY_TOKEN : '';
-  let region = process.env.HW_REGION || process.env.HUAWEICLOUD_REGION || '';
+  const env = options.env || process.env;
+  const envAk = present(env.HW_ACCESS_KEY);
+  const envSk = present(env.HW_SECRET_KEY);
+  const envToken = present(env.HW_SECURITY_TOKEN);
+
+  let ak = envAk ? env.HW_ACCESS_KEY : '';
+  let sk = envSk ? env.HW_SECRET_KEY : '';
+  let securityToken = envToken ? env.HW_SECURITY_TOKEN : '';
+  let region = env.HW_REGION || env.HUAWEICLOUD_REGION || '';
+  let akSource = envAk ? 'env' : null;
+  let skSource = envSk ? 'env' : null;
 
   const codeartsCreds = isCodeArtsContext() ? readCodeArtsCredentials() : null;
   if (codeartsCreds) {
-    if (!ak && codeartsCreds.ak) ak = codeartsCreds.ak;
-    if (!sk && codeartsCreds.sk) sk = codeartsCreds.sk;
+    if (!ak && codeartsCreds.ak) {
+      ak = codeartsCreds.ak;
+      akSource = 'codearts';
+    }
+    if (!sk && codeartsCreds.sk) {
+      sk = codeartsCreds.sk;
+      skSource = 'codearts';
+    }
     if (!securityToken && codeartsCreds.securityToken) securityToken = codeartsCreds.securityToken;
     if (!region && codeartsCreds.region) region = codeartsCreds.region;
   }
@@ -236,8 +262,14 @@ export function resolveCredentials(options = {}) {
   if (stored) {
     // R11: skip placeholder/masked values from the vault too (templates must
     // not win the truthiness check and shadow another store).
-    if (!ak && present(stored.ak)) ak = stored.ak;
-    if (!sk && present(stored.sk)) sk = stored.sk;
+    if (!ak && present(stored.ak)) {
+      ak = stored.ak;
+      akSource = 's1';
+    }
+    if (!sk && present(stored.sk)) {
+      sk = stored.sk;
+      skSource = 's1';
+    }
     if (!securityToken && present(stored.securityToken)) securityToken = stored.securityToken;
     if (!region && stored.region) region = stored.region;
   }
@@ -248,6 +280,8 @@ export function resolveCredentials(options = {}) {
   if (stored && stored.configuredBySession === true && present(stored.ak) && present(stored.sk)) {
     ak = stored.ak;
     sk = stored.sk;
+    akSource = 's1-session';
+    skSource = 's1-session';
     if (!securityToken) securityToken = present(stored.securityToken) ? stored.securityToken : '';
     if (!region) region = stored.region || '';
   }
@@ -255,16 +289,35 @@ export function resolveCredentials(options = {}) {
   // Sandbox/platform-injected temporary STS credentials (env vars carrying a
   // security token) must not shadow the user's explicit permanent credentials
   // from `auth init`. Prefer the stored file when both exist.
-  const envHasFullTriplet =
-    present(process.env.HW_ACCESS_KEY) && present(process.env.HW_SECRET_KEY) && present(process.env.HW_SECURITY_TOKEN);
+  const envHasFullTriplet = envAk && envSk && envToken;
   if (envHasFullTriplet && stored && present(stored.ak) && present(stored.sk)) {
     ak = stored.ak;
     sk = stored.sk;
+    akSource = 's1';
+    skSource = 's1';
     securityToken = present(stored.securityToken) ? stored.securityToken : '';
     region = stored.region || region;
   }
 
-  if (!ak || !sk) {
+  const source = akSource || skSource || null;
+  return {
+    ak,
+    sk,
+    securityToken,
+    region,
+    source,
+    akSource,
+    skSource,
+    mixed: Boolean(akSource && skSource && akSource !== skSource),
+    complete: Boolean(ak && sk),
+  };
+}
+
+export function resolveCredentials(options = {}) {
+  const layers = resolveCredentialLayers(options);
+  const { ak, sk, securityToken, region } = layers;
+
+  if (!layers.complete) {
     if (options.allowMissing) return null;
     // #900: unified guidance — one steps builder shared with computeOnboarding,
     // and the error shape from the single ERROR_TABLE. Zero IO beyond the
