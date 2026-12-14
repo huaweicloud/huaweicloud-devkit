@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { assertAgentsToolCount } from '../scripts/agents-tool-count.mjs';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
 
@@ -1276,4 +1278,11 @@ test('gateway tunnel-error bodies are treated as unreachable, not content issues
   assert.match(sandbox, /port not configured/);
   assert.match(sandbox, /bad gateway/);
   assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
+});
+
+test('AGENTS.md tool counts match the real TOOL_DEFINITIONS surface (#693)', () => {
+  // Guards the documentation drift: every "<n> tools" claim in AGENTS.md must equal
+  // TOOL_DEFINITIONS.length, so the guidance cannot drift away from the shipped surface.
+  const { declared, actual } = assertAgentsToolCount();
+  assert.equal(declared, actual);
 });

@@ -3,6 +3,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assertAgentsToolCount, TOOL_COUNT_SOURCE } from './agents-tool-count.mjs';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
 
@@ -76,6 +78,9 @@ for (const name of skills) {
   assert.match(skill, /\ndescription: /);
   assert.doesNotMatch(skill, /TODO|\[TODO/i);
 }
+
+const toolCount = assertAgentsToolCount();
+console.log(`Validated AGENTS.md tool count: ${toolCount.declared} tools (source ${TOOL_COUNT_SOURCE}).`);
 
 const riskCatalog = readJson(join(pluginRoot, 'safety', 'rules', 'cloud-risk-rules.json'));
 assert.equal(riskCatalog.version, '0.1.0');
