@@ -576,8 +576,13 @@ test('service_catalog routes ASCII service names embedded in CJK full-sentence (
   );
 
   // Delete intent must still go through the confirm-approval flow (write/deny
-  // classification) — verified separately, here we only assert routing.
+  // classification): once routed to VPC, the DeleteVpc command the agent plans
+  // next must be blocked behind an approval token, not silently executable.
   assert.ok(vpc.recommendedSkills.includes('huawei-vpc'));
+  const plan = await callTool('huaweicloud_plan_cli_command', { args: ['VPC', 'DeleteVpc'] });
+  assert.equal(plan.safeToRun, false);
+  assert.equal(plan.classification.risk, 'write');
+  assert.ok(plan.approvalToken, 'DeleteVpc must require an approval token before running');
 });
 
 test('service_catalog word-boundary match avoids false positives for short ASCII keywords (#865)', async () => {
@@ -590,6 +595,18 @@ test('service_catalog word-boundary match avoids false positives for short ASCII
   assert.ok(!notAi.recommendedServices.includes('ModelArts'));
   const notNat = await callTool('huaweicloud_service_catalog', { intent: 'natural language processing' });
   assert.ok(!notNat.recommendedServices.includes('VPC'));
+
+  // Head-only positive: an ASCII service name bounded by CJK characters on both
+  // sides (查询…列表) must match — the old token-only matcher missed this shape.
+  const zh = await callTool('huaweicloud_service_catalog', { intent: '查询VPC列表' });
+  assert.ok(zh.recommendedServices.includes('VPC'), '查询VPC列表 should route to VPC');
+
+  // Head-only boundary negative: "vpcfoo" has no trailing word boundary after
+  // "vpc", so it must NOT substring-match the VPC route (old tokens.has also
+  // rejected it, but this guards the word-boundary replacement from regressing
+  // into substring matching).
+  const notVpcFoo = await callTool('huaweicloud_service_catalog', { intent: '删除vpcfoo' });
+  assert.ok(!notVpcFoo.recommendedServices.includes('VPC'), '删除vpcfoo must not match VPC');
 });
 
 test('findSkillsRoot skips stale dirs without SKILL.md and picks the first real skills root', () => {
