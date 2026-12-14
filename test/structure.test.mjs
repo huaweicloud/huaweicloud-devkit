@@ -357,6 +357,50 @@ test('devbridge tunnel handling is migrated to the s2 gateway domain', () => {
   assert.doesNotMatch(sandbox, /https:\/\/<id>-<port>\.cn-north-4-bridge\.myhuaweicloud\.com/);
 });
 
+test('huawei-sandbox documents the deploy_check structured conclusion contract (#888)', () => {
+  const sandbox = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+  const reference = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'references', 'deploy-check.md'), 'utf8');
+  const sessionManager = readFileSync(join(pluginRoot, 'src', 'sandbox', 'session-manager.mjs'), 'utf8');
+
+  // SKILL.md is the routing layer: the field semantics live in the reference file, and the
+  // SKILL.md must link to it instead of restating the tool description a second time.
+  assert.match(sandbox, /references\/deploy-check\.md/);
+  assert.doesNotMatch(sandbox, /Deployment complete: nginx serving/, 'summary wording belongs to the reference');
+
+  for (const field of ['status', 'checks', 'publicUrl', 'summary']) {
+    assert.ok(reference.includes(`\`${field}\``), `deploy-check reference must document ${field}`);
+  }
+  for (const key of ['nginx', 'devbridge', 'url', 'fingerprint']) {
+    assert.ok(
+      reference.includes(`checks.${key}`) || new RegExp(`\`${key}\`\\s*\\|`).test(reference),
+      `must document ${key}`,
+    );
+  }
+  assert.match(reference, /skipped \(SSR proxy\)/);
+  assert.match(reference, /`publicUrl`[^]*?only when `checks\.url\.ok` is `true`/);
+  assert.match(reference, /`status` is stricter than `complete`/);
+
+  // Implementation: the raw→summary map is built once at module level (not per call), and the
+  // additive fields are returned from parseDeployCheckOutput.
+  const mapIndex = sessionManager.indexOf('const SUMMARY_CHECK_MAP');
+  const parseStart = sessionManager.indexOf('export function parseDeployCheckOutput');
+  assert.ok(mapIndex > -1, 'SUMMARY_CHECK_MAP must exist');
+  assert.ok(mapIndex < parseStart, 'SUMMARY_CHECK_MAP must be module-level, not rebuilt on every parse');
+  assert.equal(sessionManager.match(/const SUMMARY_CHECK_MAP/g).length, 1, 'SUMMARY_CHECK_MAP must be defined once');
+
+  const parseEnd = sessionManager.indexOf('\nexport async function closeSession', parseStart);
+  assert.ok(parseEnd > parseStart, 'could not locate the end of parseDeployCheckOutput');
+  const parseBody = sessionManager.slice(parseStart, parseEnd);
+  for (const field of ['status', 'publicUrl', 'summary']) {
+    assert.match(parseBody, new RegExp(`\\b${field},`), `parseDeployCheckOutput must return ${field}`);
+  }
+  assert.match(
+    sessionManager,
+    /const publicUrl = structuredChecks\.url\.ok && tunnelMatch/,
+    'publicUrl must be gated on the url check',
+  );
+});
+
 test('devbridge 0.2.x flow: auth capability probe, version detection, in-place upgrade guidance', () => {
   const sandbox = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
   const tools = readFileSync(join(pluginRoot, 'src', 'tools.mjs'), 'utf8');

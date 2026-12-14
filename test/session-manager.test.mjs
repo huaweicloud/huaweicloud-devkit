@@ -227,12 +227,23 @@ test('#888: parseDeployCheckOutput emits structured pass conclusion (status/chec
   assert.equal(result.checks.nginx.ok, true);
   assert.match(result.checks.nginx.detail, /HTTP 200/);
   assert.equal(result.checks.devbridge.ok, true);
+  assert.equal(result.checks.devbridge.detail, 'devbridge_tunnel pass');
   assert.equal(result.checks.url.ok, true);
-  assert.match(result.checks.url.detail, /devbridge-s2\.hwtunnel\.com/);
+  assert.match(result.checks.url.detail, /^\(https:\/\/c4rdv7bv-8080\.devbridge-s2\.hwtunnel\.com -> 200\)$/);
   assert.equal(result.checks.fingerprint.ok, true);
+  assert.equal(result.checks.fingerprint.detail, 'content_verified pass');
   assert.equal(result.publicUrl, 'https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com');
-  assert.match(result.summary, /^Deployment complete:/);
-  assert.match(result.summary, /fingerprint verified/);
+  assert.equal(
+    result.summary,
+    'Deployment complete: nginx serving, DevBridge tunnel active, tunnel URL accessible, fingerprint verified.',
+  );
+
+  // Raw keys and summary keys coexist in the same checks object (#888 additive contract).
+  assert.deepEqual(result.checks.nginx_serving, { status: 'PASS', detail: '(port 8080, HTTP 200)' });
+  assert.deepEqual(result.checks.tunnel_url_accessible, {
+    status: 'PASS',
+    detail: '(https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com -> 200)',
+  });
 });
 
 test('#888: parseDeployCheckOutput emits structured fail conclusion with failing items', () => {
@@ -253,10 +264,49 @@ test('#888: parseDeployCheckOutput emits structured fail conclusion with failing
   assert.equal(result.checks.nginx.ok, true);
   assert.equal(result.checks.devbridge.ok, false);
   assert.equal(result.checks.url.ok, false);
+  assert.equal(result.checks.url.detail, '(no tunnel)');
   assert.equal(result.publicUrl, null, 'no tunnel established — publicUrl must be null, never fabricated');
-  assert.match(result.summary, /^Deployment check failed:/);
-  assert.match(result.summary, /devbridge/);
-  assert.match(result.summary, /url/);
+  assert.equal(
+    result.summary,
+    'Deployment check failed: devbridge_tunnel, tunnel_url_accessible (nextStep: expose_via_devbridge).',
+  );
+});
+
+test('#888: publicUrl stays null when a URL line exists but the URL check failed', () => {
+  const stdout = [
+    'nginx_serving:PASS (port 8080, HTTP 200)',
+    'output_dir:PASS (/workspace/myapp/dist)',
+    'content_verified:PASS',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:FAIL (https://wrongport-8080.devbridge-s2.hwtunnel.com -> unreachable)',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:4/5',
+    'TUNNEL_URL:https://wrongport-8080.devbridge-s2.hwtunnel.com',
+    'VERDICT:INCOMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.checks.url.ok, false);
+  assert.equal(result.publicUrl, null, 'an unreachable URL line must not leak into publicUrl');
+  assert.equal(result.status, 'fail');
+});
+
+test('#888: fail summary covers checks outside the structured map (output_dir / qr_code)', () => {
+  const stdout = [
+    'nginx_serving:PASS (port 8080, HTTP 200)',
+    'output_dir:FAIL (/workspace/cross/dist empty or missing)',
+    'content_verified:PASS',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com -> 200)',
+    'qr_code:FAIL (QR generation failed)',
+    'SCORE:2/5',
+    'TUNNEL_URL:https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com',
+    'VERDICT:INCOMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: true });
+  assert.equal(result.status, 'fail');
+  assert.match(result.summary, /output_dir/);
+  assert.match(result.summary, /qr_code/);
+  assert.doesNotMatch(result.summary, /unknown checks/);
 });
 
 test('#888: fingerprint check gracefully skips for SSR proxy framework type', () => {
@@ -275,13 +325,109 @@ test('#888: fingerprint check gracefully skips for SSR proxy framework type', ()
   assert.equal(result.status, 'pass');
   assert.equal(result.checks.fingerprint.ok, true, 'SSR proxy fingerprint skip must count as ok');
   assert.equal(result.checks.fingerprint.detail, 'skipped (SSR proxy)');
+  // The pass summary must not claim the fingerprint was verified when it was skipped.
+  assert.match(result.summary, /fingerprint skipped/);
+  assert.doesNotMatch(result.summary, /fingerprint verified/);
+});
+
+test('#888: non-SSR fingerprint SKIP is reported as skipped, not verified', () => {
+  const stdout = [
+    'nginx_serving:PASS (port 8080, HTTP 200)',
+    'output_dir:PASS (/workspace/myapp/dist)',
+    'content_verified:SKIP (no fingerprint file)',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com -> 200)',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:4/4',
+    'TUNNEL_URL:https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com',
+    'VERDICT:COMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false, frameworkType: 'spa' });
+  assert.equal(result.status, 'pass');
+  assert.equal(result.checks.fingerprint.ok, true);
+  assert.equal(result.checks.fingerprint.detail, 'skipped (no fingerprint file)');
+  assert.match(result.summary, /fingerprint skipped/);
+  assert.doesNotMatch(result.summary, /fingerprint verified/);
 });
 
 test('#888: missing raw check line is reported as not passing in structured output', () => {
   const stdout = ['=== DEPLOY CHECK ===', 'SCORE:0/0', 'VERDICT:COMPLETE'].join('\n');
   const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.status, 'fail', 'unparsed output must not surface as pass');
+  assert.ok(result.parseWarning, 'parseWarning must be raised when no check line was parsed');
   assert.equal(result.checks.nginx.ok, false);
   assert.match(result.checks.nginx.detail, /not reported/);
+  assert.equal(result.nextStep, 'review_raw_output', 'an unparsed report must not report nextStep: complete');
+  assert.match(result.summary, /unparsed check output/);
+});
+
+test('#888: status downgrades when VERDICT contradicts a failing check line', () => {
+  const stdout = [
+    'nginx_serving:PASS (port 8080, HTTP 200)',
+    'output_dir:FAIL (/workspace/myapp/dist empty or missing)',
+    'content_verified:PASS',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com -> 200)',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:4/5',
+    'TUNNEL_URL:https://c4rdv7bv-8080.devbridge-s2.hwtunnel.com',
+    'VERDICT:COMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.complete, true, 'legacy complete keeps the VERDICT-derived value');
+  assert.equal(result.status, 'fail', 'status must stay consistent with the failing check');
+  assert.match(result.summary, /^Deployment check failed: output_dir/);
+});
+
+test('#888: deploy_check tool handler forwards framework_type end-to-end', async (t) => {
+  const stdout = [
+    'nginx_serving:PASS (port 3000, HTTP 200)',
+    'output_dir:PASS (/workspace/myapp/.next)',
+    'content_verified:SKIP (no fingerprint file)',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://c4rdv7bv-3000.devbridge-s2.hwtunnel.com -> 200)',
+    'SCORE:4/4',
+    'TUNNEL_URL:https://c4rdv7bv-3000.devbridge-s2.hwtunnel.com',
+    'VERDICT:COMPLETE',
+  ].join('\n');
+  const captured = [];
+  const noop = async () => ({});
+  const sessionManagerUrl = new URL('../plugins/huaweicloud-core/src/sandbox/session-manager.mjs', import.meta.url)
+    .href;
+  t.mock.module(sessionManagerUrl, {
+    namedExports: {
+      execWithSession: noop,
+      execOneShot: async () => ({ stdout: '', exitCode: 0 }),
+      closeSession: async () => true,
+      uploadFileWithSession: noop,
+      uploadProjectWithSession: noop,
+      deployNginx: noop,
+      deployCheck: async (workspaceId, options) => {
+        captured.push({ workspaceId, options });
+        return parseDeployCheckOutput(stdout, { port: options.port, frameworkType: options.frameworkType });
+      },
+      exposeTunnel: noop,
+      getCurrentWorkspaceId: () => 'ws-test',
+      setWorkspaceId: () => {},
+    },
+  });
+  const { callTool } = await import('../plugins/huaweicloud-core/src/tools.mjs');
+  const result = await callTool('huaweicloud_sandbox_deploy_check', {
+    port: 3000,
+    project: 'myapp',
+    output_dir: '.next',
+    framework_type: 'ssr',
+    workspace_id: 'ws-test',
+  });
+
+  assert.equal(captured.length, 1, 'handler must call deployCheck exactly once');
+  assert.deepEqual(captured[0], {
+    workspaceId: 'ws-test',
+    options: { port: 3000, project: 'myapp', outputDir: '.next', frameworkType: 'ssr' },
+  });
+  assert.equal(result.status, 'pass');
+  assert.equal(result.checks.fingerprint.detail, 'skipped (SSR proxy)');
+  assert.equal(result.publicUrl, 'https://c4rdv7bv-3000.devbridge-s2.hwtunnel.com');
 });
 
 test('D: buildDevbridgeAuthProbe implements the verified waterfall (keyring → file, AK/SK removed)', () => {
