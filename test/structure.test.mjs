@@ -1311,3 +1311,42 @@ test('#558: agent-facing docs describe the host confirmation gate, not approvedB
   assert.match(doc, /confirm-grants\.json/, 'doc must state where grants are persisted (#558 M1)');
   assert.match(doc, /empty marker/, 'doc must not overstate stdio session isolation (#558 M2)');
 });
+
+test('#558 R3: policy closes the model self-approval channels on every layer', () => {
+  // The zero-code confirm CLI is model-reachable through a shell tool call;
+  // without a hook-side deny the S1 fail-closed gate can be self-signed.
+  // Guard the policy vocabulary and BOTH enforcement layers that read it.
+  const policy = readJson(join(pluginRoot, 'safety', 'policy.json'));
+  assert.ok(
+    Array.isArray(policy.blockedConfirmChannelCommands),
+    'policy.json must carry blockedConfirmChannelCommands',
+  );
+  assert.ok(
+    policy.blockedConfirmChannelCommands.some((p) => p.includes('huaweicloud-devkit') && p.includes('confirm')),
+    'the policy must deny devkit confirm CLI invocations',
+  );
+  assert.ok(
+    policy.blockedConfirmChannelCommands.some((p) => p.includes('confirm-grants')),
+    'the policy must deny direct touches of the grant store',
+  );
+
+  const mjs = readFileSync(join(pluginRoot, 'src', 'safety-policy.mjs'), 'utf8');
+  assert.match(mjs, /blockedConfirmChannelCommands/, 'Node classifier must enforce the R3 policy');
+  const py = readFileSync(join(pluginRoot, 'hooks', 'huaweicloud-safety.py'), 'utf8');
+  assert.match(py, /blockedConfirmChannelCommands/, 'Python hook must enforce the R3 policy');
+
+  // Docs must state the widened trust boundary and the narrowed mode A scope.
+  const doc = readFileSync(join(root, 'docs', 'host-confirmation-integration.md'), 'utf8');
+  assert.match(doc, /same-machine hosts only/, 'mode A must not claim to work for any host (#558 review)');
+  assert.match(doc, /Mode A is for stdio/, 'mode A scope limits must name stdio vs remote HTTP');
+  assert.match(doc, /blockedConfirmChannelCommands/, 'the trust boundary must cover the R3 hook deny');
+
+  // The safety skill keeps teaching the recovery for the USER terminal and
+  // warns the agent not to run the confirm CLI itself.
+  const safetySkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-safety', 'SKILL.md'), 'utf8');
+  assert.match(
+    safetySkill,
+    /PreToolUse hook denies model-issued/,
+    'safety skill must state model-issued confirm calls are denied',
+  );
+});

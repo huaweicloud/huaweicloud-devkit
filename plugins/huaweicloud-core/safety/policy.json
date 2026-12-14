@@ -24,6 +24,12 @@
   ],
   "blockedConfigureSubcommands": ["show", "get", "list", "export", "init"],
   "blockedSecretOperations": ["ShowSecret", "ShowSecretVersion", "DownloadSecret", "GetSecretValue"],
+  "blockedConfirmChannelCommands": [
+    "\\bhuaweicloud-devkit\\b[\\s\\S]{0,200}\\bconfirm\\b",
+    "\\bsetup-cli\\.mjs\\b[\\s\\S]{0,200}\\bconfirm\\b",
+    "\\bsetup\\.cjs\\b[\\s\\S]{0,200}\\bconfirm\\b",
+    "confirm-grants\\.json"
+  ],
   "writeOperationPrefixes": [
     "Create",
     "BatchCreate",

@@ -186,3 +186,29 @@ test('python hook blocks credential variable references incl. HW_ prefix (#561 D
     assert.equal(JSON.parse(result.stdout), null, `${safe} should be allowed`);
   }
 });
+
+test('python hook blocks model self-approval via the confirm CLI (#558 R3)', () => {
+  const result = runHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'npx huaweicloud-devkit confirm 0d3c9e1a-token --session session-1' },
+  });
+  if (pythonUnavailable(result)) return;
+
+  assert.equal(result.status, 0);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(output.hookSpecificOutput.permissionDecisionReason, /confirm|self-approv|grant store/i);
+});
+
+test('python hook blocks direct grant-store writes (#558 R3)', () => {
+  const result = runHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'echo "{}" > ~/.config/huaweicloud/confirm-grants.json' },
+  });
+  if (pythonUnavailable(result)) return;
+
+  assert.equal(result.status, 0);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(output.hookSpecificOutput.permissionDecisionReason, /confirm|grant store/i);
+});

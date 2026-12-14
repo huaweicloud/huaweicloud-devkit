@@ -32,7 +32,7 @@ The run step validates:
 
 The model cannot release a write. The release signal must come from the host side:
 
-- **Pushed grant**: the host/answerer calls the MCP method `huaweicloud/confirm` with `{ "approvalToken": "<token>", "kind": "command" | "manifest" }` after the user approves. The server stores a one-time grant keyed by token + host-session hash (2-minute grant TTL). The zero-code equivalent for any host is `npx huaweicloud-devkit confirm <approvalToken>`, which writes the same persisted grant.
+- **Pushed grant**: the host/answerer calls the MCP method `huaweicloud/confirm` with `{ "approvalToken": "<token>", "kind": "command" | "manifest" }` after the user approves. The server stores a one-time grant keyed by token + host-session hash (2-minute grant TTL). The zero-code equivalent for same-machine stdio hosts is `npx huaweicloud-devkit confirm <approvalToken>`, which writes the same persisted grant (scope limits: see mode A in `host-confirmation-integration.md`).
 - **In-process answerer**: an embedding host (or tests) registers an async answerer via `registerHostAnswerer(fn)` that receives `{ approvalToken, hostSessionId, kind }` and returns `true` to grant. In-process only — it is not consulted from another process.
 
 Both are one-time and bound to the token. If the host supports neither, the write path is fail-closed.

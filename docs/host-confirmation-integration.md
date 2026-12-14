@@ -107,12 +107,24 @@ other process running as the same OS user can read the store or write a grant
 into it. The security boundary is the OS user account — the same assumption that
 already applies to the persisted approval tokens — not a per-process secret.
 
+The zero-code CLI (mode A below) adds one more model-reachable surface: a model
+with shell access could run `npx huaweicloud-devkit confirm <token>` (or write
+`confirm-grants.json` directly) and self-approve the very write S1 gates. Since
+the #558 R3 review, the PreToolUse policy closes that on the agent tool surface:
+`blockedConfirmChannelCommands` in `safety/policy.json` denies shell calls that
+invoke the `confirm` subcommand (npx / npm exec / node on `setup-cli.mjs` or
+`setup.cjs`) or touch `confirm-grants.json`, in both the Node and the Python
+hooks. The model therefore cannot self-approve; the residual boundary is still
+the OS user account (a hostile same-user process outside the agent tool surface
+can still write the store directly — same assumption as above).
+
 ## Integration modes
 
-### A. Zero-code fallback (any host, including headless)
+### A. Zero-code fallback (same-machine hosts only)
 
-The user (or the host's own approval UI) runs the CLI. It writes the same
-persisted grant, so a separate MCP process picks it up:
+The user (or the host's own approval UI) runs the CLI **on the same machine and
+as the same OS user as the MCP server**, so the persisted grant lands in the
+store the server reads:
 
 ```bash
 # after the plan showed the exact command and the user approved it
@@ -123,6 +135,20 @@ npx huaweicloud-devkit confirm <approvalToken> --session <hostSessionId> --kind 
 
 `HUAWEICLOUD_HOME` and `HUAWEICLOUD_HOST_SESSION` must match the MCP server
 process, otherwise the session hash differs and the write stays rejected.
+
+Mode A is **not** universal — scope limits:
+
+- It only works when the CLI and the MCP server share one filesystem (same
+  machine or same container). A remote streamable-HTTP server never sees a
+  grant the local CLI writes.
+- On the HTTP transport the server's session id is the unique
+  `mcp-session-id` of each connection, which the CLI cannot know, so
+  `--session` cannot line the hashes up either. Mode A is for stdio hosts (and
+  same-container HTTP deployments with an id injected via
+  `HUAWEICLOUD_HOST_SESSION`); over remote HTTP use mode B.
+- The CLI is a **user/host terminal** tool. The agent's own shell calls to it
+  are denied by the PreToolUse hook (see the R3 note under Trust boundary
+  above) — it is not a model-reachable recovery path.
 
 ### B. Host calls the MCP method
 
@@ -174,8 +200,9 @@ has to add it (mode B) or rely on mode A/C:
 | Hermes (`.hermes-plugin`)                        | MCP client wrapper                                                            | not implemented |
 | DSH (`docs/dsh-integration.md`)                  | profile-side MCP client; also the future source of a real per-session id (S3) | not implemented |
 
-Until one exists, mode A (`huaweicloud-devkit confirm <token>`) is the supported
-way to release a write, and headless runs without it stay rejected.
+Until one exists, mode A (`huaweicloud-devkit confirm <token>`, run by the user
+on the same machine as the MCP server) is the supported way to release a write
+on stdio, and headless runs without it stay rejected.
 
 ## Migration
 

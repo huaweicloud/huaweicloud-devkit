@@ -557,6 +557,25 @@ export function classifyTextCommand(command, options = {}) {
     }
   }
 
+  // #558 R3: the zero-code confirm CLI and the persisted grant store are
+  // model-reachable self-approval vectors — a model with shell access could run
+  // `npx huaweicloud-devkit confirm <token>` (or write confirm-grants.json
+  // directly) to grant itself the one-time confirmation the S1 write gate
+  // requires, bypassing fail-closed. Deny every call shape that invokes the
+  // confirm subcommand or touches the grant store, so the confirmation can
+  // only come from the host / user terminal outside the agent tool surface.
+  for (const candidate of candidates) {
+    if (matchesAny(candidate, policy.blockedConfirmChannelCommands || [])) {
+      return {
+        decision: 'deny',
+        risk: 'credential',
+        reason:
+          'Self-approving a Huawei Cloud write through the devkit confirm CLI or the confirm grant store is blocked. ' +
+          'The confirmation must come from the user or the host terminal, outside the agent tool surface.',
+      };
+    }
+  }
+
   // Credential variable references bypass the env-command gate above: HW_ is
   // the plugin's own documented credential prefix (HW_ACCESS_KEY/HW_SECRET_KEY/
   // HW_SECURITY_TOKEN), cloud environments also expose the AWS-style

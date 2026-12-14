@@ -40,7 +40,7 @@ Use this skill before any Huawei Cloud action that may expose secrets, change re
 
 ### When the write is rejected
 
-- `CONFIRM_CHANNEL_UNAVAILABLE` — no host/answerer confirmation exists. Ask the user to approve the exact command, then have them run `npx huaweicloud-devkit confirm <approvalToken>` (same `HUAWEICLOUD_HOME` / host session as the MCP server). Do **not** retry with `approvedByUser` alone; it is display-only.
+- `CONFIRM_CHANNEL_UNAVAILABLE` — no host/answerer confirmation exists. Ask the user to approve the exact command, then have **them** run `npx huaweicloud-devkit confirm <approvalToken>` in their own terminal (same machine, same `HUAWEICLOUD_HOME` / host session as the MCP server). Do **not** retry with `approvedByUser` alone; it is display-only. Do **not** run the confirm CLI from your own shell — the PreToolUse hook denies model-issued `huaweicloud-devkit confirm` calls and `confirm-grants.json` writes (self-approval bypass, #558 R3).
 - `CONFIRM_REJECTED` — the channel answered but declined. Stop and ask the user; do not re-plan silently to bypass.
 - `CONFIRM_TOKEN_EXPIRED` / `CONFIRM_TOKEN_SESSION_MISMATCH` — re-plan in the current session.
 - Host contract, trust boundary and migration: `docs/host-confirmation-integration.md`.

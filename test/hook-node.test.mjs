@@ -65,3 +65,27 @@ test('node hook allows safe commands with empty stdout', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '');
 });
+
+test('node hook blocks model self-approval via the confirm CLI (#558 R3)', () => {
+  const result = runHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'npx huaweicloud-devkit confirm 0d3c9e1a-token --session session-1' },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(output.hookSpecificOutput.permissionDecisionReason, /confirm|self-approv|grant store/i);
+});
+
+test('node hook blocks direct grant-store writes (#558 R3)', () => {
+  const result = runHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'echo "{}" > ~/.config/huaweicloud/confirm-grants.json' },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(output.hookSpecificOutput.permissionDecisionReason, /confirm|grant store/i);
+});
