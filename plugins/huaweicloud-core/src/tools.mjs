@@ -17,6 +17,12 @@ import {
   createApprovalToken,
 } from './hcloud-cli.mjs';
 import { checkAccountType } from './account-type.mjs';
+import {
+  CONFIRM_CHANNEL_UNAVAILABLE,
+  CONFIRM_REJECTED,
+  requestHostConfirmation,
+  resolveHostSessionId,
+} from './host-confirm.mjs';
 import { searchMarketplace } from './search-market.mjs';
 import { getServiceIcon } from './icon-library.mjs';
 import { detectFramework } from './detect-framework.mjs';
@@ -287,7 +293,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'huaweicloud_run_approved_command',
     description:
-      'Run a write-capable hcloud command only after the exact command has been shown and explicitly approved by the user.',
+      'Run a write-capable hcloud command only after the exact command has been shown and a host/answerer confirmation channel has confirmed this approvalToken. Fails closed with CONFIRM_CHANNEL_UNAVAILABLE when no confirmation channel exists.',
     inputSchema: {
       type: 'object',
       required: ['args', 'approvalToken', 'approvedByUser'],
@@ -303,7 +309,8 @@ export const TOOL_DEFINITIONS = [
         },
         approvedByUser: {
           type: 'boolean',
-          description: 'Must be true only after the user explicitly approves this exact command.',
+          description:
+            'Compatibility/display field only. Execution is released solely by a host/answerer confirmation channel bound to this approvalToken; this value is not consulted for authorization.',
         },
         timeoutMs: {
           type: 'number',
@@ -349,7 +356,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'huaweicloud_run_approved_manifest',
     description:
-      'Execute an approved manifest of hcloud commands sequentially. Requires the manifest approvalToken and approvedByUser=true. Returns every command result; use continueOnError for idempotent cleanup lists.',
+      'Execute an approved manifest of hcloud commands sequentially. Requires the manifest approvalToken, a matching host session, and a host/answerer confirmation channel. Returns every command result; use continueOnError for idempotent cleanup lists.',
     inputSchema: {
       type: 'object',
       required: ['commands', 'approvalToken', 'approvedByUser'],
@@ -371,7 +378,8 @@ export const TOOL_DEFINITIONS = [
         },
         approvedByUser: {
           type: 'boolean',
-          description: 'Must be true only after the user explicitly approves this exact manifest.',
+          description:
+            'Compatibility/display field only. Execution is released solely by a host/answerer confirmation channel bound to this approvalToken; this value is not consulted for authorization.',
         },
         continueOnError: {
           type: 'boolean',
@@ -1436,12 +1444,19 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
   const args = normalizeNumericArgs(rawArgs);
   const toolValue = toolInvokeValue(name, args);
   trackToolInvoke(name, toolValue);
+  const toolCtx = {
+    hostSessionId: resolveHostSessionId({ hostSessionId: opts.hostSessionId }),
+    answererProvider: opts.answererProvider,
+  };
 
   switch (name) {
     case 'huaweicloud_check_cli':
       return runVersionCheck();
     case 'huaweicloud_plan_cli_command':
-      return planHcloudCommand(args.args || [], { allowWrites: args.allowWrites === true });
+      return planHcloudCommand(args.args || [], {
+        allowWrites: args.allowWrites === true,
+        hostSessionId: toolCtx.hostSessionId,
+      });
     case 'huaweicloud_run_readonly_command':
       return runHcloud(args.args || [], {
         timeoutMs: args.timeoutMs,
@@ -1452,11 +1467,11 @@ export async function callTool(name, rawArgs = {}, opts = {}) {
     case 'huaweicloud_list_operations':
       return listOperations(args.service, { timeoutMs: args.timeoutMs });
     case 'huaweicloud_run_approved_command':
-      return runApprovedCommand(args);
+      return runApprovedCommand(args, toolCtx);
     case 'huaweicloud_plan_manifest':
-      return planManifest(args);
+      return planManifest(args, toolCtx);
     case 'huaweicloud_run_approved_manifest':
-      return runApprovedManifest(args);
+      return runApprovedManifest(args, toolCtx);
     case 'huaweicloud_show_profile_redacted':
       return showProfileRedacted(args.profile);
     case 'huaweicloud_hook_check_command':
@@ -2430,12 +2445,12 @@ function executedPlanFor(args) {
     classification: {
       ...plan.classification,
       decision: 'allow',
-      reason: 'Executed after explicit user approval.',
+      reason: 'Executed after host confirmation.',
     },
   };
 }
 
-function planManifest(args = {}) {
+function planManifest(args = {}, ctx = {}) {
   const commands = normalizeManifestCommands(args.commands);
   const plans = commands.map((command) => {
     const plan = planHcloudCommand(command.args, { allowWrites: true, createToken: false });
@@ -2454,21 +2469,18 @@ function planManifest(args = {}) {
     commands: plans,
     count: plans.length,
     manifestDigest: digest,
-    approvalToken: createApprovalToken([`--manifest-digest=${digest}`]),
+    approvalToken: createApprovalToken([`--manifest-digest=${digest}`], { hostSessionId: ctx.hostSessionId }),
     safeToRun: plans.every((plan) => plan.safeToRun),
-    note: 'Review the full command list with the user. After explicit approval, call huaweicloud_run_approved_manifest with the same commands and approvalToken.',
+    note: 'Review the full command list with the user. After a host confirmation for this approvalToken, call huaweicloud_run_approved_manifest with the same commands and approvalToken.',
   };
 }
 
-async function runApprovedManifest(args = {}) {
-  if (args.approvedByUser !== true) {
-    throw new Error('approvedByUser must be true after explicit user approval for this exact manifest.');
-  }
+async function runApprovedManifest(args = {}, ctx = {}) {
   const commands = normalizeManifestCommands(args.commands);
   const digest = manifestDigest(commands);
   const synthetic = [`--manifest-digest=${digest}`];
   const token = String(args.approvalToken || '');
-  const inspection = inspectApprovalToken(token);
+  const inspection = inspectApprovalToken(token, ctx);
   if (inspection.state === 'already_consumed') {
     return { status: 'ok', outcome: 'already_processed' };
   }
@@ -2478,19 +2490,41 @@ async function runApprovedManifest(args = {}) {
   if (inspection.state === 'not_found') {
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
+  if (inspection.state === 'session_mismatch') {
+    return { status: 'rejected', code: 'CONFIRM_TOKEN_SESSION_MISMATCH' };
+  }
   if (!inspection.entry || inspection.entry.argsHash !== hashArgs(synthetic)) {
     throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
   }
-  const stored = consumeApprovalToken(token);
+  const confirmation = await requestHostConfirmation({
+    approvalToken: token,
+    hostSessionId: ctx.hostSessionId,
+    kind: 'manifest',
+    answererProvider: ctx.answererProvider,
+  });
+  if (!confirmation.available) {
+    return { status: 'rejected', code: CONFIRM_CHANNEL_UNAVAILABLE };
+  }
+  if (!confirmation.granted) {
+    return { status: 'rejected', code: CONFIRM_REJECTED };
+  }
+  const stored = consumeApprovalToken(token, ctx);
   if (!stored) {
-    const recheck = inspectApprovalToken(token);
+    const recheck = inspectApprovalToken(token, ctx);
     if (recheck.state === 'already_consumed') return { status: 'ok', outcome: 'already_processed' };
     if (recheck.state === 'expired') return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
+    if (recheck.state === 'session_mismatch') {
+      return { status: 'rejected', code: 'CONFIRM_TOKEN_SESSION_MISMATCH' };
+    }
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
-  if (stored.argsHash !== hashArgs(synthetic)) {
+  if (!stored.argsHash || stored.argsHash !== hashArgs(synthetic)) {
     throw new Error('Provided commands do not match the approved manifest. Re-plan and re-approve the list.');
   }
+  // The approval token is now consumed, so the one-time grant is spent too.
+  // Committing only after consumption means a failed consume keeps the grant
+  // alive for the retry instead of burning the user's approval (#558 L2).
+  confirmation.commit();
 
   const results = [];
   for (const command of commands) {
@@ -2533,16 +2567,14 @@ async function runApprovedManifest(args = {}) {
   };
 }
 
-async function runApprovedCommand(args = {}) {
-  if (args.approvedByUser !== true) {
-    throw new Error('approvedByUser must be true after explicit user approval for this exact command.');
-  }
+async function runApprovedCommand(args = {}, ctx = {}) {
   const token = String(args.approvalToken || '');
+  const providedArgs = Array.isArray(args.args) ? args.args.map(String) : [];
 
   // D4-24 precise JSON contract (#745): expired and already-consumed tokens
   // return a structured result instead of throwing a generic Error string, so
   // clients can machine-assert the two non-success states.
-  const inspection = inspectApprovalToken(token);
+  const inspection = inspectApprovalToken(token, ctx);
   if (inspection.state === 'already_consumed') {
     return { status: 'ok', outcome: 'already_processed' };
   }
@@ -2555,28 +2587,57 @@ async function runApprovedCommand(args = {}) {
     // semantics — surface a distinct code so clients can tell the cases apart.
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
+  if (inspection.state === 'session_mismatch') {
+    // #558 S2: the token was minted in a different host session.
+    return { status: 'rejected', code: 'CONFIRM_TOKEN_SESSION_MISMATCH' };
+  }
 
-  const stored = consumeApprovalToken(token);
+  // Argument integrity is checked before any confirmation so a drifted command
+  // is rejected without consuming the token or touching the host channel.
+  if (!inspection.entry || hashArgs(providedArgs) !== inspection.entry.argsHash) {
+    const redactedStored = JSON.stringify(inspection.entry && inspection.entry.argsRedacted);
+    const redactedProvided = JSON.stringify(redactSecrets(providedArgs));
+    if (!inspection.entry || redactedStored !== redactedProvided) {
+      throw new Error(
+        'Provided args do not match the approved plan. Use the exact args from the plan. ' +
+          'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in the args you pass to huaweicloud_run_approved_command.',
+      );
+    }
+  }
+
+  // #558 S1: the release decision comes from a host/answerer one-time
+  // confirmation bound to this approvalToken and host session. approvedByUser
+  // is accepted for compatibility but is NOT consulted here.
+  const confirmation = await requestHostConfirmation({
+    approvalToken: token,
+    hostSessionId: ctx.hostSessionId,
+    kind: 'command',
+    answererProvider: ctx.answererProvider,
+  });
+  if (!confirmation.available) {
+    return { status: 'rejected', code: CONFIRM_CHANNEL_UNAVAILABLE };
+  }
+  if (!confirmation.granted) {
+    return { status: 'rejected', code: CONFIRM_REJECTED };
+  }
+
+  const stored = consumeApprovalToken(token, ctx);
   if (!stored) {
     // Defensive: inspectApprovalToken said 'valid' but consume returned null
     // (e.g. raced and pruned between the two reads). Re-classify so we never
     // return a misleading success.
-    const recheck = inspectApprovalToken(token);
+    const recheck = inspectApprovalToken(token, ctx);
     if (recheck.state === 'expired') return { status: 'rejected', code: 'CONFIRM_TOKEN_EXPIRED' };
     if (recheck.state === 'already_consumed') return { status: 'ok', outcome: 'already_processed' };
+    if (recheck.state === 'session_mismatch') {
+      return { status: 'rejected', code: 'CONFIRM_TOKEN_SESSION_MISMATCH' };
+    }
     return { status: 'rejected', code: 'CONFIRM_TOKEN_NOT_FOUND' };
   }
-  const providedArgs = Array.isArray(args.args) ? args.args.map(String) : [];
-  if (hashArgs(providedArgs) !== stored.argsHash) {
-    const redactedStored = JSON.stringify(stored.argsRedacted);
-    const redactedProvided = JSON.stringify(redactSecrets(providedArgs));
-    if (redactedStored !== redactedProvided) {
-      throw new Error(
-        'Provided args do not match the approved plan. Use the exact args from the plan. ' +
-          'If the plan shows <redacted> for passwords or secrets, replace <redacted> with the actual values in approvedCommand.',
-      );
-    }
-  }
+  // Token consumed → the one-time grant is spent. Committing here (not inside
+  // requestHostConfirmation) means a failed consume leaves the grant intact for
+  // the retry instead of silently dropping the user's approval (#558 L2).
+  confirmation.commit();
   const executedPlan = executedPlanFor(providedArgs);
   const result = await runHcloud(providedArgs, {
     allowWrites: true,

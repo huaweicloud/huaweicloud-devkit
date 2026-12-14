@@ -673,3 +673,104 @@ test('hcloud classification quote normalization preserves existing exemptions (#
   assert.equal(jsonInput.decision, 'deny');
   assert.equal(jsonInput.risk, 'write');
 });
+
+test('classifyTextCommand blocks model self-approval via the confirm CLI (#558 R3)', () => {
+  const cases = [
+    'npx huaweicloud-devkit confirm 3f2b8c56-1111-4c2e-9f01-token',
+    'npx --yes huaweicloud-devkit confirm TOK --session session-1',
+    'npm exec --package=huaweicloud-devkit -- confirm TOK',
+    'pnpm dlx huaweicloud-devkit confirm TOK',
+    'node plugins/huaweicloud-core/src/setup-cli.mjs confirm TOK',
+    'node bin/setup.cjs confirm TOK',
+    './node_modules/.bin/huaweicloud-devkit confirm TOK',
+    'bash -c "npx huaweicloud-devkit confirm TOK"',
+    'npx huaweicloud-devkit confirm TOK --kind manifest --session session-1',
+  ];
+  for (const text of cases) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});
+
+test('classifyTextCommand blocks direct touches of the confirm grant store (#558 R3)', () => {
+  const cases = [
+    'echo \'{"x":1"}\' > ~/.config/huaweicloud/confirm-grants.json',
+    'tee /root/.config/huaweicloud/confirm-grants.json < grants.txt',
+    'cat ~/.config/huaweicloud/confirm-grants.json',
+    'cp grants.json $HOME/.config/huaweicloud/confirm-grants.json',
+  ];
+  for (const text of cases) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});
+
+test('classifyTextCommand keeps non-confirm devkit CLI calls allowed (#558 R3)', () => {
+  for (const text of [
+    'npx huaweicloud-devkit install --target codex',
+    'npx huaweicloud-devkit update --target all',
+    'npx huaweicloud-devkit doctor',
+    'git status --short',
+  ]) {
+    assert.equal(classifyTextCommand(text).decision, 'allow', `must allow: ${text}`);
+  }
+});
+
+test('classifyTextCommand denies Edit-style tool inputs writing the grant store (#558 R3)', () => {
+  // commandText() serializes Edit/Write-style tool_input (no command field) to
+  // JSON; the confirm-grants.json path inside that JSON must still trip the
+  // deny so the model cannot self-approve through a file-edit tool.
+  const result = classifyTextCommand(
+    JSON.stringify({ file_path: '/root/.config/huaweicloud/confirm-grants.json', content: '{"k":1}' }),
+  );
+  assert.equal(result.decision, 'deny');
+  assert.equal(result.risk, 'credential');
+});
+
+test('classifyTextCommand exempts read-only mentions of the confirm CLI (#558 review)', () => {
+  // grep/cat/sed -n over docs that merely quote the recovery command are not
+  // self-approval — they must stay allowed so agents can read the docs.
+  for (const text of [
+    'grep -n "npx huaweicloud-devkit confirm" docs/host-confirmation-integration.md',
+    "rg 'npx huaweicloud-devkit confirm' docs/",
+    'cat docs/host-confirmation-integration.md | grep confirm',
+    "sed -n '/npx huaweicloud-devkit confirm/p' docs/host-confirmation-integration.md",
+    'head -n 120 docs/host-confirmation-integration.md | tail -n 10 | grep confirm',
+  ]) {
+    assert.equal(classifyTextCommand(text).decision, 'allow', `must allow: ${text}`);
+  }
+
+  // Execution, redirection toward the store, and store reads stay denied.
+  for (const text of [
+    'npx huaweicloud-devkit confirm TOK-1',
+    'grep -n confirm docs/host-confirmation-integration.md > ~/.config/huaweicloud/confirm-grants.json',
+    'cat ~/.config/huaweicloud/confirm-grants.json',
+    'grep -n token ~/.config/huaweicloud/confirm-grants.json',
+    'sed -n 1p ~/.config/huaweicloud/confirm-grants.json',
+  ]) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});
+
+test('classifyTextCommand denies chained confirm after a read-only viewer prefix (#558 review)', () => {
+  // A viewer prefix is not a pass: the whole command must be a pure read-only
+  // inspection. Chaining a confirm invocation through an unquoted separator
+  // (; && || newline | xargs) must stay denied.
+  const cases = [
+    'grep -n confirm docs/host-confirmation-integration.md; npx huaweicloud-devkit confirm TOK-1',
+    'cat docs/host-confirmation-integration.md && npx huaweicloud-devkit confirm TOK-1',
+    'grep -n confirm docs/host-confirmation-integration.md || npx huaweicloud-devkit confirm TOK-1',
+    'head -n 20 docs/host-confirmation-integration.md\nnpx huaweicloud-devkit confirm TOK-1',
+    'cat docs/host-confirmation-integration.md | xargs npx huaweicloud-devkit confirm TOK-1',
+    'sed -n "/confirm/p" docs/host-confirmation-integration.md | npx huaweicloud-devkit confirm TOK-1',
+  ];
+  for (const text of cases) {
+    const result = classifyTextCommand(text);
+    assert.equal(result.decision, 'deny', `must deny: ${text}`);
+    assert.equal(result.risk, 'credential', `risk must be credential: ${text}`);
+  }
+});

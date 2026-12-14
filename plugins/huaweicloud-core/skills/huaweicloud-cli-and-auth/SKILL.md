@@ -181,7 +181,7 @@ hcloud STS GetCallerIdentity --cli-region=<region>   # account_id = the account/
 - `huaweicloud_plan_cli_command`
 - `huaweicloud_run_readonly_command`
 - `huaweicloud_list_operations`
-- `huaweicloud_run_approved_command`
+- `huaweicloud_run_approved_command` — write release requires a host one-time confirmation for the plan's `approvalToken` (`huaweicloud/confirm`, or `npx huaweicloud-devkit confirm <token>` run **by the user in their own terminal** — an agent's own shell call to the CLI is denied by the PreToolUse hook **only on hook-wired hosts (Claude Code/Cursor) and only for the literal command shapes**; on Codex/WorkBuddy/Hermes/OpenCode the hook is not wired and does not intercept); `approvedByUser` is display-only and an absent channel returns `CONFIRM_CHANNEL_UNAVAILABLE`. See `docs/host-confirmation-integration.md`.
 
 ## Do Not Run Directly
 

@@ -37,6 +37,8 @@ import {
   getProxySettings,
 } from './proxy/proxy-config.mjs';
 import { removeKooCli, removeObsConfig } from './sandbox/uninstall-cleanup.mjs';
+import { recordHostConfirmation } from './host-confirm.mjs';
+import { inspectApprovalToken } from './hcloud-cli.mjs';
 import {
   mergeCommandStyle,
   mergeArgsStyle,
@@ -5291,6 +5293,92 @@ function cmdVersion() {
   console.log('\nRun `npx huaweicloud-devkit update --target <agent>` to refresh installed agent plugins.');
 }
 
+async function cmdConfirm() {
+  // #558 S1/A-mode: the zero-code host confirmation path. Writes the same
+  // persisted one-time grant that the MCP `huaweicloud/confirm` method writes,
+  // so a separate MCP process can pick it up. The host session must match the
+  // MCP server's (--session, else HUAWEICLOUD_HOST_SESSION, else the empty
+  // marker), and HUAWEICLOUD_HOME must point at the same store.
+  // #558 review: flag values used to leak into the token slot
+  // (`confirm --kind manifest TOK` recorded 'manifest' as the token) because
+  // only `--`-prefixed tokens were filtered out. Parse flags with their values
+  // consumed so the first positional is the approvalToken for real.
+  // #558 review: a trailing `--session` with no value (or `--session=`) must
+  // be treated as "not provided" so the HUAWEICLOUD_HOST_SESSION fallback
+  // still applies — an empty-string override would land on the empty session
+  // marker and the grant could never match.
+  const flags = {};
+  const positional = [];
+  const argv = process.argv.slice(3);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--session' || arg === '--kind') {
+      const value = argv[i + 1];
+      if (value !== undefined && value !== '') {
+        flags[arg.slice(2)] = value;
+      }
+      i += 1;
+    } else if (arg.startsWith('--session=') || arg.startsWith('--kind=')) {
+      const eq = arg.indexOf('=');
+      const value = arg.slice(eq + 1);
+      if (value !== '') {
+        flags[arg.slice(2, eq)] = value;
+      }
+    } else if (arg.startsWith('--')) {
+      // Unknown flags are ignored without consuming a value.
+    } else {
+      positional.push(arg);
+    }
+  }
+  const approvalToken = String(positional[0] || '').trim();
+  const sessionProvided = 'session' in flags && flags.session !== '';
+  const hostSessionId = sessionProvided ? flags.session : process.env.HUAWEICLOUD_HOST_SESSION;
+  const kind = flags.kind === 'manifest' ? 'manifest' : 'command';
+
+  if (!approvalToken) {
+    console.error(
+      'Usage: npx huaweicloud-devkit confirm <approvalToken> [--session <hostSessionId>] [--kind command|manifest]',
+    );
+    console.error('');
+    console.error('Use the approvalToken returned by huaweicloud_plan_cli_command or huaweicloud_plan_manifest.');
+    console.error('The grant is single-use and expires after 120 seconds.');
+    process.exitCode = 2;
+    return;
+  }
+
+  // #558 review: the CLI used to report success for tokens that were never
+  // planned. Preflight the token's lifecycle state so the user learns the
+  // failure here instead of burning a grant that can never release a write.
+  const inspection = inspectApprovalToken(approvalToken, { hostSessionId });
+  if (inspection.state !== 'valid') {
+    const reason = {
+      not_found: `No pending approval token found: ${approvalToken}`,
+      expired: `The approval token expired (5-minute TTL): ${approvalToken}`,
+      already_consumed: `The approval token was already consumed: ${approvalToken}`,
+      session_mismatch: `The approval token belongs to a different host session: ${approvalToken}`,
+    }[inspection.state];
+    console.error(reason || `Cannot confirm token (${inspection.state}): ${approvalToken}`);
+    if (inspection.state === 'session_mismatch') {
+      console.error('Pass the matching --session <hostSessionId> (the MCP server must resolve to the same id).');
+    } else {
+      console.error('Plan the write first (huaweicloud_plan_cli_command / huaweicloud_plan_manifest)');
+      console.error('and confirm the approvalToken that call returns.');
+    }
+    process.exitCode = 2;
+    return;
+  }
+
+  const grant = recordHostConfirmation({ approvalToken, hostSessionId, kind });
+  console.log('Host confirmation recorded.');
+  console.log(`  approvalToken: ${grant.approvalToken}`);
+  console.log(`  kind:          ${grant.kind}`);
+  console.log(`  session:       ${hostSessionId ? hostSessionId : '(default: no host session injected)'}`);
+  console.log(`  expires in:    ${Math.round(grant.expiresInMs / 1000)}s`);
+  console.log('');
+  console.log('Now call the write tool with this approvalToken from the same host session:');
+  console.log(`  huaweicloud_run_approved_${kind === 'manifest' ? 'manifest' : 'command'}`);
+}
+
 async function main() {
   const cmd = process.argv[2] || 'help';
 
@@ -5333,6 +5421,9 @@ async function main() {
     case 'proxy':
       await cmdProxy();
       break;
+    case 'confirm':
+      await cmdConfirm();
+      break;
     case 'version':
     case '--version':
     case '-v':
@@ -5359,6 +5450,7 @@ async function main() {
       console.log('  uninstall-server  Remove server-mode services and files');
       console.log('  auth         Manage unified auth: init | sync | status | reconcile');
       console.log('  proxy        Manage proxy config: init | show | clear');
+      console.log('  confirm      Record a host one-time confirmation for an approvalToken (write release)');
       console.log('  version      Print CLI version and installed plugin version per agent');
       console.log('  help         Show this help');
       console.log('\nOptions:');

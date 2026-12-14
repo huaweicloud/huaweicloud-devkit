@@ -7,7 +7,7 @@ Huawei Cloud DevKit 安全模型由三层组成：**技能教学 → Hook 拦截
 ```
 Agent 生成命令/产物/部署计划
         │
-        ├── PreToolUse Hook (Node/Codex, Python/Hermes) ← 实时拦截 Bash/hcloud 命令
+        ├── PreToolUse Hook (Node: Claude Code/Cursor, Python: Hermes) ← 实时拦截 Bash/hcloud 命令
         │
         ├── huaweicloud_hook_check_*  ← MCP 工具，主动检查
         │   ├── command   → 检查计划执行的命令
@@ -35,7 +35,7 @@ Hook 系统强制以下隐私边界，禁止以下数据进入 agent 上下文�
 
 ### 第 1 层：PreToolUse 实时拦截
 
-Codex 原生插件通过 `hooks/huaweicloud-safety.mjs` 执行 PreToolUse 拦截，避免 Windows/Codex 环境依赖 `python3`。`hooks/huaweicloud-safety.py` 保留给 Hermes/Python hook 场景和既有兼容路径。Hook 使用共享策略拦截：
+Codex 原生插件**无法**携带 `hooks` 字段（Codex schema 校验失败），因此其 manifest 不执行 PreToolUse Hook；Node Hook（`hooks/huaweicloud-safety.mjs`）仅在 manifest 可挂 `hooks` 的宿主生效（当前为 Claude Code 与 Cursor），用于避免 Windows 环境依赖 `python3`。`hooks/huaweicloud-safety.py` 保留给 Hermes/Python hook 场景和既有兼容路径。各宿主是否真正拦截见 `docs/host-confirmation-integration.md` 的「Per-host status」表。Hook 使用共享策略拦截：
 
 - **凭证文件**：匹配 `.hcloud`、`.huaweicloud`、`hcloud/config` 等路径模式
 - **环境变量**：匹配 `env | HUAWEICLOUD` 等组合
@@ -89,7 +89,7 @@ Agent 在**执行前**应主动调用以下 MCP 工具进行风险检查：
 `src/risk-rule-engine.mjs` 实现了规则匹配引擎，被多个组件复用：
 
 - **MCP 工具**：`huaweicloud_hook_check_*` 调用 `evaluateCommandRisk` / `evaluateArtifacts` / `evaluateDeployPlan`
-- **Node Hook**：`huaweicloud-safety.mjs` 通过 `src/safety-policy.mjs` 复用 `src/risk-rule-engine.mjs`，供 Codex 原生插件使用
+- **Node Hook**：`huaweicloud-safety.mjs` 通过 `src/safety-policy.mjs` 复用 `src/risk-rule-engine.mjs`，供 Claude Code / Cursor 等可挂 `hooks` 的宿主使用（Codex/WorkBuddy/Hermes manifest 无法携带 `hooks`，不执行该 Hook）
 - **Python Hook**：`huaweicloud-safety.py` 独立加载 `cloud-risk-rules.json`，供 Hermes/Python hook 场景使用
 - **安全策略检查**：`src/safety-policy.mjs` 读取 `policy.json` 进行凭证/写操作分类
 

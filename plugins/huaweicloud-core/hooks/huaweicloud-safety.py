@@ -28,10 +28,11 @@ HOOK_EVENTS_PATH = TELEMETRY_DIR / "hook-events.jsonl"
 CONFIG_FILE_RE = None
 SECRET_READ_RE = None
 WRITE_OPERATION_RE = None
+CONFIRM_CHANNEL_RE = None
 
 
 def load_policy():
-    global CONFIG_FILE_RE, SECRET_READ_RE, WRITE_OPERATION_RE
+    global CONFIG_FILE_RE, SECRET_READ_RE, WRITE_OPERATION_RE, CONFIRM_CHANNEL_RE
     try:
         with POLICY_PATH.open("r", encoding="utf-8") as file_obj:
             policy = json.load(file_obj)
@@ -44,6 +45,12 @@ def load_policy():
         write_prefixes = policy.get("writeOperationPrefixes", [])
         if write_prefixes:
             WRITE_OPERATION_RE = re.compile(r"(^|[A-Za-z0-9])(" + "|".join(write_prefixes) + r")\w*", re.I)
+        # #558 R3: deny model-issued calls to the zero-code confirm CLI and any
+        # direct touch of the persisted grant store, so the S1 fail-closed write
+        # gate cannot be bypassed by a self-issued confirmation.
+        confirm_patterns = policy.get("blockedConfirmChannelCommands", [])
+        if confirm_patterns:
+            CONFIRM_CHANNEL_RE = re.compile("|".join(confirm_patterns), re.I)
     except Exception:
         pass
 
@@ -71,6 +78,54 @@ CRED_VAR_REF_RE = re.compile(
 )
 HCLOUD_RE = re.compile(r"(^|\s)hcloud(\.exe)?\s+", re.I)
 READ_OPERATION_RE = re.compile(r"\b(List|Show|Get|Describe|NovaList|NovaShow)\w*", re.I)
+# #558 review: plain read-only inspections that merely *mention* the confirm
+# command (grep/cat/sed -n over docs, no redirection, no store access) are not
+# self-approval — exempt them from the R3 deny. Reads of the grant store
+# itself stay denied: the grants are release signals. Aligned with
+# safety-policy.mjs CONFIRM_READ_ONLY_VIEWER_RE / SED_PRINT_RE.
+CONFIRM_READ_ONLY_VIEWER_RE = re.compile(
+    r"^\s*(?:env\s+)?(?:grep|rg|cat|head|tail|less|more|findstr)\b", re.I
+)
+CONFIRM_SED_PRINT_RE = re.compile(r"^\s*sed\s+-[a-zA-Z]*n\b(?![a-zA-Z]*i\b)", re.I)
+CONFIRM_WRITE_REDIRECT_RE = re.compile(r"[>]|tee\b", re.I)
+CONFIRM_STORE_RE = re.compile(r"confirm-grants\.json", re.I)
+
+
+def split_shell_segments(text):
+    """Split on UNQUOTED shell control operators (newline, ;, &, | — the last
+    also covers && and ||) so a read-only viewer prefix chained to an executing
+    segment cannot slip through. Quoted text is preserved verbatim (#558 review).
+    """
+    segments = []
+    current = []
+    quote = None
+    for ch in str(text or ""):
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            current.append(ch)
+            continue
+        if ch in ("\n", "\r", ";", "&", "|"):
+            segments.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    segments.append("".join(current))
+    return [segment.strip() for segment in segments if segment.strip()]
+
+
+def confirm_read_only_inspection(text):
+    if CONFIRM_WRITE_REDIRECT_RE.search(text) or CONFIRM_STORE_RE.search(text):
+        return False
+    segments = split_shell_segments(text)
+    return bool(segments) and all(
+        CONFIRM_READ_ONLY_VIEWER_RE.search(segment) or CONFIRM_SED_PRINT_RE.search(segment)
+        for segment in segments
+    )
 
 
 def deny(reason, hermes=False):
@@ -191,6 +246,11 @@ def evaluate(tool_name, tool_input):
 
     if CONFIG_FILE_RE and CONFIG_FILE_RE.search(text):
         return "reading Huawei Cloud credential/profile files can expose AK/SK or tokens. Use redacted toolkit tools."
+    if CONFIRM_CHANNEL_RE and CONFIRM_CHANNEL_RE.search(text) and not confirm_read_only_inspection(text):
+        return (
+            "self-approving a write release through the devkit confirm CLI or the confirm grant store is blocked. "
+            "The confirmation must come from the user or the host terminal, outside the agent tool surface."
+        )
     if ENV_DUMP_RE.search(text):
         return "dumping cloud credential environment variables is not allowed."
     if CRED_VAR_REF_RE.search(text):

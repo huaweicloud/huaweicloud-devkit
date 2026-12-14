@@ -1277,3 +1277,96 @@ test('gateway tunnel-error bodies are treated as unreachable, not content issues
   assert.match(sandbox, /bad gateway/);
   assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
 });
+
+test('#558: agent-facing docs describe the host confirmation gate, not approvedByUser', () => {
+  // #558 R1: the release rule changed from "approvedByUser=true" to "host/answerer
+  // one-time confirmation bound to the approvalToken". Agent-facing guidance that
+  // still teaches the old rule makes agents claim a write was approved when it is
+  // rejected, so guard both directions.
+  const safetySkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-safety', 'SKILL.md'), 'utf8');
+  const coreSkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-core', 'SKILL.md'), 'utf8');
+  const cliSkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-cli-and-auth', 'SKILL.md'), 'utf8');
+  const agentsMd = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+
+  for (const [label, text] of [
+    ['huaweicloud-safety', safetySkill],
+    ['huaweicloud-core', coreSkill],
+    ['huaweicloud-cli-and-auth', cliSkill],
+    ['AGENTS.md', agentsMd],
+  ]) {
+    assert.match(text, /CONFIRM_CHANNEL_UNAVAILABLE/, `${label} must document the fail-closed code`);
+  }
+  assert.match(safetySkill, /approvedByUser/, 'safety skill must state approvedByUser is not the release signal');
+  assert.match(safetySkill, /npx huaweicloud-devkit confirm/, 'safety skill must give the recovery command');
+
+  // #558 R2: hosts need a call contract plus a migration path; without the doc an
+  // upgraded install only reports CONFIRM_CHANNEL_UNAVAILABLE with no recovery.
+  const integration = join(root, 'docs', 'host-confirmation-integration.md');
+  assert.ok(existsSync(integration), 'missing docs/host-confirmation-integration.md');
+  const doc = readFileSync(integration, 'utf8');
+  assert.match(doc, /huaweicloud\/confirm/, 'doc must define the MCP method');
+  assert.match(doc, /CONFIRM_REJECTED/, 'doc must cover the rejected code');
+  assert.match(doc, /Trust boundary/, 'doc must state the trust boundary (#558 L1)');
+  assert.match(doc, /Migration/, 'doc must include the migration path');
+  assert.match(doc, /confirm-grants\.json/, 'doc must state where grants are persisted (#558 M1)');
+  assert.match(doc, /empty marker/, 'doc must not overstate stdio session isolation (#558 M2)');
+});
+
+test('#558 R3: policy closes the model self-approval channels on every layer', () => {
+  // The zero-code confirm CLI is model-reachable through a shell tool call;
+  // without a hook-side deny the S1 fail-closed gate can be self-signed.
+  // Guard the policy vocabulary and BOTH enforcement layers that read it.
+  const policy = readJson(join(pluginRoot, 'safety', 'policy.json'));
+  assert.ok(
+    Array.isArray(policy.blockedConfirmChannelCommands),
+    'policy.json must carry blockedConfirmChannelCommands',
+  );
+  assert.ok(
+    policy.blockedConfirmChannelCommands.some((p) => p.includes('huaweicloud-devkit') && p.includes('confirm')),
+    'the policy must deny devkit confirm CLI invocations',
+  );
+  assert.ok(
+    policy.blockedConfirmChannelCommands.some((p) => p.includes('confirm-grants')),
+    'the policy must deny direct touches of the grant store',
+  );
+
+  const mjs = readFileSync(join(pluginRoot, 'src', 'safety-policy.mjs'), 'utf8');
+  assert.match(mjs, /blockedConfirmChannelCommands/, 'Node classifier must enforce the R3 policy');
+  const py = readFileSync(join(pluginRoot, 'hooks', 'huaweicloud-safety.py'), 'utf8');
+  assert.match(py, /blockedConfirmChannelCommands/, 'Python hook must enforce the R3 policy');
+
+  // Docs must state the widened trust boundary and the narrowed mode A scope.
+  const doc = readFileSync(join(root, 'docs', 'host-confirmation-integration.md'), 'utf8');
+  assert.match(doc, /same-machine hosts only/, 'mode A must not claim to work for any host (#558 review)');
+  assert.match(doc, /Mode A is for stdio/, 'mode A scope limits must name stdio vs remote HTTP');
+  assert.match(doc, /blockedConfirmChannelCommands/, 'the trust boundary must cover the R3 hook deny');
+
+  // #558 review (R3 strength): the doc must not claim the model "cannot
+  // self-approve". It must say the deny is literal-shape only (obfuscated
+  // writes still bypass), that it only applies where the PreToolUse hook is
+  // wired, and the per-host table must carry an R3-effect column.
+  assert.match(doc, /obfuscated/, 'doc must admit obfuscated forms bypass the R3 deny');
+  assert.match(doc, /still pass both layers/, 'doc must state obfuscated writes pass Node and Python hooks');
+  assert.match(doc, /only runs where a PreToolUse hook is actually wired/, 'doc must scope R3 to hook-wired hosts');
+  assert.match(doc, /cannot carry a `hooks` field/, 'doc must name the hosts whose manifests cannot carry hooks');
+  assert.match(doc, /R3 hook deny/, 'per-host table must carry the R3-effect column');
+  assert.doesNotMatch(
+    doc,
+    /model therefore cannot self-approve/,
+    'doc must not overstate the R3 guarantee (#558 review Required)',
+  );
+  assert.match(
+    doc,
+    /not\*\* "the model cannot self-approve"/,
+    'doc must narrow the conclusion away from full self-approval prevention',
+  );
+
+  // The safety skill keeps teaching the recovery for the USER terminal and
+  // warns the agent not to run the confirm CLI itself.
+  const safetySkill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-safety', 'SKILL.md'), 'utf8');
+  assert.match(
+    safetySkill,
+    /PreToolUse hook denies model-issued/,
+    'safety skill must state model-issued confirm calls are denied',
+  );
+});

@@ -521,6 +521,59 @@ function extractHcloudSubcommand(text) {
   return stripped.slice(hcloudIndex);
 }
 
+// #558 review: read-only viewers whose text merely mentions the confirm CLI
+// (grep/cat over docs) are exempt from the R3 deny — see the R3 block in
+// classifyTextCommand. sed counts only in print mode (-n without -i).
+const CONFIRM_READ_ONLY_VIEWER_RE = /^\s*(?:env\s+)?(?:grep|rg|cat|head|tail|less|more|findstr)\b/i;
+const SED_PRINT_RE = /^\s*sed\s+-[a-zA-Z]*n\b(?![a-zA-Z]*i\b)/i;
+
+// Split a command on UNQUOTED shell control operators — newline, `;`, `&`, `|`
+// (which also covers `&&` and `||`) — so a read-only viewer prefix cannot be
+// chained to an executing segment (`grep …; npx … confirm`, `cat … && npx …`,
+// `grep … | xargs npx …`). Quoted text is preserved verbatim so a grep/sed
+// pattern that merely quotes the confirm command does not split (#558 review).
+function splitShellSegments(command) {
+  const segments = [];
+  let current = '';
+  let quote = null;
+  for (const ch of String(command || '')) {
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r' || ch === ';' || ch === '&' || ch === '|') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  segments.push(current);
+  return segments.map((segment) => segment.trim()).filter(Boolean);
+}
+
+// #558 review: the R3 read-only exemption applies only when the WHOLE command
+// is a pure read-only inspection — a single viewer, or a chain/pipe whose every
+// unquoted segment is itself a viewer. A viewer prefix followed by a confirm
+// invocation (via `;`, `&&`, `||`, newline, `|` or `xargs`) is not a read-only
+// mention and must stay denied. Redirection/tee and grant-store reads are never
+// exempt.
+function isPureReadOnlyViewerCommand(text) {
+  if (/[>]|tee\b/i.test(text)) return false;
+  if (/confirm-grants\.json/i.test(text)) return false;
+  const segments = splitShellSegments(text);
+  if (segments.length === 0) return false;
+  return segments.every(
+    (segment) => CONFIRM_READ_ONLY_VIEWER_RE.test(segment) || SED_PRINT_RE.test(segment),
+  );
+}
+
 export function classifyTextCommand(command, options = {}) {
   const policy = options.policy || DEFAULT_POLICY;
   const text = String(command || '');
@@ -553,6 +606,33 @@ export function classifyTextCommand(command, options = {}) {
         decision: 'deny',
         risk: 'credential',
         reason: 'Dumping cloud credential environment variables is blocked.',
+      };
+    }
+  }
+
+  // #558 R3: the zero-code confirm CLI and the persisted grant store are
+  // model-reachable self-approval vectors — a model with shell access could run
+  // `npx huaweicloud-devkit confirm <token>` (or write confirm-grants.json
+  // directly) to grant itself the one-time confirmation the S1 write gate
+  // requires, bypassing fail-closed. Deny every call shape that invokes the
+  // confirm subcommand or touches the grant store, so the confirmation can
+  // only come from the host / user terminal outside the agent tool surface.
+  // #558 review: a plain read-only inspection that merely *mentions* the
+  // confirm command (grep/cat/sed -n over docs, no redirection, no store
+  // access) is not self-approval — exempt those so agents can still read the
+  // recovery instructions. The exemption is whole-command only: a viewer
+  // prefix chained to a confirm invocation is denied (see
+  // isPureReadOnlyViewerCommand). Reads of the grant store itself stay denied:
+  // the grants are release signals.
+  for (const candidate of candidates) {
+    if (matchesAny(candidate, policy.blockedConfirmChannelCommands || [])) {
+      if (isPureReadOnlyViewerCommand(candidate)) continue;
+      return {
+        decision: 'deny',
+        risk: 'credential',
+        reason:
+          'Self-approving a Huawei Cloud write through the devkit confirm CLI or the confirm grant store is blocked. ' +
+          'The confirmation must come from the user or the host terminal, outside the agent tool surface.',
       };
     }
   }

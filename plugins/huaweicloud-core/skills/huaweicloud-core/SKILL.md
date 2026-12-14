@@ -129,7 +129,7 @@ Hard rules:
 - Use huaweicloud_list_regions before creating regional resources
 - Use huaweicloud_get_regional_availability when unsure about service-region pairs
 - Use huaweicloud_run_readonly_command for read-only inspection
-- Use huaweicloud_run_approved_command only after exact-command approval
+- Use huaweicloud_run_approved_command only after a host confirmation for the exact plan's `approvalToken` (`approvedByUser` alone releases nothing; a missing channel returns `CONFIRM_CHANNEL_UNAVAILABLE`)
 
 ## Quality Bar
 
