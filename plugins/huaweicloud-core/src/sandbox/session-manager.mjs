@@ -46,6 +46,22 @@ export const WS_EXEC_INDEX_URL = pathToFileURL(join(__dirname, '..', 'ws-exec', 
 
 export const TUNNEL_URL_PATTERN = /TUNNEL_URL:(https:\/\/[A-Za-z0-9_-]+-\d+\.devbridge-s2\.hwtunnel\.com)/;
 
+// Structured deploy-check conclusion (#888): raw check line keys → stable summary keys
+// consumed by downstream orchestration (#887 finalize, #889 release).
+const SUMMARY_CHECK_MAP = {
+  nginx: 'nginx_serving',
+  devbridge: 'devbridge_tunnel',
+  url: 'tunnel_url_accessible',
+  fingerprint: 'content_verified',
+};
+
+const SUMMARY_CHECK_LABELS = {
+  nginx: 'nginx serving',
+  devbridge: 'DevBridge tunnel active',
+  url: 'tunnel URL accessible',
+  fingerprint: 'fingerprint verified',
+};
+
 let currentWorkspaceId = process.env.HW_WORKSPACE_ID || null;
 
 function getCurrentWorkspaceId() {
@@ -1251,7 +1267,7 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform, framewor
       ? 'Check output parsing failed — individual check results could not be extracted. See rawOutput for details.'
       : undefined;
 
-  const nextStepValue = !complete
+  let nextStepValue = !complete
     ? missing.includes('devbridge_tunnel') || missing.includes('tunnel_url_accessible')
       ? 'expose_via_devbridge'
       : missing.includes('nginx_serving')
@@ -1262,16 +1278,12 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform, framewor
             ? 'review_raw_output'
             : 'review_checks'
     : 'complete';
+  // A parse failure makes the verdict untrustworthy — never tell the caller "complete".
+  if (parseWarning && nextStepValue === 'complete') nextStepValue = 'review_raw_output';
 
   // Structured conclusion summary (#888): maps raw check lines onto the stable
   // {ok, detail} contract consumed by downstream orchestration (#887 finalize,
   // #889 release) and human review. Kept additive — legacy fields stay unchanged.
-  const SUMMARY_CHECK_MAP = {
-    nginx: 'nginx_serving',
-    devbridge: 'devbridge_tunnel',
-    url: 'tunnel_url_accessible',
-    fingerprint: 'content_verified',
-  };
   const structuredChecks = {};
   for (const [summaryKey, rawKey] of Object.entries(SUMMARY_CHECK_MAP)) {
     const raw = checks[rawKey];
@@ -1281,7 +1293,7 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform, framewor
     } else if (!raw) {
       structuredChecks[summaryKey] = { ok: false, detail: 'check not reported' };
     } else if (raw.status === 'SKIP') {
-      structuredChecks[summaryKey] = { ok: true, detail: `skipped (${raw.detail || 'no detail'})` };
+      structuredChecks[summaryKey] = { ok: true, detail: `skipped ${raw.detail || '(no detail)'}` };
     } else {
       structuredChecks[summaryKey] = {
         ok: raw.status === 'PASS',
@@ -1291,14 +1303,33 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform, framewor
     checks[summaryKey] = structuredChecks[summaryKey];
   }
 
-  const status = complete ? 'pass' : 'fail';
-  const publicUrl = tunnelMatch ? tunnelMatch[1] : null;
-  const failedSummaryKeys = Object.entries(structuredChecks)
-    .filter(([, v]) => !v.ok)
-    .map(([k]) => k);
-  const summary = complete
-    ? 'Deployment complete: nginx serving, DevBridge tunnel active, tunnel URL accessible, fingerprint verified.'
-    : `Deployment check failed: ${failedSummaryKeys.join(', ') || 'unknown checks'} not passing (nextStep: ${nextStepValue}).`;
+  const failedSummaryKeys = Object.keys(structuredChecks).filter((key) => !structuredChecks[key].ok);
+  const failedRawKeys = Object.entries(checks)
+    .filter(([, value]) => value?.status === 'FAIL')
+    .map(([key]) => key);
+  // `status` is authoritative and stricter than VERDICT alone: a truncated or unparseable
+  // report (parseWarning) or any non-passing check must never surface as "pass", even when
+  // VERDICT:COMPLETE was parsed (#887 finalize consumes this field).
+  const status =
+    complete && !parseWarning && failedRawKeys.length === 0 && failedSummaryKeys.length === 0 ? 'pass' : 'fail';
+
+  // publicUrl is only emitted when the URL check actually passed. The check script can print
+  // a tunnel URL for a tunnel bound to a different port, so a URL line alone is not proof.
+  const publicUrl = structuredChecks.url.ok && tunnelMatch ? tunnelMatch[1] : null;
+
+  const failedItems = [...new Set([...missing, ...failedRawKeys])];
+  for (const key of failedSummaryKeys) {
+    const rawKey = SUMMARY_CHECK_MAP[key];
+    if (!failedItems.includes(rawKey)) failedItems.push(`${key} (${structuredChecks[key].detail})`);
+  }
+  const passedItems = Object.entries(structuredChecks)
+    .filter(([, value]) => value.ok)
+    .map(([key, value]) => (value.detail.startsWith('skipped') ? `${key} skipped` : SUMMARY_CHECK_LABELS[key]));
+  const failedItemsText = parseWarning ? 'unparsed check output' : failedItems.join(', ') || 'unknown checks';
+  const summary =
+    status === 'pass'
+      ? `Deployment complete: ${passedItems.join(', ')}.`
+      : `Deployment check failed: ${failedItemsText} (nextStep: ${nextStepValue}).`;
 
   return {
     ok: true,
