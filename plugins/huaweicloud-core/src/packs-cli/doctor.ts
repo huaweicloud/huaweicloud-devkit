@@ -5,6 +5,7 @@
 // `dep status`, and `dep uninstall` use.
 
 import { homedir } from 'node:os';
+import { sep } from 'node:path';
 
 import type { DoctorReporter } from '../doctor-report.ts';
 import {
@@ -113,7 +114,15 @@ export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUn
 // broken); an existing-but-unusable file is WARN.
 function friendlyConfigPath(path: string): string {
   const home = homedir();
-  return home && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+  if (!home) return path;
+  // Doctor output is pinned byte-for-byte by the goldens; render with forward
+  // slashes and a `~` home prefix so the line is identical on Windows too.
+  const posix = (value: string) => value.split(sep).join('/');
+  const homePosix = posix(home).replace(/\/+$/, '');
+  const pathPosix = posix(path);
+  return pathPosix === homePosix || pathPosix.startsWith(`${homePosix}/`)
+    ? `~${pathPosix.slice(homePosix.length)}`
+    : path;
 }
 
 function configStateLine(state: ConfigFileDiagnosis): string {
