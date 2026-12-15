@@ -73,20 +73,36 @@ test('mgr diagnosis catches invalid JSON and loose permissions without reading v
   writeFileSync(loosePath, '{}', { mode: 0o644 });
   chmodSync(loosePath, 0o644);
   const loose = diagnoseSupabaseMgrConfig(looseEnv);
-  assert.equal(loose.ready, false);
-  assert.ok(loose.requestsRegistry.issues.some((issue) => /0600/.test(issue)));
+  if (process.platform === 'win32') {
+    // Windows does not model POSIX permission bits; the diagnosis skips the
+    // 0600 requirement there, so a readable file is reported ready.
+    assert.equal(loose.ready, true);
+    assert.equal(
+      loose.requestsRegistry.issues.some((issue) => /0600/.test(issue)),
+      false,
+    );
+  } else {
+    assert.equal(loose.ready, false);
+    assert.ok(loose.requestsRegistry.issues.some((issue) => /0600/.test(issue)));
+  }
 });
 
-test('mgr diagnosis refuses symbolic links and oversized files', () => {
-  const linkEnv = homeEnv();
-  configDir(linkEnv);
-  const realPath = join(linkEnv.HUAWEICLOUD_HOME!, 'real.json');
-  writeFileSync(realPath, '{}', { mode: 0o600 });
-  symlinkSync(realPath, supabaseMgrRequestsFile(linkEnv).path);
-  const link = diagnoseSupabaseMgrConfig(linkEnv);
-  assert.equal(link.ready, false);
-  assert.ok(link.requestsRegistry.issues.some((issue) => /symbolic link/.test(issue)));
+test(
+  'mgr diagnosis refuses symbolic links',
+  { skip: process.platform === 'win32' ? 'creating file symlinks needs Windows developer mode' : false },
+  () => {
+    const linkEnv = homeEnv();
+    configDir(linkEnv);
+    const realPath = join(linkEnv.HUAWEICLOUD_HOME!, 'real.json');
+    writeFileSync(realPath, '{}', { mode: 0o600 });
+    symlinkSync(realPath, supabaseMgrRequestsFile(linkEnv).path);
+    const link = diagnoseSupabaseMgrConfig(linkEnv);
+    assert.equal(link.ready, false);
+    assert.ok(link.requestsRegistry.issues.some((issue) => /symbolic link/.test(issue)));
+  },
+);
 
+test('mgr diagnosis refuses oversized files', () => {
   const bigEnv = homeEnv();
   configDir(bigEnv);
   const bigPath = supabaseMgrRequestsFile(bigEnv).path;
