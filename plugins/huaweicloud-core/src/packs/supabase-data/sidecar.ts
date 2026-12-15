@@ -9,7 +9,7 @@ import {
   makeProxyRestartHandler,
   type ManagedSidecar,
 } from '../../lib/jsonrpc-child.ts';
-import { huaweiConfigBase } from '../../lib/state-dir.ts';
+import { supabaseDataBindingsFile } from '../../lib/supabase-config-diagnostics.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 
 // Process-scope singleton for the supabase-data MCP sidecar, over the shared
@@ -39,9 +39,11 @@ export function resolveSupabaseDataCommand(env: NodeJS.ProcessEnv = process.env)
   };
 }
 
+// The binding-file path derivation is shared with the read-only diagnosis
+// (lib/supabase-config-diagnostics.ts): one source for the injected value and
+// the reported value.
 export function bindingsFilePath(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_BINDINGS_FILE ?? '').trim();
-  return explicit || join(huaweiConfigBase(env), 'supabase-bindings.json');
+  return supabaseDataBindingsFile(env).path;
 }
 
 interface BindingProfile {
