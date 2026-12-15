@@ -14,5 +14,12 @@ export {
   type ProxyConfigFile,
 } from './proxy-config-io.ts';
 
-// The no_proxy matching policy and the env-var resolution tiers.
-export { shouldBypassProxy, getProxySettings, getProxyUrlForTarget, type ProxySettings } from './proxy-bypass.ts';
+// The no_proxy matching policy, the child-env normalizer, and the env-var
+// resolution tiers.
+export {
+  shouldBypassProxy,
+  getProxySettings,
+  getProxyUrlForTarget,
+  normalizeNoProxy,
+  type ProxySettings,
+} from './proxy-bypass.ts';

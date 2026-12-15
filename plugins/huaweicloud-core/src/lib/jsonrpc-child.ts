@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { lookupOnPath, platformHome } from './dep-resolve.ts';
+import { normalizeNoProxy } from '../proxy/proxy-config.ts';
 import { redactSecrets } from '../safety-policy.ts';
 
 // Shared hand-rolled newline-delimited JSON-RPC 2.0 client for managed-child
@@ -300,6 +301,23 @@ export interface ManagedSidecar {
   stats(): { spawns: number; alive: boolean; lastPid: number | null };
 }
 
+// The environment every managed MCP child receives: the inherited env plus
+// the pack's extra vars, with NO_PROXY/no_proxy normalized once for all
+// children (the Python servers parse the variable themselves; a bracketed
+// IPv6 entry breaks them, and per-pack cleaning would leave the packs that
+// inherit wholesale uncovered). An absent variable stays absent.
+export function managedChildEnv(
+  extra: Record<string, string> = {},
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, ...extra };
+  for (const key of ['NO_PROXY', 'no_proxy'] as const) {
+    const raw = env[key];
+    if (typeof raw === 'string' && raw.trim()) env[key] = normalizeNoProxy(raw);
+  }
+  return env;
+}
+
 export function createManagedSidecar(options: ManagedSidecarOptions): ManagedSidecar {
   const scratch = createScratchCwdBookkeeping(options.prefix);
   const stats = { spawns: 0, lastPid: null as number | null };
@@ -325,7 +343,14 @@ export function createManagedSidecar(options: ManagedSidecarOptions): ManagedSid
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         cwd: scratchCwd,
-        ...(options.childEnv ? { env: { ...process.env, ...options.childEnv() } } : {}),
+        // Every managed child gets the environment through the one
+        // normalizing seam: the Python MCP servers parse NO_PROXY
+        // themselves and reject bracket IPv6 entries (`[::1]` arrives as
+        // host:port and mangles to `Invalid port ':1]'`). Cleaning here —
+        // not per pack — keeps packs that inherit wholesale (open-mcp,
+        // gaussdb) and packs that inject extra env (supabase) on the same
+        // policy.
+        env: managedChildEnv(options.childEnv ? options.childEnv() : {}),
       },
     );
     scratch.onChildClose(child, scratchCwd);
