@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { redactSecrets } from '../safety-policy.ts';
 import { huaweiConfigBase } from './state-dir.ts';
 
 // #1256 D2: the read-only configuration diagnosis the Supabase packs expose
@@ -96,6 +97,25 @@ function diagnoseJsonFile(
   }
   result.valid = result.exists && result.issues.length === 0;
   return result;
+}
+
+// The list faces of both packs expose the diagnosis on every call, including
+// when the underlying tools/list fails. This keeps the failure path and the
+// success shape identical across packs instead of duplicating the try/catch.
+export async function listToolsWithConfigDiagnosis<T, C extends object>(
+  config: C,
+  list: () => Promise<T[]>,
+): Promise<Record<string, unknown>> {
+  try {
+    const tools = await list();
+    return { ok: true, count: tools.length, tools, config };
+  } catch (error) {
+    return {
+      ok: false,
+      error: redactSecrets(error instanceof Error ? error.message : String(error)),
+      config,
+    };
+  }
 }
 
 export interface SupabaseMgrConfigDiagnosis {

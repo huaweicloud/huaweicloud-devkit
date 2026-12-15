@@ -3,8 +3,7 @@ import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
 import { makeProxyRestartHandler, makeProxyCallHandler } from '../../lib/jsonrpc-child.ts';
-import { diagnoseSupabaseMgrConfig } from '../../lib/supabase-config-diagnostics.ts';
-import { redactSecrets } from '../../safety-policy.ts';
+import { diagnoseSupabaseMgrConfig, listToolsWithConfigDiagnosis } from '../../lib/supabase-config-diagnostics.ts';
 import {
   callSupabaseMgrTool,
   listSupabaseMgrTools,
@@ -47,13 +46,7 @@ const handleSupabaseMgrCall = makeProxyCallHandler({
 // variables to decide whether the pack is configured. The diagnosis survives
 // a failed list (missing credentials is exactly when it matters most).
 async function handleSupabaseMgrListTools(): Promise<Record<string, unknown>> {
-  const config = diagnoseSupabaseMgrConfig();
-  try {
-    const tools = await listSupabaseMgrTools();
-    return { ok: true, count: tools.length, tools, config };
-  } catch (error) {
-    return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)), config };
-  }
+  return listToolsWithConfigDiagnosis(diagnoseSupabaseMgrConfig(), listSupabaseMgrTools);
 }
 
 export const SUPABASE_MGR_TOOLS = [

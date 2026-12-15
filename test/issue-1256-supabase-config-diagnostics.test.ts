@@ -110,7 +110,9 @@ test('data diagnosis reports bindings profiles and validity', () => {
     path,
     JSON.stringify({
       default: 'app1',
-      profiles: { app1: { url: 'https://1.2.3.4:8443', anon_key_file: '/tmp/anon', service_role_key_file: '/tmp/srk' } },
+      profiles: {
+        app1: { url: 'https://1.2.3.4:8443', anon_key_file: '/tmp/anon', service_role_key_file: '/tmp/srk' },
+      },
     }),
     { mode: 0o600 },
   );

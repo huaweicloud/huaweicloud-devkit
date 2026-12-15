@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
 import { extractProxiedToolArgs, makeProxyRestartHandler } from '../../lib/jsonrpc-child.ts';
-import { diagnoseSupabaseDataConfig } from '../../lib/supabase-config-diagnostics.ts';
+import { diagnoseSupabaseDataConfig, listToolsWithConfigDiagnosis } from '../../lib/supabase-config-diagnostics.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 import {
   callSupabaseDataTool,
@@ -45,13 +45,7 @@ const dataCallSchema = z.looseObject({
 // The list face doubles as the read-only binding diagnosis (#1256 D2):
 // bindings path/validity and profile names on every call, no shell probing.
 async function handleSupabaseDataListTools(): Promise<Record<string, unknown>> {
-  const config = diagnoseSupabaseDataConfig();
-  try {
-    const tools = await listSupabaseDataTools();
-    return { ok: true, count: tools.length, tools, config };
-  } catch (error) {
-    return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)), config };
-  }
+  return listToolsWithConfigDiagnosis(diagnoseSupabaseDataConfig(), listSupabaseDataTools);
 }
 
 async function handleSupabaseDataCall(args: Record<string, unknown>) {

@@ -133,7 +133,9 @@ function renderSupabaseConfigLines(ctx: DoctorReporter, enabled: ReadonlySet<Pac
     if (mgr.requestsRegistry.exists && !mgr.requestsRegistry.valid) {
       ctx.warn(`supabase-mgr requests registry: ${state}. ${mgr.hint}`);
     } else {
-      ctx.info(`supabase-mgr requests registry: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`);
+      ctx.info(
+        `supabase-mgr requests registry: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`,
+      );
     }
   }
   if (enabled.has('supabase-data')) {
@@ -142,7 +144,9 @@ function renderSupabaseConfigLines(ctx: DoctorReporter, enabled: ReadonlySet<Pac
     if (data.bindings.exists && !data.bindings.valid) {
       ctx.warn(`supabase-data bindings: ${state}. ${data.hint}`);
     } else {
-      ctx.info(`supabase-data bindings: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`);
+      ctx.info(
+        `supabase-data bindings: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`,
+      );
     }
   }
 }
