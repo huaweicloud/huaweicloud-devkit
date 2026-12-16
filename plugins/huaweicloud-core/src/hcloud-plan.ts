@@ -19,6 +19,7 @@ import { createApprovalToken } from './lib/approval-tokens.ts';
 import { foldSecretTokens, SECRET_KEY_TOKEN_RE, secretSegments } from './lib/supplemental-redaction.ts';
 import type { ApprovalMode } from './lib/approval-mode.ts';
 import type { RiskDecision } from './risk-rule-engine.ts';
+import { hcloudParamGuardWarnings } from './lib/hcloud-param-guards.ts';
 import { obsWriteHint } from './hcloud-obs-redact.ts';
 import { applyPreflightFindings, preflightSecurityGroupCheck, type SgFinding } from './hcloud-sg-preflight.ts';
 import { triageUnknownService } from './hcloud-triage.ts';
@@ -333,6 +334,7 @@ export function planHcloudCommand(args: unknown, options: HcloudPlanOptions = {}
     ' ',
   );
   const warnings: Array<string | SgFinding> = planningWarnings(normalizedArgs);
+  warnings.push(...hcloudParamGuardWarnings(normalizedArgs));
   if (stripped !== null) warnings.unshift(leadingBinWarning(stripped));
   const obsHint = obsWriteHint(normalizedArgs);
   if (obsHint) warnings.push(obsHint);
