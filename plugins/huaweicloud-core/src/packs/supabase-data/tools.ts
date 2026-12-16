@@ -2,7 +2,8 @@
 import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
-import { extractProxiedToolArgs, makeProxyListHandler, makeProxyRestartHandler } from '../../lib/jsonrpc-child.ts';
+import { extractProxiedToolArgs, makeProxyRestartHandler } from '../../lib/jsonrpc-child.ts';
+import { diagnoseSupabaseDataConfig, listToolsWithConfigDiagnosis } from '../../lib/supabase-config-diagnostics.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 import {
   callSupabaseDataTool,
@@ -41,6 +42,12 @@ const dataCallSchema = z.looseObject({
     ),
 });
 
+// The list face doubles as the read-only binding diagnosis (#1256 D2):
+// bindings path/validity and profile names on every call, no shell probing.
+async function handleSupabaseDataListTools(): Promise<Record<string, unknown>> {
+  return listToolsWithConfigDiagnosis(diagnoseSupabaseDataConfig(), listSupabaseDataTools);
+}
+
 async function handleSupabaseDataCall(args: Record<string, unknown>) {
   const parsed = extractProxiedToolArgs(args);
   if ('error' in parsed) return { ok: false, error: parsed.error };
@@ -59,9 +66,9 @@ export const SUPABASE_DATA_TOOLS = [
   {
     name: 'huaweicloud_supabase_data_list_tools',
     description:
-      "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
+      "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports. The response also carries a `config` diagnosis (bindings path/validity, profile names) so you never need printenv or shell to decide whether the pack is configured — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
     schema: dataListToolsSchema,
-    handler: makeProxyListHandler(listSupabaseDataTools),
+    handler: handleSupabaseDataListTools,
   },
   {
     name: 'huaweicloud_supabase_data_call',
@@ -91,7 +98,7 @@ export const SUPABASE_DATA_TOOL_SCHEMAS: Readonly<Record<SupabaseDataToolName, L
 };
 
 export const SUPABASE_DATA_TOOL_HANDLERS: Readonly<Record<SupabaseDataToolName, PackToolDefinition['handler']>> = {
-  huaweicloud_supabase_data_list_tools: makeProxyListHandler(listSupabaseDataTools),
+  huaweicloud_supabase_data_list_tools: handleSupabaseDataListTools,
   huaweicloud_supabase_data_call: handleSupabaseDataCall,
   huaweicloud_supabase_data_restart: makeProxyRestartHandler(
     restartSupabaseDataSidecar,

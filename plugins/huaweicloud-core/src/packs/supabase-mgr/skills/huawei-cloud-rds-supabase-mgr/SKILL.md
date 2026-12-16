@@ -253,7 +253,7 @@ tags: [huawei-cloud, rds, supabase, mcp, lifecycle]
 | MCP_NOT_FOUND         | 计划不存在（本地）或云端目标不存在（404）                                                                                            | 计划问题核对 `plan_id`；云端 404 不等于删除成功，回查资源再下结论                                       |
 | MCP_CLI_ERROR         | KooCLI 通道失败（隐私协议未接受/二进制缺失/超时）                                                                                    | 按 hint 核对 hcloud 安装与隐私协议（方法见 mgr 服务端 README「KooCLI 协同」节）                         |
 
-三条总规则：读操作可以改参数重试；写操作结果不明就查任务与本地执行记录、绝不重放；用户说“清理一下”“你看着办”不能当成高风险操作的授权。
+四条总规则：读操作可以改参数重试；写操作结果不明就查任务与本地执行记录、绝不重放；用户说“清理一下”“你看着办”不能当成高风险操作的授权；**配置是否就绪看 `huaweicloud_supabase_mgr_list_tools` 返回的 `config`（请求注册表路径 / 存在性 / 可解析性，计划账本归属）**——路径由 devkit sidecar 注入，**勿用 printenv 或 shell 探测 MCP 子进程配置**，否则会把「已注入的默认路径」误判为「未配置」而阻塞流程。
 
 ## 核心命令（MCP 工具）
 

@@ -1,11 +1,9 @@
-import { join } from 'node:path';
-
 import { readGlobalCredentialsStrict } from '../../auth/credentials.ts';
 import { asCredentialRecord } from '../../lib/credentials.ts';
 import { DEPENDENCIES, uvBootstrapHint } from '../../lib/dependency-model.ts';
 import { resolveDependencyCommand } from '../../lib/dep-resolve.ts';
 import { createProxyPackSidecar, makeProxiedCaller, type ManagedSidecar } from '../../lib/jsonrpc-child.ts';
-import { huaweiConfigBase } from '../../lib/state-dir.ts';
+import { supabaseMgrRequestsFile } from '../../lib/supabase-config-diagnostics.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 
 // Process-scope singleton for the supabase-mgr MCP sidecar, over the shared
@@ -38,11 +36,11 @@ export function resolveSupabaseMgrCommand(env: NodeJS.ProcessEnv = process.env) 
 // The sensitive-requests registry default: the operator may set
 // HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE explicitly; otherwise the
 // devkit config tree's supabase-requests.json (the path the existing
-// rds-supabase-mgr-mcp.ps1 wrapper already uses).
+// rds-supabase-mgr-mcp.ps1 wrapper already uses). The path derivation is
+// shared with the read-only diagnosis (lib/supabase-config-diagnostics.ts)
+// so the injected value and the reported value can never disagree.
 export function resolveMgrRequestsFile(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE ?? '').trim();
-  if (explicit) return explicit;
-  return join(huaweiConfigBase(env), 'supabase-requests.json');
+  return supabaseMgrRequestsFile(env).path;
 }
 
 // Child env, evaluated per spawn: S1 credential propagation + requests-file
