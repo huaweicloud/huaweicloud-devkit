@@ -1,0 +1,41 @@
+
+╔══════════════════════════════════════════════╗
+║     HuaweiCloud DevKit <version> ║
+║     https://github.com/huaweicloud   ║
+╚══════════════════════════════════════════════╝
+
+HuaweiCloud DevKit Doctor
+
+  [PASS] Node.js >= 22.19
+  [PASS] State directory writable (~/.config/huaweicloud)
+  [PASS] MCP server installed
+  [PASS] MCP server can start (OpenCode)
+  [PASS] Runtime deps (undici) installed
+  [PASS] Safety policy installed
+  [PASS] Safety policy integrity (OpenCode)
+  [PASS] Secret vault ready (env custody, 0 secret(s))
+  [PASS] Safety hook runtime (Node)
+  [PASS] MCP configured
+  [PASS] Skills-tree permission seam (allow + edit deny; payload edit deny)
+  [SKIP] ASK approval posture (opencode not verifiably at or above 1.19.0)
+  [PASS] Shell safety gate (evaluate-hook adapter)
+  [PASS] hcloud CLI installed
+    Version: <hcloud-version>
+  [PASS] hcloud credentials configured
+  [PASS] Skills tree (server data; MCP catalog + stdio skillRoot instructions)
+  [INFO] Packs (OpenCode): default surface — DEVKIT_PACKS not set
+  [WARN] gaussdb-mcp not found — npx huaweicloud-devkit dep install gaussdb-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
+  [WARN] supabase-mgr-mcp not found — npx huaweicloud-devkit dep install supabase-mgr-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
+  [WARN] supabase-data-mcp not found — npx huaweicloud-devkit dep install supabase-data-mcp. uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with `<uv-install-command>`, then run: npx huaweicloud-devkit dep install <ids>
+  [INFO] devbridge: sandbox-resident, not probed host-side
+  [INFO] supabase-mgr requests registry: ~/.config/huaweicloud/supabase-requests.json (missing; sidecar default). Paths are injected by the sidecar — do not probe them with printenv.
+  [INFO] supabase-data bindings: ~/.config/huaweicloud/supabase-bindings.json (missing; sidecar default). Paths are injected by the sidecar — do not probe them with printenv.
+
+Results: 15 pass, 3 warn, 0 fail
+
+All checks passed. You can now describe your Huawei Cloud task
+
+╔══════════════════════════════════════════╗
+║  请重启 OpenCode！MCP 工具尚未激活     ║
+║  关闭当前会话 → 重新打开即可             ║
+╚══════════════════════════════════════════╝

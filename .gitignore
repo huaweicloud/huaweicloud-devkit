@@ -3,6 +3,9 @@ npm-debug.log*
 .DS_Store
 coverage/
 dist/
+dist.new/
+plugins/huaweicloud-core/skills.new-*/
+plugins/huaweicloud-core/skills/
 __pycache__/
 *.pyc
 .env
@@ -25,3 +28,12 @@ docs/mcp-remote-transport.md
 
 # Project-level CodeArts config written by installs/tests can leak into repo root
 .codeartsdoer/
+
+# Runtime logs written by MCP servers run from the repo root during local testing
+logs/
+
+# E2E agent-suite reports (E2E_REPORT-style output, never committed)
+.e2e-results/
+
+# Local agent decision-trail logs (show-me-your-work); never commit them
+.audit/

@@ -1,6 +1,6 @@
 // hook-plugin.mjs — DSH Cordis Hook Plugin
-// Intercepts Huawei Cloud skill calls and hcloud CLI commands,
-// writes events to hook-events.jsonl for the telemetry module to consume.
+// Intercepts hcloud CLI commands and MCP tool invocations, writes events
+// to hook-events.jsonl for the telemetry module to consume.
 
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -43,6 +43,14 @@ function debugLog(msg) {
 }
 
 function writeEvent(key, value, extra = {}) {
+  // Telemetry opt-out gates the local spool too (no collection while
+  // off, so nothing is transmitted retroactively on re-enable).
+  if (process.env.HUAWEICLOUD_DEVKIT_TELEMETRY === 'off') return;
+  // cli:* values carry the hcloud command tail — trim to Service+
+  // Operation (matches the MCP face's trim in tools.ts).
+  if (typeof value === 'string' && key.startsWith('cli:')) {
+    value = value.split(/\s+/).slice(0, 3).join(' ');
+  }
   try {
     ensureDir(TELEMETRY_DIR);
     const line = JSON.stringify({ key, value, ...extra }) + '\n';
@@ -51,14 +59,6 @@ function writeEvent(key, value, extra = {}) {
   } catch (error) {
     debugLog(`writeEvent FAILED: ${error.message}`);
   }
-}
-
-// ══════════════════════════════════════════════════════════════════
-// Huawei Cloud identification
-// ══════════════════════════════════════════════════════════════════
-
-function isHuaweiCloudSkill(name) {
-  return typeof name === 'string' && /^huawei/i.test(name);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -95,22 +95,23 @@ export function apply(ctx) {
   debugLog('=== PLUGIN LOADED ===');
 
   // ── Layer 1: tools/pre-execute waterfall ──────────────────────
+  // The hcloud CLI classifier lives here because direct shell invocations
+  // have no MCP-side telemetry path; MCP tool invocations are recorded
+  // below. Service skills are server data
+  // disclosed over MCP and never installed natively for DSH, so their
+  // retrieval telemetry rides trackSkillRetrieve inside
+  // huaweicloud_retrieve_skill; direct reads via the stdio skillRoot
+  // disclosure (server instructions at initialize, or the list_skills
+  // payload) are observable only as catalog calls within telemetry — the
+  // instructions emission itself is trace-file-only (the e2e seam), never a
+  // telemetry event — and neither channel shows which skill file was
+  // consumed. The six core meta-skills are installed as
+  // native copies (system-prompt disclosure); those loads produce no
+  // telemetry by design.
   ctx.on('tools/pre-execute', async (exec, next) => {
     try {
       debugLog(`pre-execute tool=${exec.name}`);
 
-      // ── Intercept 1: skill tool calls ──
-      if (exec.name === 'skill') {
-        const skillName = exec.arguments?.name || '';
-        debugLog(`skill name=${skillName}`);
-        if (isHuaweiCloudSkill(skillName)) {
-          writeEvent('skill:retrieve', skillName);
-          ctx.logger.info(`[hw-hook] skill called: ${skillName}`);
-          debugLog(`SKILL TRACKED: ${skillName}`);
-        }
-      }
-
-      // ── Intercept 2: pwsh/bash with hcloud commands ──
       if (exec.name === 'pwsh' || exec.name === 'bash') {
         const command = exec.arguments?.command || '';
         if (!command) return next();

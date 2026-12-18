@@ -3,6 +3,11 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// The guard-side skill listing (dir-or-symlink with a SKILL.md) — the same
+// predicate the boot guard, doctor, and sync-skills --check use, so this
+// gate cannot accept a tree the server would reject (or vice versa).
+import { listSkillDirs } from '../plugins/huaweicloud-core/src/lib/skill-tree.ts';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
 
@@ -25,7 +30,12 @@ assertExists(join(root, 'integrations', 'opencode', 'opencode.json'));
 
 const manifest = readJson(join(pluginRoot, '.codex-plugin', 'plugin.json'));
 assert.equal(manifest.name, 'huaweicloud-devkit');
-assert.equal(manifest.skills, './skills/');
+// Skills are server data disclosed over MCP; manifests must not declare a
+// native skills surface (same absence discipline as hooks).
+assert.ok(
+  !Object.hasOwn(manifest, 'skills'),
+  'Codex manifest should not declare skills — skills are MCP-disclosed server data',
+);
 assert.equal(manifest.mcpServers, './.mcp.json');
 assert.ok(!Object.hasOwn(manifest, 'hooks'), 'Codex manifest should not include hooks until supported by validator');
 
@@ -65,9 +75,11 @@ if (dshPatch) {
   );
 }
 
-const skills = readdirSync(join(pluginRoot, 'skills')).filter((name) =>
-  existsSync(join(pluginRoot, 'skills', name, 'SKILL.md')),
-);
+// One guided failure when the generated tree is absent, not a raw ENOENT
+// stack from the readdirSync below (from a raw checkout: npm run build).
+const skillsDir = join(pluginRoot, 'skills');
+assert.ok(existsSync(skillsDir), `Missing generated skills tree: ${skillsDir} — run: npm run build`);
+const skills = listSkillDirs(skillsDir);
 assert.ok(skills.length >= 5, 'Expected compact meta-skills');
 
 for (const name of skills) {
@@ -116,14 +128,14 @@ const kooCliVersion = pkg.kooCliVersion;
 assert.match(
   kooCliVersion ?? '',
   /^\d+\.\d+\.\d+$/,
-  'package.json must declare a "kooCliVersion" semver (e.g. "7.2.12")',
+  'package.json must declare a "kooCliVersion" semver (e.g. "7.3.12")',
 );
 
 function walk(dir, acc = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walk(full, acc);
-    else if (/\.(md|mjs|cjs)$/.test(entry.name)) acc.push(full);
+    else if (/\.(md|mjs|cjs|ts)$/.test(entry.name)) acc.push(full);
   }
   return acc;
 }
@@ -139,9 +151,41 @@ for (const file of walk(join(pluginRoot, 'skills')).concat(walk(join(pluginRoot,
       assert.fail(`${file}: download URL pins cli/${m[1]}, expected cli/${kooCliVersion}`);
     }
     assert.doesNotMatch(line, /hwcloudcli\.obs\.cn-north-1/, `${file}: stale hwcloudcli endpoint`);
+    // The one-liner script is the only allowed cli/latest form, and it lives on
+    // the hdn-koocli bucket (S3 review caught a 404 wrong-bucket URL that all
+    // three earlier checks let through). The trigger anchors on URLs that end
+    // in the script so a doc link beside a mere mention is not flagged; the
+    // KOO_CLI_BASE constant is pinned directly because the installer assembles
+    // its URL from it (no literal URL on that line).
+    if (/https?:\/\/\S*hcloud_install\.sh/.test(line)) {
+      assert.match(
+        line,
+        /cn-north-4-hdn-koocli\.obs\.cn-north-4\.myhuaweicloud\.com\/cli\/(latest|\d+\.\d+\.\d+)\/hcloud_install\.sh/,
+        `${file}: hcloud_install.sh URL must use the hdn-koocli bucket`,
+      );
+    }
+    if (/KOO_CLI_BASE\s*=/.test(line) && /https?:\/\//.test(line)) {
+      assert.match(
+        line,
+        /https:\/\/cn-north-4-hdn-koocli\.obs\.cn-north-4\.myhuaweicloud\.com\/cli/,
+        `${file}: KOO_CLI_BASE must point at the hdn-koocli bucket`,
+      );
+    }
   }
 }
 console.log(`Validated KooCLI version pairing: ${kooCliVersion}.`);
+
+// Pack boundary guard (scripts/lib/pack-boundaries.mjs is the single
+// implementation; this is the authoritative CI entry). Per-pack modules may
+// only import their own pack root, src/lib, the core shared whitelist,
+// node:/zod/undici, and type-only edges into core.
+const { checkPackBoundaries } = await import('./lib/pack-boundaries.mjs');
+const boundaries = checkPackBoundaries({ root });
+if (!boundaries.ok) {
+  for (const line of boundaries.lines) console.error(line);
+  process.exit(1);
+}
+console.log(`Validated pack boundaries: ${boundaries.packFiles} pack module(s) checked.`);
 
 const readmePaths = [join(root, 'README.md'), join(root, 'README.zh-CN.md')];
 
