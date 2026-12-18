@@ -444,6 +444,17 @@ test('serviceCatalog: slash-bearing keywords (ak/sk, ci/cd) match via the phrase
   await assertSkillForIntent('ci/cd pipeline for deployment', 'huawei-cloud-deployment-task-management');
 });
 
+test('serviceCatalog matches ASCII service names embedded in a CJK sentence', async () => {
+  // Measured gap (DSH 2.0.1-next.5, #1158 EXP-E05): the token path split on
+  // whitespace/punctuation only, so an ASCII keyword glued to Chinese text
+  // ("查询RDS实例", "查询ECS") never became a token and the intent fell
+  // through to the "Run hcloud --help" fallback even though the keyword table
+  // already carried rds/ecs. Only the match seam was wrong.
+  await assertSkillForIntent('查询RDS实例', 'huawei-rds');
+  await assertSkillForIntent('查询ECS', 'huawei-ecs');
+  await assertSkillForIntent('华北北京四的RDS实例', 'huawei-rds');
+});
+
 async function withFakeHcloudForList(fn: () => Promise<void>): Promise<void> {
   const dir = fixtureDir('tools-list-ops-');
   const script = join(dir, 'fake-hcloud.mjs');
