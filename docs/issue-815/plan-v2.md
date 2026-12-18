@@ -14,7 +14,7 @@ Same defect as the dev-side fix, on the v2 baseline
    `code.filename` (v1.1.9 / v1.1.10 / v1.1.14) and `code.zip_file` (v1.1.10
    second run) — one defect, four spellings, no stable instruction to act on.
 2. **The trigger was planned with the function.** `CreateFunctionTrigger`
-   consumes `func_urn`, which only exists after a *successful* create, so the
+   consumes `func_urn`, which only exists after a _successful_ create, so the
    trigger failed together with the function and nothing said which step owed
    the URN.
 
@@ -23,7 +23,7 @@ Same defect as the dev-side fix, on the v2 baseline
 - `src/packs/huaweicloud-cli/tools.ts` — the FunctionGraph `create` example is
   one complete command over the contract's minimal set
   (`--func_name --package --runtime --handler --memory_size --timeout
-  --code_type --func_code.file --cli-region`); `SERVICE_EXAMPLES` is exported so
+--code_type --func_code.file --cli-region`); `SERVICE_EXAMPLES` is exported so
   the regression test can hold the example to the contract.
 - `src/hcloud-plan.ts`
   - `FUNCTIONGRAPH_CREATE_REQUIRED` / `FUNCTIONGRAPH_CODE_SOURCE` define the
