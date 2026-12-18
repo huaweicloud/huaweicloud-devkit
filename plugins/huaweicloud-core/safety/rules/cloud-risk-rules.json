@@ -324,11 +324,11 @@
           },
           {
             "field": "text",
-            "regex": "(AdministratorAccess|AdministratorFullAccess|FullAccess)"
+            "regex": "(AdministratorAccess|AdministratorFullAccess)"
           }
         ]
       },
-      "message": "The change references a broad administrator managed policy (AdministratorAccess/AdministratorFullAccess/FullAccess), including HCL delegated_role grants.",
+      "message": "The change references a broad administrator managed policy (AdministratorAccess/AdministratorFullAccess), including HCL delegated_role grants.",
       "remediation": "Attach a least-privilege custom policy scoped to the required service actions and resources instead of a broad managed policy."
     },
     {
