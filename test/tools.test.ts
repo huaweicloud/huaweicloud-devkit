@@ -442,32 +442,60 @@ test('serviceCatalog routes 云主机/云硬盘 intents to ECS and exposes EVS (
   // help fallback because the ECS route lacked the 云主机 alias. The EVS
   // block aliases match the v1 line (#1066 D3-A2) so disk-shaped intents
   // land on the same service pair there.
+  //
+  // One intent per NEW alias, each carrying none of the route's pre-existing
+  // aliases: a single group case satisfied by 云服务器 (or by 磁盘/硬盘 for
+  // 云硬盘) guards nothing — probe-proven, deleting 云硬盘/磁盘/硬盘/evs
+  // together left the group assertions green. The one irreducible nesting is
+  // 云硬盘 ⊃ 硬盘: the CJK keywords match by substring, so dropping 云硬盘
+  // alone still routes through 硬盘; the pair is guarded together (delete
+  // both and the 云硬盘 case falls through).
   interface CatalogRouting {
     recommendedSkills: string[];
     recommendedServices: string[];
   }
-  const catalogs: Array<[string, string[]]> = [
-    ['查云主机（华北北京四）', ['ECS']],
-    ['创建一块云硬盘并挂载到云服务器', ['ECS', 'EVS']],
-  ];
-  for (const [intent, expectedServices] of catalogs) {
-    const result = (await callTool('huaweicloud_service_catalog', {
+  const catalogFor = async (intent: string): Promise<CatalogRouting> =>
+    (await callTool('huaweicloud_service_catalog', {
       intent,
       vendorConfirmed: 'test: vendor established by the harness',
     })) as CatalogRouting;
+  const aliases: Array<[alias: string, intent: string]> = [
+    ['云主机', '查云主机（华北北京四）'],
+    ['云硬盘', '创建一块云硬盘并格式化'],
+    ['磁盘', '挂载一块磁盘到机器'],
+    ['硬盘', '买一块硬盘'],
+    // evs rides the TOKEN path (the keyword carries no space/slash/CJK): the
+    // tokenizer splits the intent on whitespace and ,./- only, so the alias
+    // matches exactly when it arrives as a delimited token.
+    ['evs', '查 EVS'],
+  ];
+  for (const [alias, intent] of aliases) {
+    const result = await catalogFor(intent);
     assert.ok(
       result.recommendedSkills.includes('huawei-ecs'),
-      `intent "${intent}" must route to huawei-ecs, got ${JSON.stringify(result.recommendedSkills)}`,
+      `alias "${alias}": intent "${intent}" must route to huawei-ecs, got ${JSON.stringify(result.recommendedSkills)}`,
     );
-    for (const service of expectedServices) {
+    for (const service of ['ECS', 'EVS']) {
       assert.ok(
         result.recommendedServices.includes(service),
-        `intent "${intent}" must expose ${service}, got ${JSON.stringify(result.recommendedServices)}`,
+        `alias "${alias}": intent "${intent}" must expose ${service}, got ${JSON.stringify(result.recommendedServices)}`,
       );
     }
     // A plain query never drags in the deployment fallbacks.
-    assert.ok(!result.recommendedSkills.includes('huawei-sandbox'), `query "${intent}" must not gain the sandbox rec`);
+    assert.ok(
+      !result.recommendedSkills.includes('huawei-sandbox'),
+      `alias "${alias}": query "${intent}" must not gain the sandbox rec`,
+    );
   }
+  // The documented boundary of the pure-token expectation: the glued form
+  // 查EVS is one token, so it does NOT match the evs alias. Pinned so a router
+  // change that starts splitting CJK-adjacent Latin runs updates this line
+  // instead of silently changing the contract the aliases table relies on.
+  const glued = await catalogFor('查EVS');
+  assert.ok(
+    !glued.recommendedSkills.includes('huawei-ecs'),
+    `the glued token 查EVS must stay outside the evs token path, got ${JSON.stringify(glued.recommendedSkills)}`,
+  );
 });
 
 test('serviceCatalog: slash-bearing keywords (ak/sk, ci/cd) match via the phrase path', async () => {
