@@ -911,14 +911,7 @@ test('evaluateArtifacts denies administrator managed policy references (#1066 D4
       'resource "huaweicloud_identity_agency" "a" {\n  name = "deployer"\n  delegated_role {\n    name = "AdministratorFullAccess"\n  }\n}',
     ],
     ['arn + FullAccess', 'arn:aws:iam::aws:policy/AdministratorAccess FullAccess'],
-    [
-      'policy_arn assignment',
-      'resource "x" "y" {\n  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"\n}',
-    ],
-    [
-      'FullAccess role name',
-      'resource "huaweicloud_identity_role_assignment" "r" {\n  role_name = "DMS FullAccess"\n}',
-    ],
+    ['policy_arn assignment', 'resource "x" "y" {\n  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"\n}'],
   ];
   for (const [label, content] of cases) {
     const result = evaluateArtifacts([{ path: 'role.tf', content }]);
@@ -935,6 +928,9 @@ test('evaluateArtifacts does not flag scoped managed policy references (#1066 D4
     'resource "x" "y" {\n  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"\n}',
     'resource "x" "y" {\n  role_name = "ECS ReadOnlyAccess"\n}',
     'resource "huaweicloud_identity_agency" "a" {\n  delegated_role {\n    name = "OBS ReadOnlyAccess"\n  }\n}',
+    // Service-scoped FullAccess policies are the repo's recommended grants for
+    // service skills (SMN/DMS, GaussDB, FunctionGraph) — scoped, not admin.
+    'resource "huaweicloud_identity_role_assignment" "r" {\n  role_name = "DMS FullAccess"\n}',
   ]) {
     const result = evaluateArtifacts([{ path: 'scoped.tf', content }]);
     assert.ok(
