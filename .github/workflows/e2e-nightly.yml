@@ -6,17 +6,17 @@ name: e2e-nightly
 # and latency keep it out of npm test and out of the REQUIRED PR gate; the
 # trigger lanes below are accepted-cost exceptions, not required checks.
 #
-# Lanes (this file must stay byte-identical on main and v2 — the
+# Lanes (this file must stay byte-identical on main and dev — the
 # drift-guard step fails the run on skew once both copies exist; a
 # missing main copy is the bootstrap window: it warns and passes):
 #   - nightly cron: schedule events only fire from the default branch,
-#     so main's registered copy owns the cron and checks out v2 — the
+#     so main's registered copy owns the cron and checks out dev — the
 #     suite's bloodline (main itself carries no test/e2e).
-#   - push to v2: full matrix on every direct push (accepted LLM cost).
-#   - PR into v2, same-repo only: opt-in via the `run-e2e` label; commits
+#   - push to dev: full matrix on every direct push (accepted LLM cost).
+#   - PR into dev, same-repo only: opt-in via the `run-e2e` label; commits
 #     pushed to a labeled PR (synchronize) re-run it automatically. Fork
 #     PRs skip — they cannot see E2E_TEST_MODEL_APIKEY.
-#   - workflow_dispatch: always tests v2 (operator intent = the nightly).
+#   - workflow_dispatch: always tests dev (operator intent = the nightly).
 #
 # The only required repository setting is the secret E2E_TEST_MODEL_APIKEY
 # (a dedicated E2E key, never a personal auth file); provider/model/baseURL
@@ -31,7 +31,7 @@ name: e2e-nightly
 # sites (the e2e matrix step and the real-agents job) — an upgrade is a
 # two-place event within this file.
 #
-# End of life: 'v2' is hardcoded below. When v2 retires (merged and
+# End of life: 'dev' is hardcoded below. When dev retires (merged and
 # deleted), the trunk checkout fails loud — retarget it in the same
 # change that deletes the branch, on BOTH copies.
 
@@ -39,10 +39,10 @@ on:
   schedule:
     - cron: '0 19 * * *' # 03:00 Asia/Shanghai
   push:
-    branches: [v2]
+    branches: [dev]
   pull_request:
     types: [labeled, synchronize]
-    branches: [v2]
+    branches: [dev]
   workflow_dispatch: {}
 
 permissions:
@@ -56,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         # hermes is nightly/dispatch-only (staged rollout, accepted LLM
-        # cost): the push-to-v2 and run-e2e label lanes stay two-legged —
+        # cost): the push-to-dev and run-e2e label lanes stay two-legged —
         # the step-level gates below (matrix context IS allowed at step
         # level) are what excludes it there; the leg's no-cost steps
         # (checkout, toolchain, npm ci, drift guard) still run and the
@@ -103,10 +103,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Trunk lanes (schedule/dispatch) test v2 — the suite's bloodline;
+          # Trunk lanes (schedule/dispatch) test dev — the suite's bloodline;
           # push and PR lanes test the ref that triggered them.
-          ref: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.ref || 'v2' }}
-      - name: Drift guard (main and v2 copies must stay identical)
+          ref: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.ref || 'dev' }}
+      - name: Drift guard (main and dev copies must stay identical)
         run: |
           git fetch --depth=1 origin main
           if ! git cat-file -e 'origin/main:.github/workflows/e2e-nightly.yml' 2>/dev/null; then
@@ -114,7 +114,7 @@ jobs:
             exit 0
           fi
           if ! git diff --quiet origin/main -- .github/workflows/e2e-nightly.yml; then
-            echo "::error::e2e-nightly.yml differs between this ref and main. Workflow changes must land on BOTH branches (main first, then v2): cron/dispatch read main's copy; push/PR read the pushed ref's copy."
+            echo "::error::e2e-nightly.yml differs between this ref and main. Workflow changes must land on BOTH branches (main first, then dev): cron/dispatch read main's copy; push/PR read the pushed ref's copy."
             exit 1
           fi
       - uses: actions/setup-node@v4
@@ -189,7 +189,7 @@ jobs:
           # forensics (ReasoningRawContentDelta without active item,
           # 2026-10-29) — the exact upstream frame is only observable here.
           E2E_CODEX_PROXY_DUMP: ${{ github.workspace }}/.e2e-results/codex-proxy-dump.jsonl
-        # Every lane resolves to a ref that carries the suite (v2 is the
+        # Every lane resolves to a ref that carries the suite (dev is the
         # suite's bloodline; PR merge refs sit on it) — a missing test:e2e
         # here means someone broke it, so fail loud instead of a green
         # no-op. The driver echo grep makes an E2E_AGENT wiring miss fail
@@ -245,9 +245,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Same ref policy as the e2e job: trunk lanes test v2 (the
+          # Same ref policy as the e2e job: trunk lanes test dev (the
           # suite's bloodline), push and PR lanes test the triggering ref.
-          ref: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.ref || 'v2' }}
+          ref: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.ref || 'dev' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24

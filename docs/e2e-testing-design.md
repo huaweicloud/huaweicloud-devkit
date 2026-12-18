@@ -2,8 +2,8 @@
 
 The suite lives in `test/e2e/`, gated by `E2E_ENABLE=1` (`npm run test:e2e`),
 and runs in CI on three lanes as a two-driver matrix (`E2E_AGENT` selects
-the leg, default opencode): nightly on v2, every push to v2, and an opt-in
-`run-e2e` label for same-repo PRs into v2 (never in the required PR gate).
+the leg, default opencode): nightly on dev, every push to dev, and an opt-in
+`run-e2e` label for same-repo PRs into dev (never in the required PR gate).
 It is the mechanism-verification tier of the agent-level test story; the
 real-cloud guidance tier is `test/huaweicloud-agent-toolkit-test/` (see
 Division of labor below).
@@ -389,7 +389,7 @@ reads through the terminal (the PATH shim records them; the vendor
 gate cannot see that face).
 
 CI posture: the hermes leg is nightly/dispatch-only (staged rollout —
-the job-level `if` keeps it off the push-to-v2 and `run-e2e` label
+the job-level `if` keeps it off the push-to-dev and `run-e2e` label
 lanes; `test/structure-adopted.test.ts` pins that gating). The install
 step pins install.sh to the exact spike-validated commit
 (`--commit bf0203a794a0...`, v0.22.5) and prepares the machine-scoped
@@ -539,14 +539,14 @@ run so drift between the two sources is visible, not silent. Each leg's
 run step greps the runner's driver echo so an `E2E_AGENT` wiring miss
 fails loud instead of passing as a green duplicate of the other driver.
 
-The workflow file must stay byte-identical on main and v2, and a drift-guard
+The workflow file must stay byte-identical on main and dev, and a drift-guard
 step inside the run fails loud on skew once both copies exist — a missing
 main copy is the bootstrap window (warn and pass). Land workflow changes
-main first, then v2: main-side landings trigger no automatic lane (the cron
-reads main's copy but fires once a night), while the v2-side push lane runs
+main first, then dev: main-side landings trigger no automatic lane (the cron
+reads main's copy but fires once a night), while the dev-side push lane runs
 immediately and goes green against the already-landed main copy. Schedule
 and dispatch events read main's registered copy (schedule only fires from
-the default branch) and check out v2 — the suite's bloodline — while push
+the default branch) and check out dev — the suite's bloodline — while push
 and pull_request events read the pushed ref's own copy. PR runs are opt-in
 via the `run-e2e` label (same-repo PRs only; fork PRs skip, they cannot see
 the secret), and a labeled PR re-runs on every synchronize. Concurrency is
@@ -559,8 +559,8 @@ so the nightly cron is dormant — schedule fires only from the default
 branch). The first main landing activates the nightly as a two-leg matrix
 (~80 min LLM per night) and arms the strict drift guard. While the window
 is open the guard is lenient, so the safe sequence for THIS landing is:
-merge the v2 PR (carrying code plus the workflow), validate the matrix on
+merge the dev PR (carrying code plus the workflow), validate the matrix on
 the PR ref via the `run-e2e` label, then land the byte-identical workflow
-on main — the cron activates against a v2 that already matches, so no
+on main — the cron activates against a dev that already matches, so no
 skew window exists. The steady-state main-first rule applies once both
 copies exist.
