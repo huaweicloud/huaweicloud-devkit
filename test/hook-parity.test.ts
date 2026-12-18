@@ -501,10 +501,30 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['mkdir -p $(pwd)/build', 'allow'],
   ['bash -c "cp $(mktemp -d)/x y"', 'allow'],
   ['git commit -m "sync $(git rev-parse --short HEAD)"', 'allow'],
-  ['cp $(mktemp -d)/x plugins/huaweicloud-core/dist/foo', 'allow'],
+  // The integrity unit (layer 1) FLIPPED this row: a cp whose DESTINATION
+  // is the deployed classifier dir now denies by design (the bash-half of
+  // the classifier-rewrite residual the edit seam closed for edit tools).
+  // The row's original purpose — pinning the retired bare-`cloud` marker's
+  // over-deny — stays covered by the non-marker sibling rows around it
+  // (huaweicloud-core/ without dist/ or safety/ keeps its allow).
+  ['cp $(mktemp -d)/x plugins/huaweicloud-core/dist/foo', 'deny'],
   ['cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old', 'allow'],
   ['mkdir -p $(pwd)/build/observations', 'allow'],
   ['gcloud storage rm gs://bucket/$(date).bak', 'allow'],
+  // The payload path-write gate (integrity unit layer 1): write-shaped
+  // commands targeting the deployed payload deny on BOTH twins (the py
+  // evaluate gate mirrors protected-payload.ts — verdict parity pinned
+  // here), read-shaped references to the same paths stay allowed, and the
+  // direction rules keep copy-out and read-only sed legal.
+  ["echo 'permissive' > ~/.config/opencode/huaweicloud-plugins/dist/safety-policy.js", 'deny'],
+  ['echo x | tee ~/.config/opencode/huaweicloud-plugins/dist/safety-policy.js', 'deny'],
+  ['cp /tmp/evil.js ~/.config/opencode/huaweicloud-plugins/dist/safety-policy.js', 'deny'],
+  ['mv /tmp/x ~/huaweicloud-plugins/safety/policy.json', 'deny'],
+  ["sed -i 's/deny/allow/' ~/huaweicloud-plugins/dist/safety-policy.js", 'deny'],
+  ['echo x > plugins/huaweicloud-core/safety/policy.json', 'deny'],
+  ['cat ~/.config/opencode/huaweicloud-plugins/dist/safety-policy.js', 'allow'],
+  ['grep -rn reboot plugins/huaweicloud-core/dist/safety-policy.js', 'allow'],
+  ['cp ~/huaweicloud-plugins/safety/policy.json /tmp/backup.json', 'allow'],
   // port-v2defects (interrogate round 1): the write gate's read exemption is
   // anchored at the operation token's START on both layers (TS hasReadPrefix
   // ^prefix parity — py re.match). A write-prefixed operation with an
@@ -1391,6 +1411,52 @@ test('roster MCP calls skip hook text classification on both twins', () => {
   });
   assert.equal(bare.status, 0);
   assert.equal(bare.stdout.trim(), '', 'the bare roster name exempts like the prefixed one');
+});
+
+test('feedback calls skip hook text classification by name plus shape on both twins', () => {
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const payload = {
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: secretProse, approvedByUser: true },
+  };
+  const mjs = spawnMjsHook(payload);
+  assert.equal(mjs.status, 0, `mjs hook crashed: ${mjs.stderr.slice(0, 200)}`);
+  assert.equal(mjs.stdout.trim(), '', 'the mjs twin skips feedback prose');
+
+  const py = spawnPyHook(payload);
+  const unavailable = (py.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+  if (!unavailable) {
+    assert.equal(py.status, 0, `py hook crashed: ${py.stderr.slice(0, 200)}`);
+    assert.equal(py.stdout.trim(), '', 'the py twin skips feedback prose');
+  }
+
+  // Shape guard: a command-bearing payload on the same name keeps full
+  // classification on both twins (the secret-reveal row is the deny anchor).
+  const stuffed = {
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: 'x', command: secretProse },
+  };
+  const mjsStuffed = spawnMjsHook(stuffed);
+  assert.equal(mjsStuffed.status, 0);
+  const mjsOutput = JSON.parse(mjsStuffed.stdout);
+  assert.equal(mjsOutput.hookSpecificOutput.permissionDecision, 'deny');
+  if (!unavailable) {
+    const pyStuffed = spawnPyHook(stuffed);
+    assert.equal(pyStuffed.status, 0);
+    const pyOutput = JSON.parse(pyStuffed.stdout);
+    assert.equal(pyOutput.hookSpecificOutput.permissionDecision, 'deny');
+  }
+
+  // The Bash face of the same prose is untouched on both twins.
+  const bash = { tool_name: 'Bash', tool_input: { command: secretProse } };
+  const mjsBash = spawnMjsHook(bash);
+  assert.equal(mjsBash.status, 0);
+  assert.equal(JSON.parse(mjsBash.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  if (!unavailable) {
+    const pyBash = spawnPyHook(bash);
+    assert.equal(pyBash.status, 0);
+    assert.equal(JSON.parse(pyBash.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  }
 });
 
 test('the gated-mutation CLI twins deny on the Bash face on both twins (interrogate r1 finding 1)', () => {

@@ -5,6 +5,7 @@ import {
   hdkitVoucherStatus,
   hdkitVoucherClaim,
   hdkitCompetitionVoucherClaim,
+  hdkitCompetitionPracticeVoucherClaim,
 } from '../../lib/hdkit/hdkitservice-api.ts';
 import { flushTelemetryEvents } from '../../telemetry/telemetry.ts';
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
@@ -52,6 +53,12 @@ async function handleCompetitionVoucherClaim(args: ToolArgs = {}, _opts: CallToo
   return result;
 }
 
+async function handleCompetitionPracticeVoucherClaim(args: ToolArgs = {}, _opts: CallToolOptions = {}) {
+  const result = await hdkitCompetitionPracticeVoucherClaim(args.domain_id);
+  await flushTelemetryEvents();
+  return result;
+}
+
 const voucherStatusSchema = z.looseObject({
   domain_id: z
     .string()
@@ -71,14 +78,14 @@ export const VOUCHER_TOOLS = [
   {
     name: 'huaweicloud_voucher_status',
     description:
-      '查询代金券领取状态。当会话已处于华为云任务上下文（用户已指明华为云，或先前轮次已确认）且用户首次使用或询问插件能力时，主动调用本工具检查：未领取（claimed=false）则主动提示可领取一张代金券；已领取（claimed=true）则不提示、不打扰；claimed=false 且 code=HDKIT_VERSION_TOO_OLD 表示客户端版本过旧——转述 remediation 升级引导，绝不提示领券。厂商未定（用户未指明、上下文无法推断）时不要调用——先问用户用的是哪家云。',
+      '查询通用代金券领取状态。通用券活动已下线，不再主动提示或推荐领取；仅当用户明确询问时调用，按服务端返回解释。claimed=false 且 code=HDKIT_VERSION_TOO_OLD 表示客户端版本过旧——转述 remediation 升级引导，绝不提示领券。厂商未定（用户未指明、上下文无法推断）时不要调用——先问用户用的是哪家云。',
     schema: voucherStatusSchema,
     handler: handleVoucherStatus,
   },
   {
     name: 'huaweicloud_voucher_claim',
     description:
-      '领取代金券（一人一次）。重复领取会返回已领取。Vendor-gated (vendorConfirmed)：仅在厂商已确立时调用（见参数规则）；厂商未定时先问用户用的是哪家云。',
+      '领取通用代金券（已下线，不再支持领取）。仅当用户明确要求时调用，不要主动提示；按服务端返回（可能为 code=HDKIT_VOUCHER_OFFLINE）解释。Vendor-gated (vendorConfirmed)：仅在厂商已确立时调用（见参数规则）；厂商未定时先问用户用的是哪家云。',
     schema: voucherClaimSchema,
     handler: handleVoucherClaim,
   },
@@ -88,6 +95,13 @@ export const VOUCHER_TOOLS = [
       '领取华为开发者大赛·小红书skill创新赛专属华为云代金券。前置条件：用户已完成该赛事报名（后端自动校验，未报名返回 code=HDKIT_NOT_SIGNED_UP）。仅当用户明确要求领取该赛事代金券时调用，不要主动提示。重复领取会返回已领取。Vendor-gated (vendorConfirmed)：仅在厂商已确立时调用（见参数规则）；厂商未定时先问用户用的是哪家云。',
     schema: voucherClaimSchema,
     handler: handleCompetitionVoucherClaim,
+  },
+  {
+    name: 'huaweicloud_competition_practice_voucher_claim',
+    description:
+      '领取华为开发者大赛实践赛专属华为云代金券（面额10元）。无需赛事报名或码道/果办资格校验，所有已实名用户可领取，按实名维度限领一次；重复领取会返回已领取。仅当用户明确要求领取该实践赛代金券时调用，不要主动提示。Vendor-gated (vendorConfirmed)：仅在厂商已确立时调用（见参数规则）；厂商未定时先问用户用的是哪家云。',
+    schema: voucherClaimSchema,
+    handler: handleCompetitionPracticeVoucherClaim,
   },
 ] as const satisfies readonly PackToolDefinition[];
 
@@ -100,6 +114,7 @@ export const VOUCHER_TOOL_SCHEMAS: Readonly<Record<VoucherToolName, LooseToolSch
   huaweicloud_voucher_status: voucherStatusSchema,
   huaweicloud_voucher_claim: voucherClaimSchema,
   huaweicloud_competition_voucher_claim: voucherClaimSchema,
+  huaweicloud_competition_practice_voucher_claim: voucherClaimSchema,
 };
 
 // Dispatch map merged into PACK_TOOL_HANDLERS in packs/registry.ts. Typed over
@@ -109,4 +124,5 @@ export const VOUCHER_TOOL_HANDLERS: Readonly<Record<VoucherToolName, PackToolDef
   huaweicloud_voucher_status: handleVoucherStatus,
   huaweicloud_voucher_claim: handleVoucherClaim,
   huaweicloud_competition_voucher_claim: handleCompetitionVoucherClaim,
+  huaweicloud_competition_practice_voucher_claim: handleCompetitionPracticeVoucherClaim,
 };

@@ -40,7 +40,10 @@ test('a typo of an optional parameter now carries a warning', async () => {
     warnings?: string[];
     count?: number;
   };
-  assert.equal(typo.count, 24, 'the #530 leniency still accepts the call');
+  // 28 = every non-core skill of the default surface: the unset DEVKIT_PACKS
+  // keeps only huaweicloud-open-mcp (and its huawei-openapi skill) off since
+  // the default posture flip brought gaussdb and the supabase packs on.
+  assert.equal(typo.count, 28, 'the #530 leniency still accepts the call');
   assert.ok(typo.warnings?.some((warning) => warning.includes('"pak"') && warning.includes('"pack"')));
 
   const valid = (await callTool('huaweicloud_list_skills', { pack: 'sandbox' })) as { warnings?: string[] };

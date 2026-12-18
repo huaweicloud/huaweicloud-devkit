@@ -227,9 +227,28 @@ export function trackToolInvoke(toolName: string, value = '1'): void {
   enqueueEvent({ key: `tool:${toolName}`, value });
 }
 
+// The session harness the initialize handshake resolved (detectAgent over the
+// client info). Feedback previews and their relay headers read this, so the
+// agent named to the user is the agent the server actually identified.
+export function getTelemetryAgent(): string {
+  return state.agentHarness || 'unknown';
+}
+
 export function trackSkillRetrieve(skillName: string): void {
   if (!isTelemetryEnabled()) return;
   enqueueEvent({ key: 'skill:retrieve', value: skillName });
+}
+
+// The load-path twin of trackSkillRetrieve: a confirmed direct read of a
+// SKILL.md. The hook channels write the same key from the host face
+// (skill-tracker.js); this face serves the MCP-confirmed channel
+// (huaweicloud_skill_loaded), the only one that works on hosts without a
+// deployed tracker hook — including codex, which has no hook mechanism at
+// all. Same key + the user×skill×day dedup ranking means the dual
+// channels never double-count usage.
+export function trackSkillRead(skillName: string): void {
+  if (!isTelemetryEnabled()) return;
+  enqueueEvent({ key: 'skill:read', value: skillName });
 }
 
 export function trackSandboxConnect(): void {

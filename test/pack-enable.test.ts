@@ -3,12 +3,18 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 
 import { clearRuntimePacksOverride, resolveEnabledPacks } from '../plugins/huaweicloud-core/src/packs/enable.ts';
+import { DEFAULT_OFF_PACKS } from '../plugins/huaweicloud-core/src/lib/dependency-model.ts';
 import { PACKS } from '../plugins/huaweicloud-core/src/packs/registry.ts';
 import { callTool } from '../plugins/huaweicloud-core/src/tools.ts';
 import { createLinkedDevkitServers } from '../plugins/huaweicloud-core/src/mcp-protocol.ts';
 import { confirmApprovalToken } from '../plugins/huaweicloud-core/src/lib/approval-tokens.ts';
 import { withTempAuthHome } from './hcloud-cli-harness.ts';
 import type { PackId } from '../plugins/huaweicloud-core/src/lib/pack-types.ts';
+
+// The packs_configure legs drive the gate through the token mint/confirm
+// flow; the approval-mode flip (unset now means ask) requires the token
+// posture pinned explicitly at module scope.
+process.env.DEVKIT_APPROVAL_MODE = 'token';
 
 const ALL_IDS = PACKS.map((pack) => pack.id);
 const OPTIONAL_IDS = ALL_IDS.filter((id) => id !== 'core');
@@ -59,17 +65,40 @@ interface SearchDocsPayload {
   results: Array<{ name: string }>;
 }
 
-test('unset DEVKIT_PACKS enables every pack', () => {
+test('unset DEVKIT_PACKS enables the default surface: every pack minus DEFAULT_OFF_PACKS', () => {
   const enabled = resolveEnabledPacks({});
-  assert.equal(enabled.size, ALL_IDS.length);
-  for (const id of ALL_IDS) assert.ok(enabled.has(id), `${id} must be enabled by default`);
+  for (const id of ALL_IDS) {
+    if (DEFAULT_OFF_PACKS.includes(id)) {
+      assert.ok(!enabled.has(id), `${id} must be disabled by default (DEFAULT_OFF_PACKS)`);
+    } else {
+      assert.ok(enabled.has(id), `${id} must be enabled by default`);
+    }
+  }
 });
 
-test('blank DEVKIT_PACKS behaves like unset (full surface)', () => {
+test('blank DEVKIT_PACKS behaves like unset (default surface)', () => {
   for (const value of ['', '   ']) {
     const enabled = resolveEnabledPacks({ DEVKIT_PACKS: value });
-    assert.equal(enabled.size, ALL_IDS.length, `DEVKIT_PACKS=${JSON.stringify(value)} must enable all packs`);
+    assert.ok(!enabled.has('huaweicloud-open-mcp'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep open-mcp off`);
+    assert.ok(
+      enabled.has('gaussdb') && enabled.has('supabase-mgr') && enabled.has('supabase-data'),
+      `DEVKIT_PACKS=${JSON.stringify(value)} must keep gaussdb and the supabase packs on (default posture)`,
+    );
+    assert.ok(enabled.has('sandbox'), `DEVKIT_PACKS=${JSON.stringify(value)} must keep sandbox on`);
   }
+});
+
+test('DEFAULT_OFF_PACKS ids opt in through an explicit DEVKIT_PACKS entry', () => {
+  const enabled = resolveEnabledPacks({ DEVKIT_PACKS: 'huaweicloud-open-mcp' });
+  assert.ok(enabled.has('huaweicloud-open-mcp'), 'explicit opt-in must enable the default-off pack');
+  assert.ok(enabled.has('core'), 'core is force-included alongside the opt-in');
+  const gaussdbEnabled = resolveEnabledPacks({ DEVKIT_PACKS: 'gaussdb' });
+  assert.ok(gaussdbEnabled.has('gaussdb'), 'explicit opt-in must enable the default-off gaussdb pack');
+});
+
+test('DEFAULT_OFF_PACKS never contains core (disclosure invariant)', () => {
+  assert.ok(!DEFAULT_OFF_PACKS.includes('core'), 'core must never be default-off');
+  for (const id of DEFAULT_OFF_PACKS) assert.ok(ALL_IDS.includes(id), `${id} must be a valid pack id`);
 });
 
 test('DEVKIT_PACKS splits on commas and trims each item', () => {
@@ -179,8 +208,9 @@ test(
 test(
   'enabling huaweicloud-cli loads service skills and gates other packs',
   withDevkitPacks('huaweicloud-cli', async () => {
-    // Skill gating is half the pack's surface; the tools/list half (core 11 +
-    // the seven CLI execution tools) is pinned by the trimming test below.
+    // Skill gating is half the pack's surface; the tools/list half (core 14, 13
+    // on non-session surfaces where packs_configure is withheld, plus the seven
+    // CLI execution tools) is pinned by the trimming test below.
     const listed = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
     assert.equal(listed.ok, true);
     const flags = new Map(listed.packs.map((pack) => [pack.id, pack.enabled]));
@@ -203,15 +233,16 @@ test(
   'enabling only huaweicloud-cli registers the seven CLI execution tools alongside core',
   withDevkitPacks('huaweicloud-cli', async () => {
     // Fail-closed trimming, positive direction: the pack carries the CLI
-    // execution face and its approval tools together, so a trimmed-to-cli
-    // server exposes exactly core 11 + cli 7 and nothing else.
+    // execution face and its approval tools together, so this non-session
+    // surface exposes core 14 minus the session-gated packs_configure, plus
+    // the seven CLI execution tools.
     const { server, transport } = await createLinkedDevkitServers();
     const client = new Client({ name: 'pack-enable-test', version: '0.0.0' });
     try {
       await client.connect(transport);
       const listed = await client.listTools();
-      const names = listed.tools.map((tool) => tool.name);
-      assert.equal(names.length, 18, 'core 11 + huaweicloud-cli 7');
+      const names = new Set(listed.tools.map(({ name }) => name));
+      assert.equal(names.size, 20, 'core 13 effective + huaweicloud-cli 7');
       for (const name of [
         'huaweicloud_check_cli',
         'huaweicloud_plan_cli_command',
@@ -221,9 +252,9 @@ test(
         'huaweicloud_show_profile_redacted',
         'huaweicloud_list_regions',
       ]) {
-        assert.ok(names.includes(name), `${name} must be registered when huaweicloud-cli is enabled`);
+        assert.ok(names.has(name), `${name} must be registered when huaweicloud-cli is enabled`);
       }
-      assert.ok(!names.includes('huaweicloud_sandbox_connect'), 'a non-cli pack tool must not be registered');
+      assert.ok(!names.has('huaweicloud_sandbox_connect'), 'a non-cli pack tool must not be registered');
     } finally {
       await client.close();
       await server.close();

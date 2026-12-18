@@ -7,7 +7,8 @@
 
 import { codexPluginProbe } from '../codex-probe.ts';
 import { PACK_IDS, type PackId } from '../lib/pack-types.ts';
-import { parseDevkitPacks, requiredDependencies } from '../lib/dependency-model.ts';
+import { DEPENDENCIES, parseDevkitPacks, requiredDependencies, type DependencyId } from '../lib/dependency-model.ts';
+import { resolveDependencyCommand } from '../lib/dep-resolve.ts';
 import { provisionDependencies } from '../dep/provision.ts';
 import { custodyReport } from '../lib/secret-vault/custody.ts';
 import { packStatusReaders } from './slots.ts';
@@ -15,29 +16,28 @@ import { packStatusReaders } from './slots.ts';
 // The effective pack union for provisioning, `dep status`, doctor's
 // pack-dependency section, and the uninstall requirement check: every
 // reader-backed installed target contributes its parsed closure
-// (blank/unset config means the full surface), and codex contributes the
-// full surface only when the devkit plugin is verifiably installed for codex
-// (codexPluginProbe's `codex plugin list --json` signal) — the codex server
-// boots with no DEVKIT_PACKS because the --packs flag has no write path
-// there, so it always needs whatever the full surface needs, but a codex
-// CLI that merely exists on PATH proves nothing about this devkit's
-// footprint and must not widen the union (over-provisioned `--packs core`
-// trims, phantom uninstall refusals). An UNREADABLE plugin list also widens
-// the union (fail-safe, the same direction unknown DEVKIT_PACKS ids widen):
-// a probe failure must never read as "not installed". Unknown ids in a
-// target's DEVKIT_PACKS count as the full surface (fail-safe): skipping the
-// target would under-provision its binaries. packUnionReport is the one
-// derivation and is side-effect free — it returns per-target parse results
-// and the per-target attribution `dep uninstall` names when it refuses, and
-// each caller (provisioning, doctor, dep status, dep uninstall) renders its
-// own flavor of warning.
+// (blank/unset config means the default surface — every pack minus
+// DEFAULT_OFF_PACKS). Codex has no DEVKIT_PACKS write path (the codex CLI
+// owns its MCP config), so its binary needs are fail-safe-widened to the
+// full id set — but only when the devkit plugin is verifiably installed for
+// codex (codexPluginProbe's `codex plugin list --json` signal): a codex CLI
+// that merely exists on PATH proves nothing about this devkit's footprint
+// and must not widen the union (phantom uninstall refusals). An UNREADABLE
+// plugin list widens the union too, and unknown ids in a target's
+// DEVKIT_PACKS widen it the same way (fail-safe: skipping the target would
+// under-provision its binaries — over-provisioning is the safe direction
+// here, and the gateway dep this can drag in is uvx-resident anyway).
+// packUnionReport is the one derivation, side-effect free — per-target
+// parse results and the per-target attribution `dep uninstall` names when
+// it refuses; each caller renders its own warnings.
+//
 export interface PackUnionTargetResult {
   label: string;
   /** The raw DEVKIT_PACKS value the target's config carried (null = absent). */
   raw: string | null;
-  /** Closed under requires with core force-included; blank config means full surface. */
+  /** Closed under requires with core force-included; blank config means the default surface. */
   enabled: ReadonlySet<PackId>;
-  /** Ids not in PACK_IDS; non-empty means the target contributed the full surface. */
+  /** Ids not in PACK_IDS; non-empty means the target fail-safe-widened the union. */
   unknown: readonly string[];
 }
 
@@ -100,8 +100,8 @@ export function renderUnknownPackIds(report: PackUnionReport): void {
 
 // The Codex CLI attribution line shared by doctor and `packs status`: codex
 // has no DEVKIT_PACKS write path (the codex CLI owns its MCP config), so it
-// always contributes the full surface when the plugin is verifiably
-// installed or the probe fails (fail-safe polarity).
+// always contributes the full id set to the dependency union (fail-safe) when
+// the plugin is verifiably installed or the probe fails (fail-safe polarity).
 export function renderCodexPacksLine(contributes: boolean, probeOk: boolean): void {
   if (!contributes) return;
   const why = probeOk
@@ -117,7 +117,7 @@ export function renderCodexPacksLine(contributes: boolean, probeOk: boolean): vo
 // INFO announcement (a new capability, not a fault); a seed missing
 // `secrets` WHILE the vault is initialized is a real mismatch — the user
 // stores secret:// refs but the MCP face is trimmed — and warns with the
-// fix. Unset (full surface) or already-included seeds print nothing, and
+// fix. Unset (default surface) or already-included seeds print nothing, and
 // the vault probe never throws (a failing keychain tier reads as not
 // initialized here — the dedicated vault block in doctor owns failure
 // rendering).
@@ -152,7 +152,25 @@ export function renderSecretsPackNote(report: PackUnionReport, limitLabels?: Rea
 
 // Provision the enabled packs' host binaries right after payload placement.
 // No output at all when nothing is required (empty union, e.g. a
-// DEVKIT_PACKS=core-only install with no codex CLI).
+// DEVKIT_PACKS=core-only install with no codex CLI). The closing note names
+// the managed-child ids that still resolve only through the uvx fallback
+// (or nothing): with the proxy packs default-on, a machine without a
+// persistent install still works — the fallback downloads on first use —
+// but the first call per package pays the download, so the line says so and
+// gives the one-line heal.
+function renderFallbackTierNote(deps: ReadonlySet<DependencyId>): void {
+  const fallbackIds = [...deps].filter((id) => {
+    const spec = DEPENDENCIES[id];
+    if (!spec || spec.kind !== 'managed-child') return false;
+    const resolved = resolveDependencyCommand(spec.resolution);
+    return resolved === null || resolved.tier === 'fallback';
+  });
+  if (fallbackIds.length === 0) return;
+  console.log(
+    `  \x1b[36m[INFO]\x1b[0m Not persistently installed: ${fallbackIds.join(', ')}. Their packs still work — the uvx fallback downloads each package on first use (the first call may take about a minute; a retry lands on the warm cache). One-line install to remove the wait: npx huaweicloud-devkit dep install ${fallbackIds.join(' ')}`,
+  );
+}
+
 export async function provisionPackBinaries(): Promise<void> {
   const report = packUnionReport();
   for (const target of report.targets) {
@@ -168,4 +186,5 @@ export async function provisionPackBinaries(): Promise<void> {
   await provisionDependencies(deps, {
     tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
   });
+  renderFallbackTierNote(deps);
 }

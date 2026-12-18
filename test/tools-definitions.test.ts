@@ -101,12 +101,14 @@ test('TOOL_DEFINITIONS includes all required tools including sandbox', () => {
     'huaweicloud_voucher_status',
     'huaweicloud_voucher_claim',
     'huaweicloud_competition_voucher_claim',
+    'huaweicloud_competition_practice_voucher_claim',
     'huaweicloud_list_packs',
     'huaweicloud_pack_info',
     'huaweicloud_list_skills',
     'huaweicloud_secret_set',
     'huaweicloud_secret_list',
     'huaweicloud_secret_delete',
+    'huaweicloud_submit_feedback',
   ] as const;
   for (const name of required) {
     assert.ok(names.includes(name), `Missing tool: ${name}`);

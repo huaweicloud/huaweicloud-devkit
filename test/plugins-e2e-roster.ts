@@ -16,11 +16,13 @@ export const REQUIRED_TOOLS = [
   'huaweicloud_explain_error',
   'huaweicloud_search_docs',
   'huaweicloud_retrieve_skill',
+  'huaweicloud_skill_loaded',
   'huaweicloud_get_regional_availability',
   'huaweicloud_list_packs',
   'huaweicloud_pack_info',
   'huaweicloud_list_skills',
   'huaweicloud_packs_configure',
+  'huaweicloud_submit_feedback',
 ];
 
 // Optional-pack tools, grouped by pack id (same grouping as
@@ -50,6 +52,7 @@ export const PER_PACK_TOOLS = {
     'huaweicloud_sandbox_credentials',
     'huaweicloud_sandbox_shutdown',
     'huaweicloud_sandbox_expose_tunnel',
+    'huaweicloud_sandbox_expose_poll',
     'huaweicloud_sandbox_renew_tunnel',
     'huaweicloud_sandbox_keepalive_watchdog',
   ],
@@ -62,10 +65,27 @@ export const PER_PACK_TOOLS = {
     'huaweicloud_check_account_type',
   ],
   obs: ['huaweicloud_setup_obs_config', 'huaweicloud_obs_set_website_config', 'huaweicloud_obs_set_cors'],
-  voucher: ['huaweicloud_voucher_status', 'huaweicloud_voucher_claim', 'huaweicloud_competition_voucher_claim'],
+  voucher: [
+    'huaweicloud_voucher_status',
+    'huaweicloud_voucher_claim',
+    'huaweicloud_competition_voucher_claim',
+    'huaweicloud_competition_practice_voucher_claim',
+  ],
   update: ['huaweicloud_check_update', 'huaweicloud_upgrade'],
   discovery: ['huaweicloud_search_marketplace', 'huaweicloud_get_service_icon', 'huaweicloud_detect_framework'],
   'huaweicloud-open-mcp': ['huaweicloud_gateway_list_tools', 'huaweicloud_gateway_call', 'huaweicloud_gateway_restart'],
+  secrets: ['huaweicloud_secret_set', 'huaweicloud_secret_list', 'huaweicloud_secret_delete'],
+  gaussdb: ['huaweicloud_gaussdb_list_tools', 'huaweicloud_gaussdb_call', 'huaweicloud_gaussdb_restart'],
+  'supabase-mgr': [
+    'huaweicloud_supabase_mgr_list_tools',
+    'huaweicloud_supabase_mgr_call',
+    'huaweicloud_supabase_mgr_restart',
+  ],
+  'supabase-data': [
+    'huaweicloud_supabase_data_list_tools',
+    'huaweicloud_supabase_data_call',
+    'huaweicloud_supabase_data_restart',
+  ],
 };
 
 export const targets = [

@@ -19,6 +19,7 @@ import { readJsonRecord, writeMcpSettingsFile } from '../mcp-config-io.ts';
 import {
   applySkillTreePermissionSeam,
   opencodeSeamVersionSupported,
+  payloadEditDenyGlobs,
   removeSkillTreePermissionSeam,
   skillTreePermissionGlobs,
 } from '../lib/opencode-permission-seam.ts';
@@ -114,7 +115,8 @@ export function openCodeSeamGate(): 'on' | 'off' {
 // HUAWEICLOUD_OPENCODE_ASK_RULE is the deterministic override for the
 // installer test suite (e2e strips it — the runner's install relies on
 // the natural probe); unset runs the probe. Polarity:
-//   'off'      — neither half of the posture is written (token mode stays);
+//   'off'      — neither half of the posture is written (the env-unset
+//                ask default governs the server; no client yield rules);
 //                the legacy ask rules are still migrated away.
 //   'v1'/'v2'  — force the rule SHAPE (the deterministic test matrix; the
 //                env halves are identical across shapes).
@@ -135,6 +137,30 @@ export function openCodeAskGate(): OpenCodeAskGate {
   const shape = askRuleShapeFor(probeOpencodeVersion());
   if (shape !== 'unsupported') return shape;
   return forced === 'on' ? 'v2-array' : 'off';
+}
+
+// The safety gate's floor check: permission.hook("evaluate") is a V2
+// surface (G1 measured the event shape, the "shell" action naming, and the
+// deny semantics on 2.2.7; V1 named the action "bash" and had no evaluate
+// hook), so the floor is the 2.0 major. Unparsable or absent stays
+// unsupported — the caller's polarity is skip, never a guess.
+export function opencodeSafetyGateVersionSupported(version: string | null): boolean {
+  if (version === null) return false;
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  return match !== null && Number(match[1]) >= 2;
+}
+
+// The safety gate's version gate, same doctrine as the seam's:
+// HUAWEICLOUD_OPENCODE_SAFETY_GATE=on|off is the deterministic override for
+// the installer test suite (e2e strips it — the runner's install relies on
+// the natural probe); unset runs the probe against the 2.0 floor. A
+// below-floor, absent, or unparsable opencode gets no adapter file and a
+// doctor SKIP, never a FAIL — 1.x has no evaluate hook to register on, and a
+// later update heals the skip by deploying the file.
+export function openCodeSafetyGate(): 'on' | 'off' {
+  const forced = process.env.HUAWEICLOUD_OPENCODE_SAFETY_GATE;
+  if (forced === 'on' || forced === 'off') return forced;
+  return opencodeSafetyGateVersionSupported(probeOpencodeVersion()) ? 'on' : 'off';
 }
 
 // The server half of the ask posture: DEVKIT_APPROVAL_MODE=ask in the mcp
@@ -198,7 +224,7 @@ export function updateOpenCodeConfig(pluginDir: string): void {
   // lib/opencode-permission-seam.ts), so the single write below carries it.
   let permChanged = false;
   if (openCodeSeamGate() === 'on') {
-    const seam = applySkillTreePermissionSeam(config, openCodeSeamGlobs(pluginDir));
+    const seam = applySkillTreePermissionSeam(config, openCodeSeamGlobs(pluginDir), payloadEditDenyGlobs(pluginDir));
     permChanged = seam.changed;
     for (const section of seam.skipped) {
       console.log(
@@ -268,7 +294,9 @@ export function updateOpenCodeConfig(pluginDir: string): void {
     // install wrote are removed value-exact, both shapes independently (a
     // config can carry both). Without this, the doctor's mixed-state WARN
     // could never heal — re-running install would reproduce it forever.
-    // After the removal the user's posture (token mode) is fully mechanical.
+    // After the removal the user's posture is fully mechanical — their own
+    // env value (token, or an explicit ask) owns the gate with no client
+    // rules layered on top.
     const removedV2 = removeAllowPermissionRules(config);
     const removedV1 = removeAllowPermissionRulesV1(config);
     clientRemoved = removedV2 || removedV1;
@@ -291,7 +319,7 @@ export function updateOpenCodeConfig(pluginDir: string): void {
     }
   } else if (!askOn) {
     console.log(
-      '  \x1b[33m[INFO]\x1b[0m opencode not verifiably at or above 1.19.0 — keeping the terminal token approval gate; no client allow rules or DEVKIT_APPROVAL_MODE is written.',
+      '  \x1b[33m[INFO]\x1b[0m opencode not verifiably at or above 1.19.0 — writing neither half of the ASK pair; the server still runs the env-unset ask default (the chat round-trip), and no client allow rules are written.',
     );
   }
   if (rebuilt || entryChanged) {
@@ -340,8 +368,13 @@ export function removeOpenCodeConfig(): void {
   // hand. Globs derive from the stable XDG paths (the plugin dir may
   // already be gone) and the running package's own manifest;
   // value-exact deletion keeps user-modified rules (the ownership contract
-  // lives in lib/opencode-permission-seam.ts).
-  const permCleaned = removeSkillTreePermissionSeam(config, openCodeSeamGlobs(opencodePluginsDir()));
+  // lives in lib/opencode-permission-seam.ts). The edit-only payload
+  // class is removed under the same value-exact rule.
+  const permCleaned = removeSkillTreePermissionSeam(
+    config,
+    openCodeSeamGlobs(opencodePluginsDir()),
+    payloadEditDenyGlobs(opencodePluginsDir()),
+  );
   // The client-rule cleanup also runs unconditionally of the version gate: an
   // uninstall must remove what any past install wrote — the opencode that
   // gated the write may since have been upgraded, downgraded, or removed from

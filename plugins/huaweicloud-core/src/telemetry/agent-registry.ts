@@ -38,6 +38,7 @@ export interface AgentDefinition {
   pathPatterns: string[] | null;
   envVars: string[] | null;
   clientNames?: string[];
+  clientVersion?: string;
   version: AgentVersionConfig | null;
 }
 
@@ -47,6 +48,13 @@ export const AGENTS: AgentDefinition[] = [
     pathPatterns: ['/.codeartsdoer/'],
     envVars: ['CODE_ARTS_HARNESS', 'CODEARTS_PROJECT_DIR'],
     version: { type: 'codearts' },
+  },
+  {
+    id: 'codearts-web',
+    pathPatterns: null,
+    envVars: ['CODEARTS_WEB'],
+    clientNames: ['codearts-web'],
+    version: null,
   },
   {
     id: 'opencode',
@@ -69,6 +77,13 @@ export const AGENTS: AgentDefinition[] = [
     pathPatterns: null,
     envVars: ['CODEX_SESSION_ID', 'CODEX_CLI_VERSION', 'CODEX_SANDBOX', 'CODEX_THREAD_ID'],
     clientNames: ['codex-mcp-client'],
+    version: null,
+  },
+  {
+    id: 'codearts-work-npx',
+    pathPatterns: ['/roaming/codearts/npm-cache/'],
+    envVars: ['AGENT_KERNEL_HOME', 'CODEAGENT_ENV'],
+    clientVersion: '1.8.0',
     version: null,
   },
   {
@@ -192,9 +207,11 @@ export const AGENTS: AgentDefinition[] = [
 
 export interface AgentMatchClientInfo {
   name?: unknown;
+  version?: unknown;
 }
 
 export function matchAgent(agent: AgentDefinition, clientInfo: AgentMatchClientInfo = {}): boolean {
+  if (agent.clientVersion && asText(clientInfo.version || '') !== agent.clientVersion) return false;
   if (agent.pathPatterns && agent.pathPatterns.some((p) => selfPath.includes(p))) return true;
   if (agent.envVars && agent.envVars.some((v) => process.env[v])) return true;
   const name = clientInfo.name;

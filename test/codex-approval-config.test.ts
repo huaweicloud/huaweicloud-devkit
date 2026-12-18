@@ -44,7 +44,6 @@ const CONFIG_PATH = join('plugins', 'huaweicloud-core', '.mcp.json');
 test('the tools block is roster-driven: one approve entry per roster tool', () => {
   const block = codexApprovalToolsBlock();
   assert.deepEqual(Object.keys(block), [...APPROVAL_TOOLS], 'the roster drives the block, in roster order');
-  assert.equal(APPROVAL_TOOLS.length, 17, 'the codex yield covers the full PR-3c roster plus the shutdown port');
   for (const tool of APPROVAL_TOOLS) {
     assert.deepEqual(block[tool], { approval_mode: CODEX_APPROVAL_MODE });
   }
@@ -256,18 +255,17 @@ test('doctor row passes on the healthy payload and names the block count and the
 });
 
 test('doctor row warns on a payload copy that lost the ask env (a stale pre-ask deploy)', () => {
-  // The env half is posture-bearing: without it the devkit runs its default
-  // token mode under codex (the live probe measured the passthrough — a
-  // roster call returned ELICITATION_DECLINED, the headless auto-decline of
-  // the server-raised form). A copy missing it is drift, healable by the
-  // same re-run.
+  // The env half is posture-bearing: the devkit-wide default flipped to
+  // ask, so an env-less copy degrades to the env-unset ask default — but
+  // the drift itself still means the copy no longer matches what this
+  // install writes, and the WARN stays healable by the same re-run.
   const lines = rowOver((home) => {
     seedCachePayload(home, codexApprovalToolsBlock(), null);
   });
   assert.equal(lines.length, 1);
   assert.match(lines[0]!, /WARN/);
   assert.match(lines[0]!, /does not set DEVKIT_APPROVAL_MODE="ask"/);
-  assert.match(lines[0]!, /token mode under codex/);
+  assert.match(lines[0]!, /stale pre-ask payload/);
   assert.match(lines[0]!, /re-run: npx huaweicloud-devkit install --target codex/);
 });
 
@@ -403,6 +401,14 @@ test('cache candidates resolve from CODEX_HOME and stop at files named .mcp.json
 
 // ── The deploy writer and the real doctor ──
 
+// The real doctor's PASS row derives its count from the roster, so the
+// guard derives it too: a pinned literal goes stale on every roster
+// widening (the shutdown port's landing proved it — the reds got "fixed"
+// by bumping 16 to 17, not by asking what the count is a proxy for).
+const REAL_DOCTOR_POSTURE_PASS = new RegExp(
+  `\\[PASS\\] Codex approval posture \\(${APPROVAL_TOOLS.length} per-tool approve blocks \\+ DEVKIT_APPROVAL_MODE="${CODEX_APPROVAL_MODE_ENV}" in the devkit payload\\)`,
+);
+
 test('codex-desktop install writes the tools block and the ask env into its payload .mcp.json', () => {
   const home = fixtureDir('codex-approval-desktop-');
   const cwd = fixtureDir('codex-approval-cwd-');
@@ -479,10 +485,7 @@ test('the real doctor passes the healthy payload and warns on every direction, n
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, 'config.toml'), '# user codex config\n', 'utf8');
   const out = runDoctor(home, env);
-  assert.match(
-    out,
-    /\[PASS\] Codex approval posture \(17 per-tool approve blocks \+ DEVKIT_APPROVAL_MODE="ask" in the devkit payload\)/,
-  );
+  assert.match(out, REAL_DOCTOR_POSTURE_PASS);
 
   // A user override in config.toml: the doctor WARNs the winning value.
   const override = [`[mcp_servers.${APPROVAL_MCP_SERVER}.tools.huaweicloud_upgrade]`, 'approval_mode = "prompt"'].join(
@@ -546,9 +549,6 @@ test('the real doctor: inline-table policy WARNs, header policy WARNs, clean pas
 
   writeFileSync(configToml, '# user codex config\n', 'utf8');
   const cleanOut = runDoctor(home, env);
-  assert.match(
-    cleanOut,
-    /\[PASS\] Codex approval posture \(17 per-tool approve blocks \+ DEVKIT_APPROVAL_MODE="ask" in the devkit payload\)/,
-  );
+  assert.match(cleanOut, REAL_DOCTOR_POSTURE_PASS);
   assert.ok(!/\[WARN\] Codex approval posture/.test(cleanOut));
 });

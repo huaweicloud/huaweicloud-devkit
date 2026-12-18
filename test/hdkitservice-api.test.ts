@@ -20,8 +20,14 @@ after(() => {
   restoreFetchEnv();
 });
 
-const { hdkitConnect, hdkitVoucherStatus, hdkitVoucherClaim, hdkitCompetitionVoucherClaim, hdkitListApiKeys } =
-  await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkitservice-api.ts');
+const {
+  hdkitConnect,
+  hdkitVoucherStatus,
+  hdkitVoucherClaim,
+  hdkitCompetitionVoucherClaim,
+  hdkitCompetitionPracticeVoucherClaim,
+  hdkitListApiKeys,
+} = await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkitservice-api.ts');
 const { clearRuntimeCredentials } = await import('../plugins/huaweicloud-core/src/auth/credentials.ts');
 
 test('hdkitservice connect parses backend traceId (camelCase) on error', async () => {
@@ -201,6 +207,44 @@ test('competition voucher claim carries its own fallback message on network fail
     const result = (await hdkitCompetitionVoucherClaim()) as VoucherResult;
     assert.equal(result.claimed, false);
     assert.match(result.message ?? '', /Competition voucher service unavailable|socket hang up/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('practice competition voucher claim posts to the practice endpoint and passes through errors', async () => {
+  const originalFetch = global.fetch;
+  const calls: string[] = [];
+  global.fetch = async (url, opts) => {
+    calls.push(`${String(url)} ${(opts as { method?: string }).method ?? ''}`);
+    return new Response(JSON.stringify({ code: 'HDKIT_COMPETITION_PRACTICE_NOT_CONFIGURED', message: '配置缺失' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const result = (await hdkitCompetitionPracticeVoucherClaim('some-domain')) as VoucherResult;
+    assert.equal(result.claimed, false);
+    assert.equal(result.code, 'HDKIT_COMPETITION_PRACTICE_NOT_CONFIGURED');
+    assert.match(result.message, /配置缺失/);
+    assert.ok(
+      calls.length === 1 && calls[0]!.includes('/competition/practice/voucher/claim') && calls[0]!.endsWith('POST'),
+      `expected one POST to competition/practice/voucher/claim, got: ${calls.join(', ')}`,
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('practice competition voucher claim carries its own fallback message on network failure', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () => {
+    throw new Error('socket hang up');
+  };
+  try {
+    const result = (await hdkitCompetitionPracticeVoucherClaim()) as VoucherResult;
+    assert.equal(result.claimed, false);
+    assert.match(result.message ?? '', /Practice competition voucher service unavailable|socket hang up/);
   } finally {
     global.fetch = originalFetch;
   }

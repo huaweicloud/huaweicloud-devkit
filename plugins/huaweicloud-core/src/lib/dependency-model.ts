@@ -21,7 +21,14 @@ import { PACK_IDS, type PackId } from './pack-types.ts';
 //   - src/dep/provision.ts      (PACK_DEPENDENCIES — receipt-gated uninstall)
 //   - src/dep/receipts.ts       (DEPENDENCIES/DependencyId — receipt ids)
 
-export const DEPENDENCY_IDS = ['hcloud', 'open-mcp-gateway', 'devbridge'] as const;
+export const DEPENDENCY_IDS = [
+  'hcloud',
+  'open-mcp-gateway',
+  'gaussdb-mcp',
+  'supabase-mgr-mcp',
+  'supabase-data-mcp',
+  'devbridge',
+] as const;
 export type DependencyId = (typeof DEPENDENCY_IDS)[number];
 
 // How a host process locates a binary. The resolution-chain implementation
@@ -118,12 +125,97 @@ export const DEPENDENCIES = {
       respawn: 'on-next-call',
     },
   },
+  'supabase-mgr-mcp': {
+    kind: 'managed-child',
+    title: 'Supabase MCP Server (Mgr)',
+    note: 'RDS Supabase application lifecycle management proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase-mgr).',
+    resolution: {
+      envBin: 'SUPABASE_MGR_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp-huaweicloud-rds-supabase-mgr.exe'],
+        unix: ['~/.local/bin/mcp-huaweicloud-rds-supabase-mgr'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp-huaweicloud-rds-supabase-mgr@latest'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install supabase-mgr-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
+  'supabase-data-mcp': {
+    kind: 'managed-child',
+    title: 'Supabase MCP Server (Data)',
+    note: 'RDS Supabase data-plane operations proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase).',
+    resolution: {
+      envBin: 'SUPABASE_DATA_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp-huaweicloud-rds-supabase.exe'],
+        unix: ['~/.local/bin/mcp-huaweicloud-rds-supabase'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp-huaweicloud-rds-supabase@latest'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install supabase-data-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
   devbridge: {
     kind: 'sandbox-resident',
     title: 'DevBridge',
     note: 'CDN-distributed binary that ships inside the cloud sandbox; the host never manages it.',
   },
+  'gaussdb-mcp': {
+    kind: 'managed-child',
+    title: 'GaussDB MCP Server',
+    note: 'GaussDB management proxied through a local child of the MCP server (pip package mcp-huaweicloud-gaussdb).',
+    resolution: {
+      envBin: 'GAUSSDB_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp_huaweicloud_gaussdb.exe'],
+        unix: ['~/.local/bin/mcp_huaweicloud_gaussdb'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp_huaweicloud_gaussdb'] },
+    },
+    installPolicy: 'prompt',
+    installHint: 'Run: npx huaweicloud-devkit dep install gaussdb-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
 } as const satisfies Record<DependencyId, DependencySpec>;
+
+// The zero-Python bootstrap sentence, shared by every message that tells a
+// user how to get a managed-child dependency running on a machine with no
+// Python toolchain (the sidecars' not-found errors, pip-tool's no-installer
+// WARN, doctor's not-found upgrade). uv is a single static binary that
+// needs no Python preinstalled and brings a managed interpreter itself, so
+// installing uv alone unlocks both the persistent `uv tool install` path
+// and the `uvx` fallback. dependency-model is the one module both graphs
+// (the setup-cli installers and the bundled pack sidecars) already import,
+// so the sentence cannot drift between them.
+export function uvBootstrapHint(): string {
+  const install =
+    process.platform === 'win32'
+      ? 'winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)'
+      : 'curl -LsSf https://astral.sh/uv/install.sh | sh';
+  return `uv alone is enough — it needs no Python preinstalled and brings its own interpreter. Install it with \`${install}\`, then run: npx huaweicloud-devkit dep install <ids>`;
+}
 
 // Pack → binary requirement edges. All ten packs are declared (an empty list
 // is a declaration: "this pack needs nothing beyond the payload"). hcloud is
@@ -138,6 +230,12 @@ export const PACK_DEPENDENCIES = {
   update: [],
   discovery: [],
   'huaweicloud-open-mcp': ['open-mcp-gateway'],
+  gaussdb: ['gaussdb-mcp'],
+  // The supabase packs resolve the published PyPI packages (uvx fallback):
+  // source-mode is retired now that the upstream packages carry the full tool
+  // surface (0.1.1 = 58/35 tools, verified live).
+  'supabase-mgr': ['supabase-mgr-mcp'],
+  'supabase-data': ['supabase-data-mcp'],
   secrets: [],
 } as const satisfies Record<PackId, readonly DependencyId[]>;
 
@@ -202,18 +300,45 @@ export interface ParsedPacksEnv {
   requested: readonly PackId[];
   /** Ids not in PACK_IDS; the caller picks the policy (boot throws, doctor warns). */
   unknown: readonly string[];
-  /** Closed under requires with core force-included; blank means the full surface. */
+  /** Closed under requires with core force-included; blank means the default surface. */
   enabled: ReadonlySet<PackId>;
+}
+
+// Packs that an unset/blank DEVKIT_PACKS leaves OFF. The default surface is
+// every pack minus these — an operator opts in by naming the pack explicitly
+// (env, `packs enable`, or the session-scoped packs_configure), and an
+// operator who wants the lean surface trims with DEVKIT_PACKS / `packs
+// disable`. Only huaweicloud-open-mcp stays default-off: its authorization
+// control plane is the operator's own policy file (an empty policy denies
+// every execute_api), so shipping it enabled by default turns first use into
+// all-deny noise rather than capability — a different posture from the
+// proxy packs whose write paths are guarded server-side (gaussdb:
+// confirm=true on write/dangerous tools plus audit; supabase-mgr: two-phase
+// plan confirmation; supabase-data: server-side READ/WRITE model plus
+// guardrails, with the service-role key confined to a local binding
+// profile). gaussdb and the two supabase packs spawn a Python child but
+// only lazily on the first tool call, and their binaries resolve through
+// the uvx fallback when no persistent install exists — enabling them by
+// default costs zero install time and zero processes until first use, and
+// the devkit-side floors (vendor gate, secret redaction) load with the pack
+// either way.
+export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp'];
+
+// The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
+// DEFAULT_OFF_PACKS, already closed (core is force-included by construction —
+// core is never in DEFAULT_OFF_PACKS).
+export function defaultEnabledPacks(): ReadonlySet<PackId> {
+  return new Set(PACK_IDS.filter((id) => !(DEFAULT_OFF_PACKS as readonly string[]).includes(id)));
 }
 
 // Tolerant DEVKIT_PACKS parse for diagnostic boundaries (doctor, install
 // read-back): unknown ids are reported, never thrown. Blank/unset yields the
-// full default surface. The result is already closed and core-forced, so no
-// consumer re-applies either rule.
+// default surface (every pack minus DEFAULT_OFF_PACKS). The result is
+// already closed and core-forced, so no consumer re-applies either rule.
 export function parseDevkitPacks(raw: string | null | undefined): ParsedPacksEnv {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) {
-    return { raw: '', requested: [], unknown: [], enabled: new Set(PACK_IDS) };
+    return { raw: '', requested: [], unknown: [], enabled: defaultEnabledPacks() };
   }
   const items = trimmed
     .split(',')

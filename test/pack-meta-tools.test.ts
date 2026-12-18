@@ -20,6 +20,9 @@ const PACK_IDS: readonly PackId[] = [
   'discovery',
   'huaweicloud-open-mcp',
   'secrets',
+  'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
 ];
 
 interface ListPacksPayload {
@@ -70,10 +73,10 @@ interface ClientToolResult {
   isError?: boolean;
 }
 
-test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 16 tool names', async () => {
+test('huaweicloud_list_packs returns all 13 packs, sandbox carries exactly 17 tool names', async () => {
   const result = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
   assert.equal(result.ok, true);
-  assert.equal(result.count, 10);
+  assert.equal(result.count, 13);
   assert.deepEqual(
     result.packs.map((pack) => pack.id),
     PACK_IDS,
@@ -81,7 +84,16 @@ test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 16 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    assert.equal(pack.enabled, true);
+    if (pack.id === 'huaweicloud-open-mcp') {
+      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway pack off; an
+      // explicit DEVKIT_PACKS naming it opts in (pack-enable covers that).
+      // gaussdb and the supabase packs are default-on since the default
+      // posture flip — lazy managed children, uvx fallback, zero install
+      // cost until first use.
+      assert.equal(pack.enabled, false);
+    } else {
+      assert.equal(pack.enabled, true);
+    }
     assert.ok(Array.isArray(pack.tools) && pack.tools.length > 0, `${pack.id} must list tools`);
   }
   const cliPack = result.packs.find((pack) => pack.id === 'huaweicloud-cli');
@@ -89,20 +101,20 @@ test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 16 to
   assert.ok(cliPack!.skills.includes('huawei-ecs'));
   const sandbox = result.packs.find((pack) => pack.id === 'sandbox');
   // 15 since the async-exec claim protocol added huaweicloud_sandbox_exec_poll;
-  // 16 since the port-pr6 wave added huaweicloud_sandbox_shutdown.
-  assert.equal(sandbox!.tools.length, 16);
+  // 17 since the async-expose wave added huaweicloud_sandbox_expose_poll (16 after port-pr6 s shutdown).
+  assert.equal(sandbox!.tools.length, 17);
   assert.ok(sandbox!.tools.includes('huaweicloud_sandbox_connect'));
   assert.ok(sandbox!.tools.includes('huaweicloud_sandbox_exec_poll'));
   assert.ok(sandbox!.tools.includes('huaweicloud_sandbox_shutdown'));
 });
 
-test('huaweicloud_pack_info returns the 16 sandbox tools with name, description, and schema', async () => {
+test('huaweicloud_pack_info returns the 17 sandbox tools with name, description, and schema', async () => {
   const result = (await callTool('huaweicloud_pack_info', { pack: 'sandbox' })) as PackInfoPayload;
   assert.equal(result.ok, true);
   assert.equal(result.pack, 'sandbox');
   assert.deepEqual(result.skills, ['huawei-sandbox']);
   assert.equal(result.enabled, true);
-  assert.equal(result.tools.length, 16);
+  assert.equal(result.tools.length, 17);
   for (const entry of result.tools) {
     assert.equal(typeof entry.name, 'string');
     assert.ok(entry.name.startsWith('huaweicloud_sandbox_'));
@@ -351,7 +363,12 @@ test('retrieve_skill rejects traversal-shaped names at the MCP schema boundary',
 test('pack_info schema output matches the tools/list rendering after stripping ignored keys', async () => {
   // The SDK renders tools/list through its draft-7 layer while pack_info uses
   // z.toJSONSchema (2020-12); SCHEMA_DRIFT_IGNORED_KEYS is the only
-  // normalization needed for the two to compare equal.
+  // normalization needed for the two to compare equal. Every registered tool
+  // must be compared, so this test pins the full explicit surface: the
+  // default (unset) surface keeps huaweicloud-open-mcp off and pack_info
+  // would answer its refusal instead of a schema listing.
+  const savedPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = PACK_IDS.join(',');
   const { server, transport } = await createLinkedDevkitServers();
   const client = new Client({ name: 'pack-meta-test', version: '0.0.0' });
   try {
@@ -371,12 +388,16 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 58 registry
-    // tools - 1 = 57, +1 of those being the async-exec claim protocol's
-    // huaweicloud_sandbox_exec_poll and one the port-pr6 shutdown.
-    assert.equal(compared, 57, 'every registered tool must be compared');
+    // filters it from core's listing on non-session surfaces): 71 registry
+    // tools - 1 = 70, including the async-exec claim protocol's exec_poll,
+    // the port-pr6 shutdown, the async-expose expose_poll, the gaussdb
+    // proxy trio, the skill_loaded confirm channel, the feedback submit
+    // tool, and the two supabase proxy trios.
+    assert.equal(compared, 70, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();
+    if (savedPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = savedPacks;
   }
 });

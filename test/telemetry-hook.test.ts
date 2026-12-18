@@ -96,10 +96,12 @@ test('telemetry hook captures hcloud write commands', () => {
 });
 
 // Devkit skills are server data disclosed over MCP: skill-view events carry
-// no devkit signal anymore, so the hook must not classify them at all
-// (retrieval telemetry rides trackSkillRetrieve in huaweicloud_retrieve_skill;
-// direct reads via the stdio skillRoot disclosure are observable only as
-// catalog calls, never as which skill file was consumed).
+// no devkit signal for THIS hook family (Claude/Codex/Cursor PreToolUse),
+// so it must not classify them at all — retrieval telemetry rides
+// trackSkillRetrieve in huaweicloud_retrieve_skill. (The opencode-kernel
+// family's deployed skill-tracker.js DOES classify skill loads since
+// 2026-12-03 — the 'skill:read' channels — see the scoped doctrine note in
+// structure-runtime.test.ts; this hook family keeps the prohibition.)
 test('telemetry hook does not classify skill tool loading', () => {
   for (const name of ['huawei-ecs', 'some-other-skill']) {
     const result = runHookWithTempDir({

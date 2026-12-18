@@ -15,7 +15,17 @@ test('MCP tools/list includes all required core tools with valid schemas', async
     assert.equal(install.status, 0, install.stderr);
 
     const mcpServerPath = join(home, '.config', 'opencode', 'huaweicloud-plugins', 'dist', 'mcp-server.js');
-    const responses = await invokeMcpSequence(mcpServerPath, makeEnv(home, cwd), listTools);
+    // The roster check below must see every registered tool, so the spawned
+    // server gets the full explicit surface: the unset default keeps the
+    // gateway pack (huaweicloud-open-mcp) off, and its three tools would be
+    // absent. makeEnv is hermetic (it strips ambient DEVKIT_PACKS so the
+    // install above stays posture-free), so the pin is applied after it.
+    const fullSurfaceEnv: NodeJS.ProcessEnv = {
+      ...makeEnv(home, cwd),
+      DEVKIT_PACKS:
+        'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
+    };
+    const responses = await invokeMcpSequence(mcpServerPath, fullSurfaceEnv, listTools);
     const tools = responses[1].result.tools;
     const toolNames = tools.map((t) => t.name);
 
@@ -23,16 +33,15 @@ test('MCP tools/list includes all required core tools with valid schemas', async
     for (const required of REQUIRED_TOOLS) {
       assert.ok(toolNames.includes(required), `Missing tool: ${required}`);
     }
-    // Plus every optional-pack tool: tools/list must carry the full 55
-    // (the P2 packs' 53, +1 for the async-exec claim protocol's
-    // huaweicloud_sandbox_exec_poll, +1 for the port-pr6 shutdown).
+    // Plus every optional-pack tool. The roster tables cover the full registry
+    // (71 tools today; packs-registry.test.ts pins the same total).
     const perPackNames = Object.values(PER_PACK_TOOLS).flat();
     for (const name of perPackNames) {
       assert.ok(toolNames.includes(name), `Missing tool: ${name}`);
     }
     assert.equal(
       REQUIRED_TOOLS.length + perPackNames.length,
-      55,
+      71,
       'always-on + per-pack lists must cover the full registry',
     );
     assert.ok(toolNames.length >= 25, `Expected >= 25 tools, got ${toolNames.length}`);
@@ -68,12 +77,12 @@ test('MCP tools/list includes all required core tools with valid schemas', async
 // the opted-in pack registers fully, every other pack is absent). Extracted
 // because the sandbox and open-mcp scenarios are token-identical otherwise.
 
-test('DEVKIT_PACKS=sandbox trims tools/list to core 12 + sandbox 16', async () => {
-  await assertTrimmedToolsList('sandbox', 28, 'core 12 + sandbox 16');
+test('DEVKIT_PACKS=sandbox trims tools/list to core 14 + sandbox 17', async () => {
+  await assertTrimmedToolsList('sandbox', 31, 'core 14 + sandbox 17');
 });
 
-test('DEVKIT_PACKS=huaweicloud-open-mcp trims tools/list to core 12 + gateway 3', async () => {
-  await assertTrimmedToolsList('huaweicloud-open-mcp', 15, 'core 12 + gateway 3');
+test('DEVKIT_PACKS=huaweicloud-open-mcp trims tools/list to core 14 + gateway 3', async () => {
+  await assertTrimmedToolsList('huaweicloud-open-mcp', 17, 'core 14 + gateway 3');
 });
 
 for (const target of targets) {

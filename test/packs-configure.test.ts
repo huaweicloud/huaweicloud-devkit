@@ -13,6 +13,11 @@ import { confirmApprovalToken } from '../plugins/huaweicloud-core/src/lib/approv
 import { withTempAuthHome } from './hcloud-cli-harness.ts';
 import type { PackId } from '../plugins/huaweicloud-core/src/lib/pack-types.ts';
 
+// The packs_configure legs drive the gate through the token mint/confirm
+// flow; the approval-mode flip (unset now means ask) requires the token
+// posture pinned explicitly at module scope.
+process.env.DEVKIT_APPROVAL_MODE = 'token';
+
 // node --test runs each file in its own process, so env mutation cannot leak
 // into the other suites; the try/finally still keeps this file's later tests
 // honest when one fails mid-flight, and drops the session override both
@@ -190,7 +195,7 @@ test(
 );
 
 test(
-  'enable with the full default surface is a noop and keeps env unset',
+  'enable of a default-on pack is a noop and keeps env unset',
   withEnv(undefined, () =>
     withClient({ runtimePacks: true }, async (client) => {
       const result = await configureJson(client, { enable: ['obs'] });
@@ -217,11 +222,18 @@ test(
           'discovery',
           'huaweicloud-open-mcp',
           'secrets',
+          'gaussdb',
+          'supabase-mgr',
+          'supabase-data',
         ],
       });
       assert.equal(result.ok, true);
       assert.equal(result.changed, true);
-      assert.equal(result.override, 'core', 'disabling every optional pack lands on the core floor');
+      assert.equal(
+        result.override,
+        'core',
+        'disabling every optional pack lands on the core floor (the disable list covers the now-default-on proxy packs too)',
+      );
       assert.deepEqual(result.effectivePacks, ['core']);
       assert.equal(resolveEnabledPacks().size, 1);
     }),

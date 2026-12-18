@@ -121,26 +121,36 @@ test('packs status mirrors doctor for a fresh install', () => {
     assert.equal(runCli(home, ['install', '--target', 'opencode']).status, 0);
     const res = runCli(home, ['packs', 'status']);
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /Packs \(OpenCode\): all — DEVKIT_PACKS not set/);
+    assert.match(res.stdout, /Packs \(OpenCode\): default surface — DEVKIT_PACKS not set/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('enable on an unset config is a noop (the full surface already includes every pack)', () => {
+test('enable on an unset config: default-on pack is a noop, DEFAULT_OFF pack opts in', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-unset-'));
   try {
     assert.equal(runCli(home, ['install', '--target', 'opencode']).status, 0);
-    const res = runCli(home, ['packs', 'enable', 'sandbox']);
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(readPacks(home), undefined, 'no key may be written by an enable on the full surface');
-    assert.match(res.stdout, /Packs \(OpenCode\): already the full surface/);
+    const noop = runCli(home, ['packs', 'enable', 'sandbox']);
+    assert.equal(noop.status, 0, noop.stderr);
+    assert.equal(readPacks(home), undefined, 'a default-on enable writes nothing');
+    assert.match(noop.stdout, /Packs \(OpenCode\): sandbox is already enabled/);
+    const optIn = runCli(home, ['packs', 'enable', 'huaweicloud-open-mcp']);
+    assert.equal(optIn.status, 0, optIn.stderr);
+    assert.equal(
+      readPacks(home),
+      // The stored surface is the full explicit list: the enable store
+      // derives from PACK_IDS, not the current default surface, so a stored
+      // value never silently shrinks when DEFAULT_OFF_PACKS changes later.
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
+      'a DEFAULT_OFF pack enable stores the full explicit surface (never collapses to unset)',
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('disable from an unset config writes the complement (all minus the ids)', () => {
+test('disable from an unset config writes the default surface minus the ids', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-comp-'));
   try {
     assert.equal(runCli(home, ['install', '--target', 'opencode']).status, 0);
@@ -148,7 +158,8 @@ test('disable from an unset config writes the complement (all minus the ids)', (
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       readPacks(home),
-      'core,huaweicloud-cli,sandbox,auth,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      'core,huaweicloud-cli,sandbox,auth,voucher,update,discovery,secrets,gaussdb,supabase-mgr,supabase-data',
+      'the base is the default surface minus obs (no huaweicloud-open-mcp) — disable stores the explicit list',
     );
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -183,14 +194,21 @@ test('enable/disable/all lifecycle on the stored seed', () => {
 
     res = runCli(home, ['packs', 'all']);
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(readPacks(home), undefined, 'all removes the key');
-    assert.match(runCli(home, ['packs', 'status']).stdout, /Packs \(OpenCode\): all — DEVKIT_PACKS not set/);
+    assert.equal(
+      readPacks(home),
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
+      'all writes the full explicit list (unset would mean the default surface)',
+    );
+    assert.match(
+      runCli(home, ['packs', 'status']).stdout,
+      /Packs \(OpenCode\): core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp, secrets, gaussdb, supabase-mgr, supabase-data/,
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('enable that covers the full surface removes the key', () => {
+test('enable that covers every default-on pack plus one DEFAULT_OFF stores the explicit list (never collapses to unset)', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-cover-'));
   try {
     assert.equal(runCli(home, ['install', '--target', 'opencode', '--packs', 'core']).status, 0);
@@ -200,8 +218,17 @@ test('enable that covers the full surface removes the key', () => {
       'huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
     ]);
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(readPacks(home), undefined, 'a seed covering every pack is stored as the unset full surface');
-    assert.match(res.stdout, /Packs \(OpenCode\): DEVKIT_PACKS "core" → all \(key removed\)/);
+    assert.equal(
+      readPacks(home),
+      // Set over a set seed: the base is the stored seed verbatim (the
+      // seed 'core' plus the enable list), never the default surface —
+      // collapsing to unset would flip the explicit huaweicloud-open-mcp
+      // opt-in back off. Packs outside the seed stay out (set math, not
+      // posture expansion).
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets',
+      'collapsing to unset would flip the explicit huaweicloud-open-mcp opt-in back off',
+    );
+    assert.match(res.stdout, /Packs \(OpenCode\): DEVKIT_PACKS "core" → "core,huaweicloud-cli/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -236,15 +263,18 @@ test('enable refuses a stored value with unknown ids and writes nothing', () => 
   }
 });
 
-test('packs all clears even a value with unknown ids (the fix hint points here)', () => {
+test('packs all rewrites even a value with unknown ids (the fix hint points here)', () => {
   const home = mkdtempSync(join(tmpdir(), 'devkit-packs-clear-'));
   try {
     assert.equal(runCli(home, ['install', '--target', 'opencode']).status, 0);
     seedUserPacks(home, 'bogus,core');
     const res = runCli(home, ['packs', 'all']);
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(readPacks(home), undefined);
-    assert.match(runCli(home, ['packs', 'status']).stdout, /Packs \(OpenCode\): all — DEVKIT_PACKS not set/);
+    assert.equal(
+      readPacks(home),
+      'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
+      'all overwrites the unreadable value with the full explicit list (never removes the key)',
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -369,7 +399,11 @@ test('hermes: the managed block carries, floors, and drops the DEVKIT_PACKS line
     res = runCli(home, ['packs', 'all']);
     assert.equal(res.status, 0, res.stderr);
     cfg = readFileSync(cfgPath, 'utf8');
-    assert.doesNotMatch(cfg, /DEVKIT_PACKS/);
+    assert.match(
+      cfg,
+      /DEVKIT_PACKS: "core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data"/,
+      'all carries the full explicit list — the line stays (unset would mean the default surface)',
+    );
     assert.match(cfg, /, "--user-flag"\]/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -392,7 +426,11 @@ test('dsh: the managed patch block carries and drops DEVKIT_PACKS', () => {
     res = runCli(home, ['packs', 'all']);
     assert.equal(res.status, 0, res.stderr);
     patch = readFileSync(patchPath, 'utf8');
-    assert.doesNotMatch(patch, /DEVKIT_PACKS/);
+    assert.match(
+      patch,
+      /DEVKIT_PACKS: 'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data'/,
+      'all carries the full explicit list — the line stays (unset would mean the default surface)',
+    );
     assert.match(patch, /# HuaweiCloud DevKit DSH integration start/, 'the managed block itself survives');
   } finally {
     rmSync(home, { recursive: true, force: true });

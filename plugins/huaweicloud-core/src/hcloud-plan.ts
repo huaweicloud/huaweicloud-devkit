@@ -6,12 +6,12 @@
 // src/lib/approval-tokens.ts.
 //
 // The plan's approval posture is mode-dependent (HcloudPlanOptions.
-// approvalMode): 'ask' (DEVKIT_APPROVAL_MODE=ask) plans for the SERVER-run
+// approvalMode): 'ask' (the default) plans for the SERVER-run
 // confirmation — the approval gate raises an elicitation form, or the T3
 // chat round-trip on a client that cannot render one — so no token is
 // minted and userConfirmation carries the ask note instead of a terminal
-// approve line; 'token' (the default) keeps the mint + approve line
-// contract above.
+// approve line; 'token' (opt-in, and forced on the remote transport)
+// keeps the mint + approve line contract above.
 
 import { classifyHcloudArgs, redactSecrets, stripExecutable, type ClassifyOptions } from './safety-policy.ts';
 import { isHcloudToken } from './safety/tokens.ts';
@@ -19,6 +19,7 @@ import { createApprovalToken } from './lib/approval-tokens.ts';
 import { foldSecretTokens, SECRET_KEY_TOKEN_RE, secretSegments } from './lib/supplemental-redaction.ts';
 import type { ApprovalMode } from './lib/approval-mode.ts';
 import type { RiskDecision } from './risk-rule-engine.ts';
+import { hcloudParamGuardWarnings } from './lib/hcloud-param-guards.ts';
 import { obsWriteHint } from './hcloud-obs-redact.ts';
 import { applyPreflightFindings, preflightSecurityGroupCheck, type SgFinding } from './hcloud-sg-preflight.ts';
 import { triageUnknownService } from './hcloud-triage.ts';
@@ -133,6 +134,10 @@ function planningWarnings(args: string[]): string[] {
 
 const REQUIRED_PARAMS: Record<string, string[]> = {
   'ECS CreateServers': ['server.flavorRef', 'server.imageRef', 'server.nics.1.subnet_id'],
+  // KooCLI rejects a CreatePostPaidServers call that omits server.vpcid
+  // with "The following parameters are required: server.vpcid" (live
+  // evidence 2026-11-27), so the plan warns before the child ever runs.
+  'ECS CreatePostPaidServers': ['server.flavorRef', 'server.imageRef', 'server.nics.1.subnet_id', 'server.vpcid'],
   'VPC CreateVpc': ['vpc.cidr'],
   'VPC CreateSubnet': ['subnet.vpc_id', 'subnet.cidr'],
   'VPC CreateSecurityGroupRule': [
@@ -152,6 +157,8 @@ const PARAM_VALUE_HINTS: Record<string, string> = {
   'server.flavorRef': 'Run `hcloud ECS ListFlavors --cli-region=<r>` to find valid flavors',
   'server.imageRef': 'Run `hcloud IMS ListImages --cli-region=<r> --__imagetype=gold` to find image IDs',
   'server.nics.1.subnet_id': 'Run `hcloud VPC ListSubnets --cli-region=<r>` to find subnet IDs',
+  'server.vpcid':
+    'Run `hcloud VPC ListVpcs --cli-region=<r>` to find VPC IDs (KooCLI rejects CreatePostPaidServers without it)',
   'subnet.vpc_id': 'Run `hcloud VPC ListVpcs --cli-region=<r>` to find VPC IDs',
   func_name: 'Function name must be unique within project',
   runtime: 'Run `hcloud FunctionGraph ListRuntimes` to see available runtimes',
@@ -327,6 +334,7 @@ export function planHcloudCommand(args: unknown, options: HcloudPlanOptions = {}
     ' ',
   );
   const warnings: Array<string | SgFinding> = planningWarnings(normalizedArgs);
+  warnings.push(...hcloudParamGuardWarnings(normalizedArgs));
   if (stripped !== null) warnings.unshift(leadingBinWarning(stripped));
   const obsHint = obsWriteHint(normalizedArgs);
   if (obsHint) warnings.push(obsHint);
@@ -408,6 +416,11 @@ export function planHcloudCommand(args: unknown, options: HcloudPlanOptions = {}
             ...(approvalToken !== undefined ? { command: `npx huaweicloud-devkit approve ${approvalToken}` } : {}),
           }
       : { needed: false },
-    safeToRun: effectiveClassification.decision === 'allow',
+    // "Safe to run NOW": a caller-supplied allowWrites:true only unlocks the
+    // classification — the strict view still demands the user's confirmation
+    // (the approval token/form), so a plan showing decision:"allow" must not
+    // also read as runnable while userConfirmation.needed is true (AX D-02
+    // display-layer alignment).
+    safeToRun: effectiveClassification.decision === 'allow' && !needsConfirmation,
   };
 }

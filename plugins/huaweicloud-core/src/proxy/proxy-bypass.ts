@@ -88,3 +88,30 @@ export function getProxyUrlForTarget(targetUrl?: string | URL): string | null {
   if (!settings) return null;
   return settings.proxyUrl || null;
 }
+
+// Bracket-stripped IPv6 literal: `[::1]` and `[::1]:8080` lose the brackets
+// (`::1`, `::1:8080`). Python's httpx parses a bracketed entry as host:port
+// and mangles it (`Invalid port ':1]'`), while the bare literal and its
+// trailing port read correctly. A malformed bracket entry is dropped — it
+// could only ever mis-parse downstream.
+function stripIpv6Brackets(entry: string): string | null {
+  if (!entry.startsWith('[')) return entry;
+  const close = entry.indexOf(']');
+  if (close <= 1) return null;
+  return entry.slice(1, close) + entry.slice(close + 1);
+}
+
+// One canonical NO_PROXY spelling for child processes. Accepts the comma AND
+// space separated forms operators write, strips bracket IPv6 literals (IPv6
+// child MCP servers such as the Supabase ones parse the env themselves), and
+// de-duplicates while keeping order. Empty input stays empty.
+export function normalizeNoProxy(value: string): string {
+  const entries: string[] = [];
+  for (const raw of String(value ?? '').split(/[, ]/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const normalized = stripIpv6Brackets(trimmed);
+    if (normalized && !entries.includes(normalized)) entries.push(normalized);
+  }
+  return entries.join(',');
+}

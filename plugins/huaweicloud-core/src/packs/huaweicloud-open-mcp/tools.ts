@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { asText } from '../../lib/as-text.ts';
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
+import { extractProxiedToolArgs } from '../../lib/jsonrpc-child.ts';
 import { redactSecrets } from '../../safety-policy.ts';
 import { classify, GATEWAY_TOOL_VOCABULARY, resolveApprovalMode } from './approval.ts';
 import { callOpenMcpTool, listGatewayTools, openMcpSidecar, restartOpenMcpSidecar } from './sidecar.ts';
@@ -77,20 +77,9 @@ async function handleGatewayListTools() {
 }
 
 async function handleGatewayCall(args: Record<string, unknown>) {
-  const tool = asText(args.tool || '').trim();
-  const rawToolArgs = args.toolArgs;
-  if (!tool) return { ok: false, error: 'tool is required' };
-  // Explicit, not silent coercion: the MCP boundary already rejects these
-  // shapes, but direct callTool callers would otherwise forward a call
-  // built on an empty plan while believing they sent arguments.
-  if (
-    rawToolArgs !== undefined &&
-    (rawToolArgs === null || typeof rawToolArgs !== 'object' || Array.isArray(rawToolArgs))
-  ) {
-    const shape = Array.isArray(rawToolArgs) ? 'an array' : `a ${typeof rawToolArgs}`;
-    return { ok: false, error: `toolArgs must be an object when provided (got ${shape})` };
-  }
-  const toolArgs = (rawToolArgs ?? {}) as Record<string, unknown>;
+  const parsed = extractProxiedToolArgs(args);
+  if ('error' in parsed) return { ok: false, error: parsed.error };
+  const { tool, toolArgs } = parsed;
 
   try {
     resolveApprovalMode();

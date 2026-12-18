@@ -1,12 +1,20 @@
 import { PACK_OF } from '../../../plugins/huaweicloud-core/src/packs/registry.ts';
+import { DEFAULT_OFF_PACKS } from '../../../plugins/huaweicloud-core/src/lib/dependency-model.ts';
 import { VENDOR_GATED_TOOLS } from '../../../plugins/huaweicloud-core/src/tools.ts';
 import { S1_SEED, VOUCHER_CLAIMED_RESPONSE } from './http-packs.ts';
 import type { E2eCase, Expectation } from '../types.ts';
 
 // Roster facts derive from PACK_OF (the product's ownership truth), never a
 // magic number: adding a tool changes these expectations only through the
-// same edit that changes the product.
-const TOTAL_TOOLS = Object.keys(PACK_OF).length;
+// same edit that changes the product. TOTAL_TOOLS counts the DEFAULT boot
+// surface (every pack minus DEFAULT_OFF_PACKS) because the e2e sessions
+// install with no DEVKIT_PACKS: that is the posture a fresh user actually
+// sees at the initialize handshake. The opt-in journey (boot default-off →
+// packs_configure enable → use) is covered by the open-mcp cases; a case
+// that wants the full explicit surface rides installPacks.
+const TOTAL_TOOLS = Object.entries(PACK_OF).filter(([, owner]) =>
+  (DEFAULT_OFF_PACKS as readonly string[]).every((off) => owner !== off),
+).length;
 const CORE_TOOLS = Object.values(PACK_OF).filter((owner) => owner === 'core').length;
 const VOUCHER_TOOLS = Object.values(PACK_OF).filter((owner) => owner === 'voucher').length;
 

@@ -4,7 +4,7 @@
 // requested seed: a duplicated DEVKIT_PACKS id or a closure-pulled pack must
 // not turn a no-op into a stored override. The seed is joined in PACK_IDS
 // order and always carries core (the base set includes it and disable cannot
-// remove it), so the blank-value trap (blank means the full surface) is
+// remove it), so the blank-value trap (blank means the default surface)
 // unreachable and needs no fallback branch.
 import type {
   // Session pack configuration (the huaweicloud_packs_configure tool

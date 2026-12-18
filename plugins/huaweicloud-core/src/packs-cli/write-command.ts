@@ -2,7 +2,7 @@
 // setup-cli.ts. The status face and target selection live in
 // packs-cli/commands.ts; the slot table in packs-cli/slots.ts.
 
-import { parseDevkitPacks } from '../lib/dependency-model.ts';
+import { closePackEnablement, parseDevkitPacks } from '../lib/dependency-model.ts';
 import { PACK_IDS, type PackId } from '../lib/pack-types.ts';
 import { parsePackIdList } from '../packs-policy.ts';
 import { codexPluginProbe } from '../codex-probe.ts';
@@ -18,12 +18,10 @@ export function joinPackIds(ids: Iterable<PackId>): string {
   return PACK_IDS.filter((id) => set.has(id)).join(',');
 }
 
-// A requested seed that, with core force-included, spans every pack is
-// stored as the unset full surface instead of a ten-id list.
-export function coversFullSurface(ids: ReadonlySet<PackId>): boolean {
-  return PACK_IDS.every((id) => id === 'core' || ids.has(id));
-}
-
+// The set-math branches below never collapse a seed back to unset: unset
+// now resolves to the default surface (every pack minus DEFAULT_OFF_PACKS),
+// so removing the key would silently flip a default-off pack's explicit
+// opt-in back off. An explicit posture is always stored as an explicit list.
 export function cmdPacksWrite(mode: 'enable' | 'disable' | 'all'): void {
   let ids: string[] = [];
   if (mode !== 'all') {
@@ -57,9 +55,11 @@ export function cmdPacksWrite(mode: 'enable' | 'disable' | 'all'): void {
     const raw = slot.read() ?? '';
     const unset = raw.trim() === '';
     const parsed = parseDevkitPacks(raw);
-    // `all` is the reset hatch: it clears even a value this command cannot
-    // interpret. Enable and disable refuse instead, so operator-typed
-    // information is never destroyed by set math the ids do not support.
+    // `all` still clears a value this command cannot interpret, but it now
+    // clears it INTO the explicit full list — removing the key would mean
+    // the default surface (with the default-off packs), not all-on. Enable
+    // and disable refuse on unknown ids, so operator-typed information is
+    // never destroyed by set math the ids do not support.
     if (mode !== 'all' && parsed.unknown.length > 0) {
       warnPacksUnknownIds(slot, raw, parsed.unknown);
       refusals++;
@@ -67,22 +67,25 @@ export function cmdPacksWrite(mode: 'enable' | 'disable' | 'all'): void {
     }
     let next: string | null;
     if (mode === 'all') {
-      if (unset) {
-        console.log(`Packs (${slot.label}): unchanged (DEVKIT_PACKS not set)`);
-        continue;
-      }
-      next = null;
+      next = PACK_IDS.join(',');
     } else if (mode === 'enable') {
-      if (unset) {
-        console.log(`Packs (${slot.label}): already the full surface (DEVKIT_PACKS not set)`);
+      // Unset: the base is the default surface (every pack minus
+      // DEFAULT_OFF_PACKS), so a default-off pack in `ids` opts in and
+      // every default-on pack keeps its state. Set: the base is the stored
+      // seed verbatim (core stays implicit — the floor always re-includes
+      // it), so an operator's minimal seed does not grow a `core,` prefix.
+      const base = unset ? parsed.enabled : new Set<PackId>(parsed.requested);
+      const nextSet = new Set<PackId>(base);
+      for (const id of ids) nextSet.add(id as PackId);
+      const closed = closePackEnablement(nextSet);
+      if (closed.enabled.size === base.size && base.size > 0 && [...base].every((id) => closed.enabled.has(id))) {
+        console.log(`Packs (${slot.label}): ${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} already enabled`);
         continue;
       }
-      const nextSet = new Set<PackId>(parsed.requested);
-      for (const id of ids) nextSet.add(id as PackId);
-      next = coversFullSurface(nextSet) ? null : joinPackIds(nextSet);
+      next = joinPackIds(nextSet);
     } else {
-      const base = unset ? new Set<PackId>(PACK_IDS) : new Set<PackId>(parsed.requested);
-      const nextSet = new Set(base);
+      const base = unset ? parsed.enabled : new Set<PackId>(parsed.requested);
+      const nextSet = new Set<PackId>(base);
       for (const id of ids) nextSet.delete(id as PackId);
       if (nextSet.size === base.size) {
         console.log(`Packs (${slot.label}): ${ids.join(', ')} ${ids.length === 1 ? 'was' : 'were'} not enabled`);

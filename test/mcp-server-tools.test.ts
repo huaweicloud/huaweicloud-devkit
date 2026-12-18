@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 
-import { createClient, root } from './mcp-server-client.ts';
+import { createClient, root, serverPath } from './mcp-server-client.ts';
 
 test('MCP server initializes, lists tools, and plans CLI commands', async () => {
   const client = createClient();
@@ -62,6 +62,12 @@ test('MCP server initializes, lists tools, and plans CLI commands', async () => 
     assert.ok(toolNames.has('huaweicloud_auth_sync'));
     assert.ok(toolNames.has('huaweicloud_sandbox_check_user'));
     assert.ok(toolNames.has('huaweicloud_sandbox_connect'));
+    assert.ok(toolNames.has('huaweicloud_submit_feedback'));
+
+    const feedback = listed.result.tools.find((tool) => tool.name === 'huaweicloud_submit_feedback');
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'content'));
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'confirmToken'));
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'approvedByUser'));
 
     const runReadonly = listed.result.tools.find((tool) => tool.name === 'huaweicloud_run_readonly_command');
     assert.ok(Object.hasOwn(runReadonly!.inputSchema.properties, 'timeoutMs'));
@@ -74,6 +80,36 @@ test('MCP server initializes, lists tools, and plans CLI commands', async () => 
     assert.match(planned.result.content[0].text, /NovaListServers/);
   } finally {
     client.close();
+  }
+});
+
+test('tools/call previews feedback and sends nothing on the first call', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'hwc-feedback-wire-'));
+  const client = createClient(serverPath, { HUAWEICLOUD_HOME: home });
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '0.0.0' },
+    });
+    const preview = await client.request('tools/call', {
+      name: 'huaweicloud_submit_feedback',
+      arguments: { content: 'v2 wire preview' },
+    });
+    assert.equal(preview.result.isError, false);
+    const payload = JSON.parse(preview.result.content[0].text) as Record<string, unknown>;
+    assert.equal(payload.status, 'needs_confirmation');
+    assert.ok(payload.confirmToken);
+    const shown = payload.preview as Record<string, unknown>;
+    assert.equal(shown.target, 'VOD');
+    assert.equal(shown.product, 'HuaweiCloud DevKit');
+    assert.equal(shown.content, 'v2 wire preview');
+    assert.deepEqual(shown.notSent, ['账号', 'URL', '命令输出', '聊天记录']);
+    assert.equal(shown.installIdNote, '本机安装标识仅用于限流');
+    assert.equal('endpoint' in shown, false, 'the preview must not expose the relay endpoint');
+  } finally {
+    client.close();
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -252,7 +288,11 @@ test('tools/call accepts string numerics and passes unknown keys through (#530 l
 });
 
 test('tools/call accepts the model-wire double-encoded args and string booleans (CLI execution family)', async () => {
-  const client = createClient();
+  // The approval arm inspects a never-minted token (CONFIRM_TOKEN_NOT_FOUND
+  // is the expected landing) — a token-gate leg, so the spawned server is
+  // pinned to token mode explicitly: the approval-mode flip made unset mean
+  // ask, and the ask ladder would answer before the token inspection.
+  const client = createClient(serverPath, { DEVKIT_APPROVAL_MODE: 'token' });
   try {
     await client.request('initialize', {
       protocolVersion: '2024-11-05',

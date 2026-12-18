@@ -98,7 +98,8 @@ test('provisioning: a fallback-tier gateway in a TTY session prompts, then insta
   });
   assert.equal(calls.installGateway, 1);
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /Install the Open MCP Gateway persistently \(uv tool install \/ pipx \/ pip\)\?/);
+  assert.match(prompts[0], /Install the Open MCP Gateway persistently \(uv tool install \/ pipx \/ pip; about 1 min/);
+  assert.match(prompts[0], /skipping is fine/);
   assert.match(out.text(), /open-mcp-gateway: installed via uv/);
 });
 
