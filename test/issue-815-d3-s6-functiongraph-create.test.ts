@@ -12,6 +12,7 @@ import test from 'node:test';
 import {
   FUNCTIONGRAPH_CODE_SOURCE,
   FUNCTIONGRAPH_CREATE_ALIASES,
+  FUNCTIONGRAPH_CREATE_OPERATION,
   FUNCTIONGRAPH_CREATE_REQUIRED,
   planHcloudCommand,
   type HcloudPlan,
@@ -177,4 +178,35 @@ test('the serial flow â€” create first, then the trigger with the returned URN â
     triggerStep.command.includes(FUNCTION_URN),
     'the trigger echo must carry the URN of the function created in the previous step',
   );
+});
+
+test('the body-name correction is scoped to the operation those body names belong to', () => {
+  assert.equal(FUNCTIONGRAPH_CREATE_OPERATION, 'FunctionGraph CreateFunction');
+  // `function_name` is a CreateFunction request-body name; on a trigger plan it
+  // must not be corrected to --func_name, a flag that operation does not take.
+  const trigger = plan([...timerTriggerArgs(FUNCTION_URN), '--function_name=some-other-function']);
+  assert.deepEqual(
+    correctionWarnings(trigger.warnings),
+    [],
+    `a trigger plan must not be offered a CreateFunction flag: ${JSON.stringify(trigger.warnings)}`,
+  );
+  // Same for the code-payload spellings on an unrelated create operation.
+  const ecs = plan(['ECS', 'CreateServers', '--code_file=function.zip']);
+  assert.deepEqual(
+    correctionWarnings(ecs.warnings),
+    [],
+    `an ECS plan must not be offered a CreateFunction flag: ${JSON.stringify(ecs.warnings)}`,
+  );
+});
+
+test('a flag spelled like an inherited Object property is not treated as a correction', () => {
+  const args = [...createFunctionArgs(), '--constructor=1', '--toString=1', '--hasOwnProperty=1'];
+  const planned = plan(args);
+  assert.deepEqual(
+    correctionWarnings(planned.warnings),
+    [],
+    `prototype keys must not read as body-field aliases: ${JSON.stringify(planned.warnings)}`,
+  );
+  // The contract itself still passes: the extra flags change nothing.
+  assert.deepEqual(missingWarnings(planned.warnings), []);
 });

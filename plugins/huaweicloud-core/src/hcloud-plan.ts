@@ -152,6 +152,12 @@ export const FUNCTIONGRAPH_CREATE_REQUIRED = [
 // One of these must also be present; which one is valid follows from --code_type.
 export const FUNCTIONGRAPH_CODE_SOURCE = ['func_code.file', 'code_filename', 'code_url'];
 
+// The operation these spellings describe. The correction is scoped to it: body
+// names such as `function_name` / `code_file` belong to the CreateFunction
+// request, and offering them on a CreateFunctionTrigger or an ECS create would
+// point the caller at a flag that operation does not take.
+export const FUNCTIONGRAPH_CREATE_OPERATION = 'FunctionGraph CreateFunction';
+
 export const FUNCTIONGRAPH_CREATE_ALIASES: Readonly<Record<string, string>> = {
   function_name: 'func_name',
   funcname: 'func_name',
@@ -170,7 +176,7 @@ const REQUIRED_PARAMS: Record<string, string[]> = {
     'security_group_rule.protocol',
   ],
   'EIP CreatePublicip': ['bandwidth.share_type', 'publicip.type'],
-  'FunctionGraph CreateFunction': FUNCTIONGRAPH_CREATE_REQUIRED,
+  [FUNCTIONGRAPH_CREATE_OPERATION]: FUNCTIONGRAPH_CREATE_REQUIRED,
   'FunctionGraph CreateFunctionTrigger': ['function_urn', 'trigger_type_code'],
   'APIG CreateInstanceV2': ['spec_id'],
   'OBS mb': ['obs://'],
@@ -181,7 +187,7 @@ const REQUIRED_PARAMS: Record<string, string[]> = {
 // listed keys satisfies the group, so a caller is never asked for two shapes of
 // the same value at once (inline code vs zip file name vs OBS URL).
 const REQUIRED_PARAM_GROUPS: Record<string, Array<{ anyOf: string[]; report: string }>> = {
-  'FunctionGraph CreateFunction': [
+  [FUNCTIONGRAPH_CREATE_OPERATION]: [
     {
       anyOf: FUNCTIONGRAPH_CODE_SOURCE,
       report: 'func_code.file (code_type=inline) | code_filename (code_type=zip) | code_url (code_type=obs)',
@@ -368,6 +374,21 @@ interface ParamValidation {
   corrections: Array<{ received: string; canonical: string }>;
 }
 
+// The body-name corrections are CreateFunction's vocabulary only, so they are
+// derived only for that operation (see FUNCTIONGRAPH_CREATE_OPERATION). A flag
+// spelled like an inherited Object property (`--constructor`, `--toString`)
+// is not an alias: Object.hasOwn keeps the lookup to the declared spellings.
+function createFunctionCorrections(keys: Set<string>): ParamValidation['corrections'] {
+  const corrections: ParamValidation['corrections'] = [];
+  for (const received of keys) {
+    if (!Object.hasOwn(FUNCTIONGRAPH_CREATE_ALIASES, received)) continue;
+    const canonical = FUNCTIONGRAPH_CREATE_ALIASES[received];
+    if (!canonical || keys.has(canonical)) continue;
+    corrections.push({ received, canonical });
+  }
+  return corrections;
+}
+
 function validateRequiredParams(args: string[]): ParamValidation {
   const empty: ParamValidation = { valid: true, missing: [], hints: [], corrections: [] };
   if (!args || args.length < 2) return empty;
@@ -378,9 +399,7 @@ function validateRequiredParams(args: string[]): ParamValidation {
   // --cli-jsonInput carries the parameters in a file this layer cannot inspect;
   // reporting every flag as missing there would be noise, not a finding.
   if (keys.has('cli-jsonInput') || keys.has('cli-json_input')) return empty;
-  const corrections = [...keys]
-    .filter((received) => FUNCTIONGRAPH_CREATE_ALIASES[received] && !keys.has(FUNCTIONGRAPH_CREATE_ALIASES[received]))
-    .map((received) => ({ received, canonical: FUNCTIONGRAPH_CREATE_ALIASES[received] ?? received }));
+  const corrections = key === FUNCTIONGRAPH_CREATE_OPERATION ? createFunctionCorrections(keys) : [];
   const missing = required.filter((param) => !requiredParamPresent(args, keys, param));
   for (const group of REQUIRED_PARAM_GROUPS[key] ?? []) {
     if (group.anyOf.some((param) => requiredParamPresent(args, keys, param))) continue;

@@ -33,7 +33,11 @@ Same defect as the dev-side fix, on the v2 baseline
   - `FUNCTIONGRAPH_CREATE_ALIASES` maps the body-field spellings onto the flags
     and reports them as corrections (`--function_name` → `--func_name`), while
     the missing list always names the canonical field — the reported field no
-    longer floats with the release.
+    longer floats with the release. The correction is scoped to
+    `FUNCTIONGRAPH_CREATE_OPERATION` (`FunctionGraph CreateFunction`), so a
+    trigger or ECS plan is never offered a CreateFunction flag, and the lookup
+    uses `Object.hasOwn`, so a flag spelled like an inherited property name
+    (`--constructor`, `--toString`) is not read as an alias.
   - `--code_type` plus one of `func_code.file` (inline) / `code_filename`
     (zip/jar) / `code_url` (obs) is required as a group, so a code-less create is
     stopped before the API call.
@@ -48,16 +52,18 @@ Same defect as the dev-side fix, on the v2 baseline
 
 ## Tests
 
-`test/issue-815-d3-s6-functiongraph-create.test.ts` (8 cases): the example
+`test/issue-815-d3-s6-functiongraph-create.test.ts` (10 cases): the example
 carries the full set; a contract-assembled create raises no missing-parameter
 warning; a code-less create names `func_code.file`; body-field spellings produce
-one canonical report plus a correction; a placeholder/absent trigger URN is
-called out; the serial flow (create, then trigger with the returned URN) is
-clean. Plans run with `mintApprovalToken: false` so no state dir is touched.
+one canonical report plus a correction; the correction stays scoped to
+CreateFunction (a trigger plan and an ECS plan get none); an inherited-property
+spelling is not an alias; a placeholder/absent trigger URN is called out; the
+serial flow (create, then trigger with the returned URN) is clean. Plans run with
+`mintApprovalToken: false` so no state dir is touched.
 
 ## Verification
 
-- `node --test test/issue-815-d3-s6-functiongraph-create.test.ts` — 8/8 pass.
+- `node --test test/issue-815-d3-s6-functiongraph-create.test.ts` — 10/10 pass.
 - `npm run typecheck` — clean.
 - `npm run test:quick` — 2468/2481 pass; the 9 failures are environment-bound
   (read-only `$HOME`, file-mode and PATH probes) and reproduce with the
@@ -66,7 +72,11 @@ clean. Plans run with `mintApprovalToken: false` so no state dir is touched.
   5/1/1 failure counts).
 - `npm run validate`, `npm run lint:dup`, `npm run lint:js` (0 errors),
   `npm run lint:md` (repo files clean; findings only in the runner-injected
-  `.project-info/` and `.skills/` scaffolding), `prettier --check` — clean.
+  `.project-info/` and `.skills/` scaffolding), `prettier --check` — clean. The
+  first push of this document was not Prettier-clean (emphasis markers, a list
+  continuation indent and the missing final newline), which failed the CI
+  `format` gate; this revision is Prettier-formatted, and every tracked file
+  passes `prettier --check`.
 
 ## Out of scope
 
