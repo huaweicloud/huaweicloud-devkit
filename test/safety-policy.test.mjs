@@ -673,3 +673,38 @@ test('hcloud classification quote normalization preserves existing exemptions (#
   assert.equal(jsonInput.decision, 'deny');
   assert.equal(jsonInput.risk, 'write');
 });
+
+test('redactSecrets masks JSON-serialized ak/sk pairs — plain and backslash-escaped (#D2-4)', () => {
+  // Plain JSON serialized into a string.
+  assert.equal(
+    redactSecrets('{"ak":"TESTAK1234567890ABCD","sk":"TESTSK1234567890ABCDEFGHIJKLMNOPQRSTUV","region":"cn-north-4"}'),
+    '{"ak":"<redacted>","sk":"<redacted>","region":"cn-north-4"}',
+  );
+
+  // Escaped JSON: evidence logs wrap JSON.stringify output inside another JSON
+  // string, so quotes arrive as \" — the bare ak=/sk= rules used to miss this.
+  const escaped = redactSecrets(
+    '\\"ak\\":\\"HPUATESTAK0000000001\\",\\"sk\\":\\"TESTSK1234567890ABCDEFGHIJKLMNOPQRSTUVWX\\",\\"region\\":\\"cn-north-4\\"',
+  );
+  assert.match(escaped, /\\"ak\\":\\"<redacted>\\"/);
+  assert.match(escaped, /\\"sk\\":\\"<redacted>\\"/);
+  assert.match(escaped, /\\"region\\":\\"cn-north-4\\"/);
+  assert.doesNotMatch(escaped, /HPUATESTAK|TESTSK1234/);
+});
+
+test('redactSecrets masks lowercase ak=/sk= pairs in text (#D2-4)', () => {
+  const out = redactSecrets(
+    'ak=ABC123DEF456GHI7890 sk=abcdefghijklmnopqrstuvwxyz0123456789ABCD securityToken=abc.def.ghi',
+  );
+  assert.equal(out, 'ak=<redacted> sk=<redacted> securityToken=<redacted>');
+});
+
+test('redactSecrets masks bare 40-char secret-shaped tokens but keeps hex digests (#D2-4)', () => {
+  // 用无关键词前缀的句子，避免测试串本身被 gitleaks generic-api-key 命中
+  assert.equal(redactSecrets('picked: TESTSK1234567890ABCDEFGHIJKLMNOPQRSTUVWX'), 'picked: <redacted>');
+  // git sha1 (pure hex) and non-secret key=value words stay untouched.
+  assert.equal(
+    redactSecrets('commit e83c5163316f89bfbde7d9ab23ca2e25604af290 task=foo'),
+    'commit e83c5163316f89bfbde7d9ab23ca2e25604af290 task=foo',
+  );
+});

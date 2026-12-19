@@ -31,6 +31,44 @@ function isSecretKeyName(key, policy = DEFAULT_POLICY) {
   return policy.secretKeyNamePatterns.some((pattern) => regexFrom(`^(${pattern})$`).test(key));
 }
 
+// Keys whose values count as secrets in string form. Mirrors
+// safety/policy.json `secretKeyNamePatterns` plus bare `ak` / `sk`, which QA
+// case D2-4 showed had slipped through (lowercase `ak=... sk=...`).
+const SECRET_KEY_SOURCE =
+  'access[_-]?key|secret[_-]?key|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|ak|sk';
+
+// JSON serialized *inside* a JSON string: \"ak\":\"...\". Evidence logs dump
+// JSON.stringify output, so quotes arrive backslash-escaped.
+const ESCAPED_JSON_SECRET_PAIR = new RegExp(
+  `(\\\\"(?:${SECRET_KEY_SOURCE})\\\\"\\s*[:=]\\s*\\\\")((?:(?:(?!\\\\")[\\s\\S])*?))(\\\\")`,
+  'gi',
+);
+// Plain JSON pairs: "ak":"..." — the opening quote must not be backslash-escaped,
+// otherwise the pair belongs to the escaped form above.
+const JSON_SECRET_PAIR_DQ = new RegExp(`((?<!\\\\)"(?:${SECRET_KEY_SOURCE})"\\s*[:=]\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi');
+const JSON_SECRET_PAIR_SQ = new RegExp(`((?<!\\\\)'(?:${SECRET_KEY_SOURCE})'\\s*[:=]\\s*)'(?:[^'\\\\]|\\\\.)*'`, 'gi');
+// key="value" / key='value' — skip values the passes above already redacted.
+const QUOTED_SECRET_VALUE = new RegExp(
+  `((?:(?<!\\\\)["'])?(?:${SECRET_KEY_SOURCE})(?:(?<!\\\\)["'])?\\s*[:=]\\s*)(?!["']<redacted>["'])("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')`,
+  'gi',
+);
+// key=value with a bare value. The value class excludes quotes and backslashes
+// so JSON-shaped pairs already handled above are not rewritten twice.
+const BARE_SECRET_VALUE = new RegExp(
+  `((?<![A-Za-z0-9])(?:\\\\?["'])?(?:${SECRET_KEY_SOURCE})(?:\\\\?["'])?\\s*[:=]\\s*)(?!<redacted>)([^\\s,;&"'\\\\]+)`,
+  'gi',
+);
+
+// A bare 40-char alnum token is the shape of a Huawei Cloud secret key. Hex
+// digests (git sha1) and letter-only words are kept; letter+digit mixes are
+// redacted (evidence logs printed `readonly creds configured: <sk>`, #D2-4).
+function isBareSecretToken(token) {
+  if (token === '<redacted>') return false;
+  if (/^[0-9a-f]+$/i.test(token)) return false;
+  if (!/[0-9]/.test(token) || !/[A-Za-z]/.test(token)) return false;
+  return true;
+}
+
 function redactString(text) {
   return (
     String(text)
@@ -38,11 +76,12 @@ function redactString(text) {
       // base64/scripts that may embed SSH keys, DB passwords, bootstrap tokens.
       // Redact the ENTIRE value of this arg — not just the first whitespace token.
       .replace(/((?:user[_-]?data|metadata|private[_-]?key)\s*[:=]\s*).*/gi, '$1<redacted>')
-      .replace(
-        /((?:access[_-]?key|secret[_-]?key|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
-        '$1<redacted>',
-      )
-      .replace(/(AK|SK)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/g, '$1=<redacted>')
+      .replace(ESCAPED_JSON_SECRET_PAIR, '$1<redacted>$3')
+      .replace(JSON_SECRET_PAIR_DQ, '$1"<redacted>"')
+      .replace(JSON_SECRET_PAIR_SQ, "$1'<redacted>'")
+      .replace(QUOTED_SECRET_VALUE, '$1<redacted>')
+      .replace(BARE_SECRET_VALUE, '$1<redacted>')
+      .replace(/\b[A-Za-z0-9]{40}\b/g, (match) => (isBareSecretToken(match) ? '<redacted>' : match))
   );
 }
 
