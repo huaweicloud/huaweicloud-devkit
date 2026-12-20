@@ -211,14 +211,14 @@ test('a non-gate create failure keeps the plain no-credential degradation', asyn
 test('service suspension during auto-create folds the maintenance message instead of the no-credential misdiagnosis', async () => {
   const lifecycle = fakeKeyLifecycle({
     ensure: async () => {
-      throw Object.assign(new Error('后端服务暂时停止服务，功能暂停使用'), {
+      throw Object.assign(new Error('因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。'), {
         code: 'HDKIT_SERVICE_SUSPENDED',
       });
     },
   });
   const f = await failingGate(lifecycle);
   assert.equal(f.error_code, 'HDKIT_SERVICE_SUSPENDED');
-  assert.equal(f.error, '后端服务暂时停止服务，功能暂停使用');
+  assert.equal(f.error, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
   assert.equal(f.authMode, 'NO_CREDENTIAL');
   assert.doesNotMatch(f.hint ?? '', /No DevBridge API Key is available/);
 });
@@ -226,7 +226,7 @@ test('service suspension during auto-create folds the maintenance message instea
 test('service suspension during self-heal short-circuits without the generic auto-create fallback', async () => {
   const lifecycle = fakeKeyLifecycle({
     recreate: async () => {
-      throw Object.assign(new Error('后端服务暂时停止服务，功能暂停使用'), {
+      throw Object.assign(new Error('因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。'), {
         code: 'HDKIT_SERVICE_SUSPENDED',
       });
     },
@@ -237,7 +237,7 @@ test('service suspension during self-heal short-circuits without the generic aut
     assert.equal(gate.ok, false);
     if (!gate.ok) {
       assert.equal(gate.failure.error_code, 'HDKIT_SERVICE_SUSPENDED');
-      assert.equal(gate.failure.error, '后端服务暂时停止服务，功能暂停使用');
+      assert.equal(gate.failure.error, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
     }
     assert.deepEqual(lifecycle.recreateCalls, ['ephemeral']);
     assert.deepEqual(lifecycle.ensureCalls, [], 'service suspension must not fall through to ensure');

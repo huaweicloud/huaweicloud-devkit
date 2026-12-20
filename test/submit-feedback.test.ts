@@ -71,7 +71,7 @@ before(async () => {
         res.end(
           JSON.stringify({
             code: 'HDKIT_SERVICE_SUSPENDED',
-            message: '后端服务暂时停止服务，功能暂停使用',
+            message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。',
             traceId: 'trace-maint',
           }),
         );
@@ -235,7 +235,7 @@ test('service suspension 503 surfaces the maintenance message', async () => {
   assert.equal(result.status, 'error');
   assert.equal(result.ok, false);
   assert.equal(result.code, 'HDKIT_SERVICE_SUSPENDED');
-  assert.equal(result.message, '后端服务暂时停止服务，功能暂停使用');
+  assert.equal(result.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
   assert.equal(result.traceId, 'trace-maint');
   assert.equal(requests.length, 1);
 });
