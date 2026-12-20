@@ -33,6 +33,8 @@ const ERROR_PROTOTYPE: object | undefined =
 
 export const VERSION_GATE_CODE = 'HDKIT_VERSION_TOO_OLD';
 
+export const SERVICE_SUSPENDED_CODE = 'HDKIT_SERVICE_SUSPENDED';
+
 /**
  * 装填被拒的诊断字段（round 19 建、round 20 降级为诊断）：中和后仍存活的
  * 装饰值/访问器——延迟谎言、陷阱 defineProperty、第三值访问器一并覆盖。
@@ -353,6 +355,8 @@ const NON_RETRYABLE_CLIENT_CODES: ReadonlySet<string> = new Set([
   'HDKIT_NOT_REALNAME',
   'HDKIT_NOT_AGREEMENT',
   'HDKIT_NOT_REALNAME_AND_AGREEMENT',
+  // 后端全量维护：维护窗口内重试不推进，且状态若被网关改写成 502/504 也不得退避重试。
+  SERVICE_SUSPENDED_CODE,
 ]);
 
 export function isNonRetryableBusinessError(error: unknown): boolean {

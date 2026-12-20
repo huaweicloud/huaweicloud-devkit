@@ -5,6 +5,7 @@ import { readInstalledVersion } from '../../update-check.ts';
 import { getCredentials } from './hwlink-api.ts';
 import {
   MANUFACTURED_FAMILY,
+  SERVICE_SUSPENDED_CODE,
   VERSION_GATE_CODE,
   manufacturedPrefixPattern,
   applyVersionGate,
@@ -279,7 +280,8 @@ async function hdkitRequest(
     // trim 不清除的 Cf 类）均视为缺失——设计好的 'hdkitservice error'
     // 兜底在所有出口生效
     const rawBoundedMessage = boundedServerText(rec.message);
-    const message = cleanMessage(rawBoundedMessage) || 'hdkitservice error';
+    const cleanedServerMessage = cleanMessage(rawBoundedMessage);
+    const message = cleanedServerMessage || 'hdkitservice error';
     // 前缀码只用亲署拼写（round 27/SHOULD 5）且非制造家族（round 31/MUST 2b）：
     // canonCode 只作判等口径——原始拼写带空白渲染字符时，可见字符串渲染洗钱拼写
     // （与 voucher/handler 的渲染谓词同判）；HTTP_x 是客户端为分类制造的拼写
@@ -294,6 +296,11 @@ async function hdkitRequest(
     err.code = code;
     if (respStatus !== undefined) err.status = respStatus;
     err.traceId = boundedTrace;
+    if (canonCode(code) === SERVICE_SUSPENDED_CODE) {
+      // 全量维护：服务端文案即最终展示内容，不拼业务码前缀（保留 trace 后缀）；
+      // 服务端未给文案时保持构建口的 HEADER/码前缀兜底。
+      if (cleanedServerMessage) err.message = `${cleanedServerMessage}${trace}`;
+    }
     if (canonCode(code) === 'HDKIT_CRED_INVALID') {
       err.remediation = {
         hint: '已保存的凭证(S1)可能已失效。请执行以下操作之一：',
