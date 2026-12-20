@@ -459,6 +459,54 @@ test('core-hours exhausted upstream code surfaces friendly remediation', async (
   }
 });
 
+// ── 后端全量维护（HDKIT_SERVICE_SUSPENDED）──
+
+test('hdkitConnect surfaces HDKIT_SERVICE_SUSPENDED server copy without the code prefix', async () => {
+  const restore = stubErrorResponse(
+    {
+      code: 'HDKIT_SERVICE_SUSPENDED',
+      message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。',
+      traceId: 'trace-maint',
+    },
+    { status: 503 },
+  );
+  try {
+    const err = await captureConnectRejection({});
+    assert.equal(err.code, 'HDKIT_SERVICE_SUSPENDED');
+    assert.equal(err.status, 503);
+    assert.equal(err.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。 [trace: trace-maint]');
+    assert.equal(err.remediation, undefined);
+  } finally {
+    restore();
+  }
+});
+
+test('voucher status and claim surface HDKIT_SERVICE_SUSPENDED server copy without the code prefix', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        code: 'HDKIT_SERVICE_SUSPENDED',
+        message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。',
+      }),
+      {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+  try {
+    for (const invoke of [() => hdkitVoucherStatus(), () => hdkitVoucherClaim()]) {
+      const result = (await invoke()) as VoucherResult;
+      assert.equal(result.claimed, false);
+      assert.equal(result.code, 'HDKIT_SERVICE_SUSPENDED');
+      assert.equal(result.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+      assert.equal(result.remediation, undefined);
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('hdkitListApiKeys returns the array payload verbatim (asRecord must not collapse lists to {})', async () => {
   const originalFetch = global.fetch;
   let requestedMethod = '';

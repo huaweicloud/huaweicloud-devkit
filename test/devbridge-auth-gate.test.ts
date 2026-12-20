@@ -208,6 +208,42 @@ test('a non-gate create failure keeps the plain no-credential degradation', asyn
   assert.match(f.hint ?? '', /quota \(20 key limit\)/);
 });
 
+test('service suspension during auto-create folds the maintenance message instead of the no-credential misdiagnosis', async () => {
+  const lifecycle = fakeKeyLifecycle({
+    ensure: async () => {
+      throw Object.assign(new Error('因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。'), {
+        code: 'HDKIT_SERVICE_SUSPENDED',
+      });
+    },
+  });
+  const f = await failingGate(lifecycle);
+  assert.equal(f.error_code, 'HDKIT_SERVICE_SUSPENDED');
+  assert.equal(f.error, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+  assert.equal(f.authMode, 'NO_CREDENTIAL');
+  assert.doesNotMatch(f.hint ?? '', /No DevBridge API Key is available/);
+});
+
+test('service suspension during self-heal short-circuits without the generic auto-create fallback', async () => {
+  const lifecycle = fakeKeyLifecycle({
+    recreate: async () => {
+      throw Object.assign(new Error('因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。'), {
+        code: 'HDKIT_SERVICE_SUSPENDED',
+      });
+    },
+  });
+  const { seam } = twoProbeSeam(DEAD_KEY, FILE_OK);
+  await withSeam(seam, async () => {
+    const gate = await gateExposeAuth('ws-1', 'root', 8080, lifecycle.deps);
+    assert.equal(gate.ok, false);
+    if (!gate.ok) {
+      assert.equal(gate.failure.error_code, 'HDKIT_SERVICE_SUSPENDED');
+      assert.equal(gate.failure.error, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+    }
+    assert.deepEqual(lifecycle.recreateCalls, ['ephemeral']);
+    assert.deepEqual(lifecycle.ensureCalls, [], 'service suspension must not fall through to ensure');
+  });
+});
+
 // 构造带完整门禁载荷的错误（三个 relay 折叠用例共用同一形状）
 // 构造带完整门禁载荷的错误（relay 折叠用例共用同一形状）；message/extra 可覆写
 // （round 6：不可见消息与不可见版本字段用例共用此构建器）

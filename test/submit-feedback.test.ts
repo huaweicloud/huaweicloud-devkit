@@ -66,6 +66,17 @@ before(async () => {
         res.end(JSON.stringify({ code: 'HDKIT_FEEDBACK_RATE_LIMITED', message: 'too many', traceId: 'trace-rate' }));
         return;
       }
+      if (content.includes('SUSPENDED')) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 'HDKIT_SERVICE_SUSPENDED',
+            message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。',
+            traceId: 'trace-maint',
+          }),
+        );
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -97,6 +108,11 @@ interface FeedbackArgs {
 
 async function call(args: FeedbackArgs): Promise<ToolResult> {
   return (await callTool('huaweicloud_submit_feedback', args)) as ToolResult;
+}
+
+async function submitApproved(content: string): Promise<ToolResult> {
+  const preview = await call({ content });
+  return call({ content, confirmToken: preview.confirmToken, approvedByUser: true });
 }
 
 test('first call returns a preview without sending anything', async () => {
@@ -204,13 +220,23 @@ test('failed submit keeps the confirm token usable for retry', async () => {
 
 test('server error is surfaced with code and traceId', async () => {
   requests.length = 0;
-  const content = 'RATE 反馈测试';
-  const preview = await call({ content });
-  const result = await call({ content, confirmToken: preview.confirmToken, approvedByUser: true });
+  const result = await submitApproved('RATE 反馈测试');
 
   assert.equal(result.status, 'error');
   assert.equal(result.code, 'HDKIT_FEEDBACK_RATE_LIMITED');
   assert.equal(result.traceId, 'trace-rate');
+  assert.equal(requests.length, 1);
+});
+
+test('service suspension 503 surfaces the maintenance message', async () => {
+  requests.length = 0;
+  const result = await submitApproved('SUSPENDED 后端维护期间反馈');
+
+  assert.equal(result.status, 'error');
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'HDKIT_SERVICE_SUSPENDED');
+  assert.equal(result.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+  assert.equal(result.traceId, 'trace-maint');
   assert.equal(requests.length, 1);
 });
 

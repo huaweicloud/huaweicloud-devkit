@@ -339,6 +339,29 @@ test('connect never retries the 409 version gate (non-retryable verdict)', async
   }
 });
 
+test('connect never retries HDKIT_SERVICE_SUSPENDED even under a rewritten 502 status', async () => {
+  const restoreSeam = withRetrySeam('5,5');
+  const stub = stubConnectSequence([
+    () =>
+      jsonEnvelope(
+        { code: 'HDKIT_SERVICE_SUSPENDED', message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。' },
+        { status: 502 },
+      ),
+  ]);
+  try {
+    const err = await captureConnectRejection({});
+    assert.equal(err.code, 'HDKIT_SERVICE_SUSPENDED');
+    assert.equal(err.status, 502);
+    assert.equal(err.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+    assert.equal(err.connectRetries, 0);
+    assert.equal((err as { gatewayRetryExhausted?: boolean }).gatewayRetryExhausted, undefined);
+    assert.equal(stub.calls(), 1, 'the maintenance verdict is never retried even under a 502');
+  } finally {
+    stub.restore();
+    restoreSeam();
+  }
+});
+
 test('exhaustion keeps a business-coded 502 remediation (burn-core) and never overwrites it', async () => {
   const restoreSeam = withRetrySeam('5');
   const stub = stubConnectSequence([
