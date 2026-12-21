@@ -39,16 +39,44 @@ function redactString(text) {
       // Redact the ENTIRE value of this arg — not just the first whitespace token.
       .replace(/((?:user[_-]?data|metadata|private[_-]?key)\s*[:=]\s*).*/gi, '$1<redacted>')
       .replace(
-        /((?:access[_-]?key|secret[_-]?key|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+        /((?:access[_-]?key|secret[_-]?key|secret|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+        '$1<redacted>',
+      )
+      // Space-separated CLI flags (`--adminPass Secret123`): KooCLI 7.x uses
+      // `--flag value` as well as `--flag=value`. Restrict to explicit `--`
+      // flags and skip a following flag so operation names containing a secret
+      // keyword (e.g. KeystoneCreateUserToken --adminPass x) are not swallowed.
+      .replace(
+        /(--(?:[\w-]+\.)*(?:access[_-]?key|secret[_-]?key|secret|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential)\s+)(?!-)((?:"[^"]*"|'[^']*'|[^\s,;]+))/gi,
         '$1<redacted>',
       )
       .replace(/(AK|SK)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/g, '$1=<redacted>')
   );
 }
 
+const SPACE_SECRET_FLAG_RE =
+  /^--(?:[\w-]+\.)*(?:access[_-]?key|secret[_-]?key|secret|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential)$/i;
+
 export function redactSecrets(value, policy = DEFAULT_POLICY) {
   if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item, policy));
+    const out = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i];
+      // Space-separated argv pairs (`--adminPass`, `Secret123`): the flag and
+      // value are separate elements, so redact the following value too.
+      if (
+        typeof item === 'string' &&
+        SPACE_SECRET_FLAG_RE.test(item) &&
+        typeof value[i + 1] === 'string' &&
+        !value[i + 1].startsWith('-')
+      ) {
+        out.push(redactString(item), '<redacted>');
+        i += 1;
+        continue;
+      }
+      out.push(redactSecrets(item, policy));
+    }
+    return out;
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
