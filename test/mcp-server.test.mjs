@@ -334,3 +334,48 @@ test('MCP server waits for incomplete Content-Length frames instead of spinning'
     client.close();
   }
 });
+
+// #702 D9-7: initialize must negotiate protocolVersion against a whitelist
+// instead of echoing whatever the client sent.
+const SUPPORTED_PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26'];
+const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[SUPPORTED_PROTOCOL_VERSIONS.length - 1];
+
+async function initializeWith(protocolVersion) {
+  const client = createClient();
+  try {
+    const params = { capabilities: {}, clientInfo: { name: 'version-client', version: '0.0.0' } };
+    if (protocolVersion !== undefined) params.protocolVersion = protocolVersion;
+    const initialized = await client.request('initialize', params);
+    return initialized.result.protocolVersion;
+  } finally {
+    client.close();
+  }
+}
+
+test('D9-7: supported protocolVersion is echoed back for each whitelisted revision', async () => {
+  for (const version of SUPPORTED_PROTOCOL_VERSIONS) {
+    assert.equal(await initializeWith(version), version);
+  }
+});
+
+test('D9-7: older unsupported protocolVersion downgrades to a supported version', async () => {
+  const negotiated = await initializeWith('2024-10-01');
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes(negotiated));
+  assert.notEqual(negotiated, '2024-10-01');
+  assert.equal(negotiated, LATEST_PROTOCOL_VERSION);
+});
+
+test('D9-7: future unsupported protocolVersion downgrades instead of echoing', async () => {
+  const negotiated = await initializeWith('2099-01-01');
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes(negotiated));
+  assert.notEqual(negotiated, '2099-01-01');
+  assert.equal(negotiated, LATEST_PROTOCOL_VERSION);
+});
+
+test('D9-7: missing protocolVersion falls back to the latest supported version', async () => {
+  assert.equal(await initializeWith(undefined), LATEST_PROTOCOL_VERSION);
+});
+
+test('D9-7: non-string protocolVersion falls back to the latest supported version', async () => {
+  assert.equal(await initializeWith(42), LATEST_PROTOCOL_VERSION);
+});
