@@ -175,6 +175,29 @@ test('telemetry hooks keep the shared classification surface in lockstep', () =>
   }
 });
 
+test('standalone JS hooks keep the HUAWEICLOUD_DEVKIT_DEBUG switch in lockstep (#754)', () => {
+  // These three hook files ship standalone (one file per agent dir, no shared
+  // import path), so each repeats the switch inline. The switch was `=== 'true'`
+  // in them while update-registry accepted `'1' || 'true'` — `=1` silently
+  // disabled their debug logs. The canonical predicate lives in
+  // plugins/huaweicloud-core/src/lib/debug-env.ts; the expression below must
+  // stay byte-identical to it in every hook.
+  const integrations = join(root, 'integrations');
+  const hooks: Array<[string, string]> = [
+    ['opencode', join(integrations, 'opencode', 'hooks', 'skill-tracker.js')],
+    ['dsh', join(integrations, 'dsh', 'hook-plugin.mjs')],
+    ['atomcode', join(integrations, 'atomcode', 'hooks', 'huaweicloud-telemetry.js')],
+  ];
+  for (const [hookName, file] of hooks) {
+    const body = readFileSync(file, 'utf8');
+    assert.match(
+      body,
+      /const DEBUG =\s*\n?\s*process\.env\.HUAWEICLOUD_DEVKIT_DEBUG === '1' \|\| process\.env\.HUAWEICLOUD_DEVKIT_DEBUG === 'true';/,
+      `${hookName}: DEBUG must accept both '1' and 'true' (lockstep with src/lib/debug-env.ts)`,
+    );
+  }
+});
+
 test('stdio server warms update cache; shared protocol decorates first tool call', () => {
   const server = readSource(join('src', 'mcp-server.ts'));
   assert.match(server, /getCachedUpdateInfo\(readInstalledVersion\(\)/);
