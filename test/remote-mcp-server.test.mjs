@@ -41,7 +41,12 @@ async function rpc(method, params = {}, extraHeaders = {}) {
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  return { status: res.status, contentType: res.headers.get('content-type'), body: await res.json() };
+  return {
+    status: res.status,
+    contentType: res.headers.get('content-type'),
+    protocolVersionHeader: res.headers.get('MCP-Protocol-Version'),
+    body: await res.json(),
+  };
 }
 
 test('remote MCP server initializes, lists tools, and plans CLI commands', async () => {
@@ -181,5 +186,34 @@ test('mcp-server.mjs --transport remote honors --host and --port flags', async (
     assert.equal(body.result.serverInfo.name, 'huaweicloud-devkit');
   } finally {
     child.kill();
+  }
+});
+
+// #702 D9-7: the HTTP MCP-Protocol-Version response header must always match
+// the negotiated result.protocolVersion, including for unsupported versions.
+const SUPPORTED_PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26'];
+const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[SUPPORTED_PROTOCOL_VERSIONS.length - 1];
+
+async function initializeRemote(protocolVersion) {
+  const params = { capabilities: {}, clientInfo: { name: 'version-client', version: '0.0.0' } };
+  if (protocolVersion !== undefined) params.protocolVersion = protocolVersion;
+  const initialized = await rpc('initialize', params);
+  return { result: initialized.body.result, header: initialized.protocolVersionHeader };
+}
+
+test('D9-7: MCP-Protocol-Version header matches result for supported versions', async () => {
+  for (const version of SUPPORTED_PROTOCOL_VERSIONS) {
+    const { result, header } = await initializeRemote(version);
+    assert.equal(result.protocolVersion, version);
+    assert.equal(header, version);
+  }
+});
+
+test('D9-7: MCP-Protocol-Version header matches negotiated result for unsupported versions', async () => {
+  for (const requested of ['2024-10-01', '2099-01-01', undefined]) {
+    const { result, header } = await initializeRemote(requested);
+    assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes(result.protocolVersion));
+    assert.equal(header, result.protocolVersion);
+    assert.equal(header, LATEST_PROTOCOL_VERSION);
   }
 });
