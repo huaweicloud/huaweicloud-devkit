@@ -25,7 +25,7 @@
 `redactEvidence` 保留 `\s*[:=]\s*` 分支；新增空格分隔分支仅匹配 `--` 前缀参数（允许点分前缀），且值不得以 `-` 开头：
 
 ```js
-/(--(?:[\w-]+\.)*(?:access[_-]?key|...|admin[_-]?pass|credential)\s+)(?!-)(("[^"]*"|'[^']*'|[^\s,;]+))/gi
+/(--(?:[\w-]+\.)*(?:access[_-]?key|...|admin[_-]?pass|credential)\s+)(?!-)(("[^"]*"|'[^']*'|[^\s,;]+))/gi;
 ```
 
 - 避免 Operation 名中的裸 `token`（如 `KeystoneCreateUserToken`）命中并吞掉后续 `--adminPass`，导致真实密码残留明文

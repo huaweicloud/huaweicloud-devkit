@@ -366,9 +366,21 @@ test('evaluateCommandRisk keeps operation names intact and still redacts space-s
     assert.equal(result.findings[0].ruleId, 'hwc-command-secret-in-arg');
     const serialized = JSON.stringify(result);
     assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo plaintext`);
-    assert.match(result.findings[0].evidence, /KeystoneCreateUserToken|CreateServers/, `${cmd} must keep the operation name`);
-    assert.doesNotMatch(result.findings[0].evidence, /KeystoneCreateUserToken <redacted>/, `${cmd} must not redact the next flag`);
-    assert.match(result.findings[0].evidence, /--(?:[\w-]+\.)*(?:adminPass|secret) <redacted>/, `${cmd} must redact the flag value`);
+    assert.match(
+      result.findings[0].evidence,
+      /KeystoneCreateUserToken|CreateServers/,
+      `${cmd} must keep the operation name`,
+    );
+    assert.doesNotMatch(
+      result.findings[0].evidence,
+      /KeystoneCreateUserToken <redacted>/,
+      `${cmd} must not redact the next flag`,
+    );
+    assert.match(
+      result.findings[0].evidence,
+      /--(?:[\w-]+\.)*(?:adminPass|secret) <redacted>/,
+      `${cmd} must redact the flag value`,
+    );
   }
 });
 
