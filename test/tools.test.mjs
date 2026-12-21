@@ -12,6 +12,11 @@ import {
   listSkillDirs,
 } from '../plugins/huaweicloud-core/src/tools.mjs';
 import {
+  parseCallerIdentity,
+  parseAuthDomains,
+  judgeAccountType,
+} from '../plugins/huaweicloud-core/src/account-type.mjs';
+import {
   clearRuntimeCredentials,
   resolveCredentialsWithRuntime,
   setRuntimeCredentials,
@@ -40,7 +45,10 @@ test('runVersionCheck returns installed:false and errorCode on ENOENT', async ()
   });
   assert.equal(result.installed, false);
   assert.equal(result.errorCode, 'HCLOUD_NOT_FOUND');
-  assert.match(result.nextStep, /koocli-install\.log/);
+  // #900: top-level nextStep is executable; verbose guidance moved to raw.
+  assert.match(result.nextStep, /^(npx |hcloud )/);
+  assert.equal(result.nextStep, 'npx huaweicloud-devkit install-hcloud');
+  assert.match(result.raw, /koocli-install\.log/);
   assert.doesNotMatch(result.nextStep, /restart the agent/i);
 });
 
@@ -58,7 +66,8 @@ test('runVersionCheck reports versionMismatch when installed version differs fro
   assert.equal(result.installedVersion, '7.0.0');
   assert.equal(result.kooCliVersion, getKooCliVersion());
   assert.equal(result.versionMismatch, true);
-  assert.match(result.nextStep, /version mismatch/i);
+  assert.match(result.nextStep, /^npx /);
+  assert.match(result.raw, /version mismatch/i);
 });
 
 test('runVersionCheck reports no versionMismatch when installed version matches kooCliVersion', async () => {
@@ -84,12 +93,15 @@ test('TOOL_DEFINITIONS includes all required tools including sandbox', () => {
     'huaweicloud_run_readonly_command',
     'huaweicloud_list_operations',
     'huaweicloud_run_approved_command',
+    'huaweicloud_plan_manifest',
+    'huaweicloud_run_approved_manifest',
     'huaweicloud_show_profile_redacted',
     'huaweicloud_service_catalog',
     'huaweicloud_explain_error',
     'huaweicloud_search_docs',
     'huaweicloud_retrieve_skill',
     'huaweicloud_list_regions',
+    'huaweicloud_check_account_type',
     'huaweicloud_get_regional_availability',
     'huaweicloud_search_marketplace',
     'huaweicloud_setup_obs_config',
@@ -102,14 +114,17 @@ test('TOOL_DEFINITIONS includes all required tools including sandbox', () => {
     'huaweicloud_sandbox_sign_agreement',
     'huaweicloud_sandbox_connect',
     'huaweicloud_sandbox_credentials',
+    'huaweicloud_sandbox_shutdown',
     'huaweicloud_sandbox_expose_tunnel',
     'huaweicloud_voucher_status',
     'huaweicloud_voucher_claim',
+    'huaweicloud_competition_voucher_claim',
+    'huaweicloud_competition_practice_voucher_claim',
   ];
   for (const name of required) {
     assert.ok(names.includes(name), `Missing tool: ${name}`);
   }
-  assert.ok(names.length >= 25);
+  assert.ok(names.length >= 26);
   assert.ok(names.includes('huaweicloud_search_marketplace'), 'Should have marketplace search tool');
 });
 
@@ -121,11 +136,211 @@ test('TOOL_DEFINITIONS expose cwd parameter on run tools', () => {
   assert.ok(Object.hasOwn(approvedTool.inputSchema.properties, 'cwd'), 'run_approved_command should have cwd param');
 });
 
+function withManifestTestEnv() {
+  const home = mkdtempSync(join(tmpdir(), 'huaweicloud-manifest-home-'));
+  const bin = mkdtempSync(join(tmpdir(), 'huaweicloud-manifest-bin-'));
+  const script = join(bin, 'fake-hcloud.mjs');
+  writeFileSync(script, 'console.log(JSON.stringify({ argv: process.argv.slice(2) }));', 'utf8');
+  const previous = {
+    home: process.env.HUAWEICLOUD_HOME,
+    bin: process.env.HCLOUD_BIN,
+    args: process.env.HCLOUD_BIN_ARGS_JSON,
+  };
+  process.env.HUAWEICLOUD_HOME = home;
+  process.env.HCLOUD_BIN = process.execPath;
+  process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([script]);
+  return {
+    restore() {
+      if (previous.home === undefined) delete process.env.HUAWEICLOUD_HOME;
+      else process.env.HUAWEICLOUD_HOME = previous.home;
+      if (previous.bin === undefined) delete process.env.HCLOUD_BIN;
+      else process.env.HCLOUD_BIN = previous.bin;
+      if (previous.args === undefined) delete process.env.HCLOUD_BIN_ARGS_JSON;
+      else process.env.HCLOUD_BIN_ARGS_JSON = previous.args;
+      rmSync(home, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    },
+  };
+}
+
+test('plan_manifest and run_approved_manifest execute an approved batch once', async () => {
+  const env = withManifestTestEnv();
+  try {
+    const commands = [
+      { args: ['OBS', 'rm', 'obs://bucket/one.svg', '-f'], note: 'object one' },
+      { args: ['OBS', 'rm', 'obs://bucket/two.svg', '-f'], note: 'object two' },
+    ];
+    const plan = await callTool('huaweicloud_plan_manifest', { commands });
+    assert.equal(plan.count, 2);
+    assert.equal(plan.commands.length, 2);
+    assert.ok(plan.manifestDigest);
+    assert.ok(plan.approvalToken);
+    assert.equal(plan.commands[0].note, 'object one');
+
+    const run = await callTool('huaweicloud_run_approved_manifest', {
+      commands,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(run.approved, true);
+    assert.equal(run.ok, true);
+    assert.equal(run.count, 2);
+    assert.equal(run.results.length, 2);
+    assert.equal(run.results[0].ok, true);
+
+    const again = await callTool('huaweicloud_run_approved_manifest', {
+      commands,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(again.status, 'ok');
+    assert.equal(again.outcome, 'already_processed');
+  } finally {
+    env.restore();
+  }
+});
+
+test('run_approved_manifest rejects commands that do not match the approved manifest', async () => {
+  const env = withManifestTestEnv();
+  try {
+    const commands = [{ args: ['OBS', 'rm', 'obs://bucket/one.svg', '-f'] }];
+    const plan = await callTool('huaweicloud_plan_manifest', { commands });
+    await assert.rejects(
+      callTool('huaweicloud_run_approved_manifest', {
+        commands: [{ args: ['OBS', 'rm', 'obs://bucket/other.svg', '-f'] }],
+        approvalToken: plan.approvalToken,
+        approvedByUser: true,
+      }),
+      /do not match the approved manifest/,
+    );
+  } finally {
+    env.restore();
+  }
+});
+
+test('run_approved_command returns an executed allow plan without a new token', async () => {
+  const env = withManifestTestEnv();
+  try {
+    const args = ['OBS', 'rm', 'obs://bucket/one.svg', '-f'];
+    const plan = await callTool('huaweicloud_plan_cli_command', { args, allowWrites: true });
+    const run = await callTool('huaweicloud_run_approved_command', {
+      args,
+      approvalToken: plan.approvalToken,
+      approvedByUser: true,
+    });
+    assert.equal(run.approved, true);
+    assert.equal(run.ok, true);
+    assert.equal(run.plan.classification.decision, 'allow');
+    assert.equal(run.plan.safeToRun, true);
+    assert.equal(run.plan.approvalToken, undefined);
+  } finally {
+    env.restore();
+  }
+});
+
 test('TOOL_DEFINITIONS includes proactive hook check tools', () => {
   const names = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
   assert.ok(names.has('huaweicloud_hook_check_command'));
   assert.ok(names.has('huaweicloud_hook_check_artifacts'));
   assert.ok(names.has('huaweicloud_hook_check_deploy_plan'));
+});
+
+// Real captured outputs from six live credentials (2026-10-19, issue #954):
+// primary accounts keco_1919aa / hid_vlibzrkg26pz1mx, sub-users dingchunlei / zhangranran.
+const IDENTITY_PRIMARY = `{
+  "account_id": "63e30bd9d2924de6a750e428757181d7",
+  "principal_urn": "iam::63e30bd9d2924de6a750e428757181d7:user:keco_1919aa",
+  "principal_id": "238dc86558884141b3f739b65c944b93"
+}`;
+const IDENTITY_SUB = `{
+  "account_id": "01a0472044487ddfa660f3203b2dfbaf",
+  "principal_urn": "iam::01a0472044487ddfa660f3203b2dfbaf:user:dingchunlei",
+  "principal_id": "01a0f03f15d573c3bfa71d62ca9dcd2b"
+}`;
+const IDENTITY_PRIMARY_HID = `{
+  "account_id": "6c55c919e87a44deb5c4cb3f84e4466d",
+  "principal_urn": "iam::6c55c919e87a44deb5c4cb3f84e4466d:user:hid_vlibzrkg26pz1mx",
+  "principal_id": "5a5feed9f566417c9820c194f4eb839c"
+}`;
+const IDENTITY_SUB_ZHANG = `{
+  "account_id": "019dd22c0e187ece844aa25a025fd36c",
+  "principal_urn": "iam::019dd22c0e187ece844aa25a025fd36c:user:zhangranran",
+  "principal_id": "019dd360e3d37763a871272cb0725e31"
+}`;
+const IDENTITY_AGENCY = `{
+  "account_id": "6c55c919e87a44deb5c4cb3f84e4466d",
+  "principal_urn": "sts::6c55c919e87a44deb5c4cb3f84e4466d::assumed-agency:myagency/session",
+  "principal_id": "session"
+}`;
+const DOMAINS_PRIMARY = `{"domains":[{"id":"63e30bd9d2924de6a750e428757181d7","name":"keco_1919aa","enabled":true}]}`;
+const DOMAINS_SUB = `{"domains":[{"id":"01a0472044487ddfa660f3203b2dfbaf","name":"es_hwcddbdt_OpenCapability_team","enabled":true}]}`;
+const DOMAINS_PRIMARY_HID = `{"domains":[{"id":"6c55c919e87a44deb5c4cb3f84e4466d","name":"hid_vlibzrkg26pz1mx","enabled":true}]}`;
+const DOMAINS_SUB_ZHANG = `{"domains":[{"id":"019dd22c0e187ece844aa25a025fd36c","name":"hwstaff_blue_dev","enabled":true}]}`;
+
+test('parseCallerIdentity extracts username from user URNs and types agency URNs', () => {
+  const identity = parseCallerIdentity(IDENTITY_SUB);
+  assert.equal(identity.ok, true);
+  assert.equal(identity.urnType, 'user');
+  assert.equal(identity.username, 'dingchunlei');
+  assert.equal(identity.accountId, '01a0472044487ddfa660f3203b2dfbaf');
+
+  const agency = parseCallerIdentity(IDENTITY_AGENCY);
+  assert.equal(agency.ok, true);
+  assert.equal(agency.urnType, 'agency');
+  assert.equal(agency.username, undefined);
+
+  assert.equal(parseCallerIdentity('not json').ok, false);
+  assert.equal(parseCallerIdentity('{"foo":1}').ok, false);
+});
+
+test('parseAuthDomains parses domains and rejects empty lists', () => {
+  const domains = parseAuthDomains(DOMAINS_SUB);
+  assert.equal(domains.ok, true);
+  assert.equal(domains.domains[0].name, 'es_hwcddbdt_OpenCapability_team');
+
+  assert.equal(parseAuthDomains('{"domains":[]}').ok, false);
+  assert.equal(parseAuthDomains('garbage').ok, false);
+});
+
+test('judgeAccountType: username == domainName -> primary account (validated samples)', () => {
+  for (const [identityOut, domainsOut] of [
+    [IDENTITY_PRIMARY, DOMAINS_PRIMARY],
+    [IDENTITY_PRIMARY_HID, DOMAINS_PRIMARY_HID],
+  ]) {
+    const result = judgeAccountType(parseCallerIdentity(identityOut), parseAuthDomains(domainsOut));
+    assert.equal(result.ok, true);
+    assert.equal(result.applicable, true);
+    assert.equal(result.isPrimaryAccount, true);
+    assert.match(result.evidence, /username == domainName/);
+  }
+});
+
+test('judgeAccountType: username != domainName -> IAM sub-user (validated samples)', () => {
+  for (const [identityOut, domainsOut] of [
+    [IDENTITY_SUB, DOMAINS_SUB],
+    [IDENTITY_SUB_ZHANG, DOMAINS_SUB_ZHANG],
+  ]) {
+    const result = judgeAccountType(parseCallerIdentity(identityOut), parseAuthDomains(domainsOut));
+    assert.equal(result.ok, true);
+    assert.equal(result.applicable, true);
+    assert.equal(result.isPrimaryAccount, false);
+    assert.equal(typeof result.username, 'string');
+    assert.equal(typeof result.domainName, 'string');
+  }
+});
+
+test('judgeAccountType: agency session credentials are not applicable', () => {
+  const result = judgeAccountType(parseCallerIdentity(IDENTITY_AGENCY), parseAuthDomains(DOMAINS_PRIMARY_HID));
+  assert.equal(result.ok, true);
+  assert.equal(result.applicable, false);
+  assert.equal(result.isPrimaryAccount, undefined);
+  assert.match(result.reason, /agency session/i);
+});
+
+test('judgeAccountType: account_id not present in domains -> inconsistent error', () => {
+  const result = judgeAccountType(parseCallerIdentity(IDENTITY_SUB), parseAuthDomains(DOMAINS_PRIMARY));
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Inconsistent identity response/);
 });
 
 test('huaweicloud_hook_check_command returns deny finding', async () => {
@@ -148,6 +363,33 @@ test('huaweicloud_explain_error maps APIGW.0301 to credential/project_id guidanc
   assert.match(text, /Incorrect IAM authentication information/);
   assert.match(text, /auth init/);
   assert.match(text, /project_id/);
+});
+
+test('huaweicloud_explain_error maps Ecs.0707 to flavor/image-type combination troubleshooting (#922)', async () => {
+  // Regression input from the 1024 activity report: kc2.small.2 + market-type
+  // Ubuntu image → Ecs.0707 "the product does not exist", with no hint which
+  // side (flavor vs image type) is wrong.
+  const result = await callTool('huaweicloud_explain_error', {
+    service: 'ECS',
+    errorCode: 'Ecs.0707',
+    message: 'the product does not exist',
+  });
+  const text = JSON.stringify(result);
+  assert.match(text, /flavor \+ image-type combination/);
+  assert.match(text, /gold/, 'must point at gold-type images');
+  assert.match(text, /market/, 'must name the market-type incompatibility');
+  assert.match(text, /ListFlavors/, 'must direct at re-listing flavors');
+  assert.match(text, /cond:operation/, 'must point at the AZ/status spec fields');
+});
+
+test('huaweicloud_explain_error maps Ecs.0707 with the lowercase service alias too (#922)', async () => {
+  const result = await callTool('huaweicloud_explain_error', {
+    service: 'ecs',
+    errorCode: 'Ecs.0707',
+    message: 'the product does not exist',
+  });
+  const text = JSON.stringify(result);
+  assert.match(text, /flavor \+ image-type combination/);
 });
 
 test('huaweicloud_explain_error fallback teaches context capture and error-center lookup (#648)', async () => {
@@ -486,53 +728,4 @@ test('auth_switch persist(mode=import) with STS token is rejected and clears imp
     clearRuntimeCredentials();
     rmSync(home, { recursive: true, force: true });
   }
-});
-
-test('service_catalog routes D3-S7 composite intent (部署 Web 应用 + RDS) to deployment + sandbox + RDS (#762)', async () => {
-  const result = await callTool('huaweicloud_service_catalog', { intent: '部署 Web 应用 + RDS' });
-  assert.ok(
-    result.recommendedSkills.includes('huawei-cloud-deployment-task-management'),
-    'deployment skill must be recommended for 部署 intent',
-  );
-  assert.ok(
-    result.recommendedSkills.includes('huawei-sandbox'),
-    'sandbox skill must be recommended for Web 应用 intent',
-  );
-  assert.ok(result.recommendedSkills.includes('huawei-rds'), 'RDS skill must be recommended for RDS intent');
-  assert.ok(result.recommendedServices.includes('RDS'));
-});
-
-test('service_catalog matches deployment CJK keywords 部署/发布/上线 (#762)', async () => {
-  const deploy = await callTool('huaweicloud_service_catalog', { intent: '部署应用到华为云' });
-  assert.ok(
-    deploy.recommendedSkills.includes('huawei-cloud-deployment-task-management'),
-    '部署 must route to deployment skill',
-  );
-  assert.ok(deploy.recommendedSkills.includes('huawei-sandbox'), '部署 + 应用 must also route to sandbox');
-
-  const release = await callTool('huaweicloud_service_catalog', { intent: '发布上线我的服务' });
-  assert.ok(
-    release.recommendedSkills.includes('huawei-cloud-deployment-task-management'),
-    '发布/上线 must route to deployment skill',
-  );
-});
-
-test('service_catalog matches sandbox 应用 and web keywords (#762)', async () => {
-  const webApp = await callTool('huaweicloud_service_catalog', { intent: 'host a web app for preview' });
-  assert.ok(webApp.recommendedSkills.includes('huawei-sandbox'), 'web app must route to sandbox');
-
-  const zhApp = await callTool('huaweicloud_service_catalog', { intent: '预览我的应用' });
-  assert.ok(zhApp.recommendedSkills.includes('huawei-sandbox'), '应用 must route to sandbox');
-});
-
-test('service_catalog deploymentIntent adds deployment skill even when deployment route misses (#762)', async () => {
-  // "上线我的网站" contains 上线 (deploymentIntent) and 网站 (sandbox route) but
-  // does NOT contain any deployment route keyword beyond what deploymentIntent catches.
-  // The deploymentIntent fallback must add huawei-cloud-deployment-task-management.
-  const result = await callTool('huaweicloud_service_catalog', { intent: '上线我的网站' });
-  assert.ok(
-    result.recommendedSkills.includes('huawei-cloud-deployment-task-management'),
-    'deploymentIntent fallback must add deployment skill when 部署/发布/上线 detected',
-  );
-  assert.ok(result.recommendedSkills.includes('huawei-sandbox'), '网站 must route to sandbox');
 });

@@ -1,5 +1,264 @@
 # Changelog
 
+## 1.1.19 (2026-12-04)
+
+- fix(server-install): address CodeQL alerts
+- chore(release): 1.1.15
+- chore: merge dev into main for 1.1.15 release (#1165)
+- chore(release): 1.1.14
+- chore(release): 1.1.13
+- chore: merge dev into main for 1.1.13 release (#1107)
+- chore(release): 1.1.12
+- chore: merge dev into main for 1.1.12 release (#1012)
+- chore(release): 1.1.10
+- chore: merge dev into main for 1.1.10 release (#973)
+- chore(release): 1.1.9 (#950)
+- chore: advance main to 1.1.9-next.3 (prepare 1.1.9 stable release) (#949)
+- chore(release): 1.1.8
+- chore: merge dev into main for 1.1.8 release (#892)
+- chore(release): 1.1.7
+- chore: merge dev into main for 1.1.7 release (#812)
+- chore(release): 1.1.6 (#796)
+- style: prettier normalize plugin manifests
+- chore(release): 1.1.6
+- chore(release): 1.1.5
+- chore: sync README beta badge to v1.1.5
+- chore: version override for 1.1.5 stable release
+- chore(release): 1.1.4
+- chore(release): 1.1.3 (#620)
+- chore: advance main to 1.1.3-next.4 (business keeps dev; prepare stable 1.1.3) (#619)
+- test(update-check): decouple upgrade-tag logic from repo package.json version
+- chore(release): 1.1.2
+- test: resolve structure.test.mjs to dev version (union-merge artifact)
+- chore(release): 1.1.1 (#515)
+- chore: merge dev into main for 1.1.1 stable release (#513)
+- chore: add dsh.bundle manifest for DSH plugin ecosystem
+- chore(release): 1.1.0 (#440)
+- chore: merge dev into main for 1.1.0 release (#438)
+- chore: version override for 1.1.0 stable release (#433)
+- docs: add Huawei Cloud npm mirror recommendation for China users
+- chore(release): 1.0.2
+- style: prettier format fix
+- feat: v1.0.2 stable - merge all dev changes
+- fix(release): update release trigger to workflow_dispatch and main push only
+- feat(release): sync release workflow to main, seed manifest with 1.0.1
+- fix(release): retire the live Publish Dev workflow on main
+- fix(release): restore full publish flow with quoted step names
+- fix(release): probe publish job with environment only
+- fix(release): probe without job outputs and needs.outputs wiring
+- fix(release): restore full tag-gated publish logic
+- fix(release): reduce npm-publish workflow to minimal probe
+- fix(release): drop workflow_dispatch inputs, derive dist-tag from the tag version
+- fix(release): rename publish workflow to npm-publish to recover a fresh workflow_dispatch index
+- fix(release): add pack-verify script to main
+- fix(release): sync ci.yml with pack verification to main
+- fix(release): add tag-gated Publish workflow to main so workflow_dispatch works from tags
+
+## 1.1.19-next.1 (2026-12-03)
+
+- Release
+
+## 1.1.19-next.0 (2026-12-03)
+
+- chore: set version override to 1.1.19 for next preview release
+- chore: set version override to 1.1.20 for next preview release
+- feat(voucher): 新增实践赛代金券并下线通用券提醒
+- style(test): 格式化 codearts agent 检测用例
+- feat(telemetry): 识别 CodeArts Web 与 CodeArts Work(npx)
+
+## 1.1.15-next.2 (2026-11-20)
+
+- style(skills): format iac/obs table rows
+- style(test): format manifest approval test
+- feat(cli): add batch manifest approval and fix executed-plan output
+
+## 1.1.15-next.1 (2026-11-17)
+
+- Release
+
+## 1.1.15-next.0 (2026-11-17)
+
+- chore: set version override to 1.1.15 for next preview release
+
+## 1.1.14-next.5 (2026-11-13)
+
+- feat(sandbox): 增加沙箱池选型门禁
+- fix(sandbox): 修复仅 session_id 时终端会话未关闭
+- feat(sandbox): 新增关机工具与持久化核时提示
+- fix(sandbox): 补齐模板配额错误码结构化出口与三码口径
+- fix(sandbox): 透传 HDKIT_TEMPLATE_QUOTA_EXCEEDED 提示
+
+## 1.1.14-next.4 (2026-11-12)
+
+- style(sandbox): format resource-pool table
+- fix(sandbox): align resource-pool lifetime wording
+- fix(sandbox): keep lifetime reminders out of the final report
+
+## 1.1.14-next.3 (2026-11-12)
+
+- fix(install): gate update on the node floor
+- fix(install): raise the Node floor to 22.19
+- fix(install): support the Node 22.5 floor without top-level sqlite
+
+## 1.1.14-next.2 (2026-11-10)
+
+- chore: set version override to 1.1.14 for next preview release
+- fix(update): keep upgrade backups and strip credentials from npx
+- style(update): prettier
+- docs(update): describe the write-set gate and full snapshot coverage (#1117)
+- fix(sandbox): pass the 409 version gate through every hdkit tool exit (#1117 optional #5)
+- fix(update): extract the real npm failure reason, not npm warn noise (#1117 optional #1)
+- fix(update): cover version manifests in the upgrade snapshot and verify real rewrites (#1117 R3)
+- fix(update): gate auto-upgrade on the update write set (#1117 R2)
+- fix(update): mask auto-upgrade in hdkitservice tests (#1117 R1)
+- feat(update): add silent auto-upgrade
+- feat(sandbox): only support pool_type in connect
+
+## 1.1.13-next.8 (2026-11-05)
+
+- feat(sandbox): auto-retry connect on gateway 502/504
+
+## 1.1.13-next.7 (2026-11-05)
+
+- feat(sandbox): structured guidance for the forced version gate
+
+## 1.1.13-next.6 (2026-11-05)
+
+- fix(sandbox): address devbridge cleanup review findings
+- test(sandbox): mock selective cleanup in the connect call-tool test
+- fix(sandbox): refresh the devbridge CLI token before cleanup listing
+- fix(sandbox): give devbridge cleanup execs enough time and retry transient terminal timeouts
+- fix(sandbox): prune ghost keepalive entries and skip cleanup on list failure
+- feat(sandbox): selective devbridge tunnel cleanup
+- fix(sandbox): validate devbridge keys with a real API call and heal renew failures
+- fix(sandbox): report the effective devbridge auth mode after auto-create
+
+## 1.1.13-next.5 (2026-11-04)
+
+- refactor(sandbox): use reclaimMinutes for consistent units
+- style(sandbox): apply prettier formatting
+- feat(sandbox): server-driven pool lifecycle hints on connect/expose
+
+## 1.1.13-next.4 (2026-11-04)
+
+- refactor(sandbox): 去掉孤儿清理的 last_used_at 检查（1+1 配额下过度设计）
+- fix(sandbox): QA 审查返修——AK/SK 残留清理 + 失效自愈接线 + 孤儿活跃检查
+- feat(sandbox): devbridge 认证固定 API Key——AK/SK 移除 + 自动创建 + 两池分流
+- fix(sandbox): deploy_nginx/probe 标记解析补齐 OSC 转义剥离（#946 漏网）
+
+## 1.1.13-next.3 (2026-11-03)
+
+- Release
+
+## 1.1.13-next.2 (2026-11-03)
+
+- fix(sandbox): 回显字段双读兜底——pool_type/poolType 命名漂移防御
+- fix(sandbox): QA 审查返修——remediation 穿透 MCP 边界 + 判断项五连
+- feat(sandbox): 两池 pool_type 客户端适配——透传/429 双码/TTL 播报/模式提示/烧核播报
+- style: fix prettier formatting (plugin manifests capabilities collapse, plan.md table align) #1071
+- docs(sandbox): #1071 spec/plan/task for resource pool finalized semantics
+- chore(release): #1071 bump 1.1.13-next.1
+- test(sandbox): #1071 acceptance guards for resource pool finalized semantics
+- feat(sandbox): #1071 quota/429+Retry-After semantics in sandbox tool descriptions
+- feat(sandbox): #1071 resource pool routing + lifecycle finalized semantics in skill
+
+## 1.1.13-next.0 (2026-10-29)
+
+- chore: set version-override to 1.1.13 (#1050)
+- style: prettier format issue-1040 test file
+- feat: #1040 agent 识别兜底收敛 unknown + 对外请求统一携带 X-HW-Agent 头
+- fix: 升级 undici 至 ^8.12.3 修复 npm audit 高危漏洞
+- feat(sandbox): Stack-Selection Gate - 工作台/CRUD 请求强制走 PostgREST 全栈路径（#1021） (#1022)
+- test: #1014 遥测分级上报单测 + 文档
+- feat: #1014 领券类工具 P0 同步 flush + cacheUserHash
+- feat: #1014 telemetry flush 可 await + 身份字段兜底 + 退出兜底 flush
+- feat: #1019 PG data 目录迁 /workspace 数据盘 + 补充沙箱重启恢复清单 (#1020)
+- docs(sandbox): backfill 2026-10 fullstack deployment field notes into fullstack-postgrest.md (#1016) (#1017)
+- fix: #1014 setup-cli telemetry 目录尊重 HUAWEICLOUD_DEVKIT_HOME
+- fix: #1014 telemetry flush 前重新解析并回填 userHash
+- docs: #1014 遥测 user_hash 遗漏修复 spec/plan/task
+
+## Unreleased
+
+- feat(sandbox): Stack-Selection Gate in huawei-sandbox — 工作台/workbench/全栈/CRUD requests are classified as full-stack workbench deployments (PostgreSQL + PostgREST default) with a pre-code checkpoint that redirects SPA-only starts; frontmatter trigger words widened (#1021)
+
+## 1.1.12-next.0 (2026-10-22)
+
+- chore: set version override to 1.1.12 for next preview release
+- docs(voucher): claimed-prefix match widened to cover legacy 已领取 message
+- docs(voucher): already-claimed UX explains real-name-level dedup
+- docs(voucher): UX row for HDKIT_NOT_CODEARTS_OFFICEACE_USER (CodeArts OR OfficeAce)
+- docs(voucher): ops copy for HDKIT_NOT_CODEARTS_USER UX row
+- docs(voucher): UX row for HDKIT_NOT_CODEARTS_USER (copy placeholder, ops TBD)
+
+## 1.1.11 (2026-10-22)
+
+- fix(sandbox): createConnection() classifies transient/restriction errors (HDKIT_SUB_ACCOUNT_RESTRICTED / HD.83700029 drift) and retries with backoff — retry-exhausted errors carry a non-misleading hint instead of the server's "switch to the main account" advice (#997)
+- fix(sandbox): exposeTunnel() probes devbridge version inside the auth waterfall — 0.1.x returns structured devbridge_too_old + remediation before exposing; no-Tunnel-URL failures return ok:false with the version read back (#998)
+- fix(sandbox): devbridge installs to /workspace/.local/bin (survives reboots) + persistence table for data-disk vs system-disk paths (#999)
+- fix(sandbox): tunnel probe/verify curls pass --noproxy '*' — injected proxy returned 502/404 fakes for working tunnels (#1000)
+- fix(safety): obsutilWrites no longer grades nonexistent cors/website subcommands (#1001)
+- feat(obs): huaweicloud_obs_set_cors tool — AWS4-signed PUT/GET/DELETE /?cors via the shared obsSignedRequest; rejects HEAD-less rules at the input boundary (p01) and returns an OPTIONS preflight verify hint (#1003)
+- fix(huawei-ecs): Ecs.0044 volume-type sellout mapping + RHEL-family firewalld coverage with no-SSH recovery path (#971)
+- fix(safety): admin-port deny remediation now points at /32 egress-IP rules and the cloud-init no-SSH path (#971)
+- docs(huawei-ecs): large-user_data JSON-file path (--skeleton / --cli-jsonInput / --dryrun) + anti-pattern warning against abandoning the MCP approval channel (#964)
+
+## 1.1.10-next.2 (2026-10-20)
+
+- docs(huawei-ecs): large-user_data JSON-file path — keep the MCP approval channel
+
+## 1.1.10-next.0 (2026-10-20)
+
+- chore: sync README beta badge to 1.1.10
+- chore: set version override to 1.1.10 for next preview release
+- fix(sandbox): upload_file auto-creates remote parent dir + honest local-path errors
+- [1024活动第二批] 修复沙箱部署链路假成功/假告警与错误码映射缺口，补强 ECS/沙箱/IAC 技能文档踩坑指引 (#935) (#937)
+- style: prettier table alignment for #954 files (CI format)
+- chore: sync AGENTS.md tool count (39 -> 43) and changelog for #954
+- fix(safety): stop misclassifying STS GetCallerIdentity as credential exposure
+- docs(iam): primary-account judgment rule in skill + quick-ref
+- feat(iam): add huaweicloud_check_account_type tool
+- fix(safety): close tokenization bypasses in command classifier (#927) (#928)
+
+## 1.1.9-next.3 (2026-10-18)
+
+- fix(sandbox): strip OSC/CSI escapes in all DB_* parsers — root-cause fix for #946 (#947)
+
+## 1.1.9-next.2 (2026-10-18)
+
+- fix(sandbox): treat gateway-level tunnel errors as unreachable — root-cause fix for #943
+- Revert "feat(opencode): native plugin — 42 MCP tools as in-process custom tools (1.1.9-next.1) (#940)" (#941)
+- feat(opencode): native plugin — 42 MCP tools as in-process custom tools (1.1.9-next.1) (#940)
+- fix: 1024活动体验实测批次 — 沙箱隧道假成功 / auth persist 假输出 / CLI ok 判定 / ECS 指引 (#919-#922)
+- skills: enforce mandatory deployment-target gate via question tool (#3) (#918)
+
+## 1.1.9-next.0 (2026-10-14)
+
+- chore: set version-override to 1.1.9 + sync badge (prepare 1.1.9-next.0) (#913)
+- fix(auth): unify onboarding guidance + error surface — root-cause fix for #900 (#905)
+- docs(huawei-obs): document OBS Content-Disposition forced-download trap from real test (#899)
+- docs(voucher): add HDKIT_COMPETITION_NOT_CONFIGURED UX row for competition voucher
+
+## 1.1.8-next.3 (2026-10-12)
+
+- style(skills): prettier table alignment for voucher SKILL.md (CI format)
+- feat(voucher): competition voucher claim tool for xiaohongshu skill competition
+- feat: OpenCode V2 install support with V1/V2 dual compatibility (#863)
+- fix: #871 disclose userHash and capability fields in telemetry README
+- feat: #871 disclose telemetry mechanism in README
+
+## 1.1.8-next.2 (2026-10-09)
+
+- fix(security): resolve npm audit failures and scope the CI gate to shipped deps
+- style: prettier formatting for the auth waterfall files
+- feat(sandbox): auto-acquire DevBridge API Key from the sandbox keyring
+- feat(skills): rename 8 service skills to huawei-cloud-* prefix (#834)
+- chore(release): 1.1.8-next.1
+- KooCLI first-use experience: background auto-install + friendly hint + no-restart hot-reload (#832)
+- refactor(sandbox): rename resolveProxyNodePort 2nd param to nginxListenPort (#738)
+- fix(sandbox): proxy nginx listens on targetPort with collision-safe nodePort (#738)
+- fix(approval): implement D4-24 precise JSON contract for token expiry/replay (#745)
+
 ## 1.1.8-next.0 (2026-09-29)
 
 - chore: set version-override to 1.1.8 (prepare 1.1.8-next) (#829)
@@ -968,6 +1227,36 @@
 - docs: Huawei Core 设计审查报告 v1 + v2
 - docs: huawei-core plugin system design
 - Initial commit
+
+## 1.1.3 (2026-09-11)
+
+- chore: advance main to 1.1.3-next.4 (business keeps dev; prepare stable 1.1.3) (#619)
+- test(update-check): decouple upgrade-tag logic from repo package.json version
+- chore(release): 1.1.2
+- test: resolve structure.test.mjs to dev version (union-merge artifact)
+- chore(release): 1.1.1 (#515)
+- chore: merge dev into main for 1.1.1 stable release (#513)
+- chore: add dsh.bundle manifest for DSH plugin ecosystem
+- chore(release): 1.1.0 (#440)
+- chore: merge dev into main for 1.1.0 release (#438)
+- chore: version override for 1.1.0 stable release (#433)
+- docs: add Huawei Cloud npm mirror recommendation for China users
+- chore(release): 1.0.2
+- style: prettier format fix
+- feat: v1.0.2 stable - merge all dev changes
+- fix(release): update release trigger to workflow_dispatch and main push only
+- feat(release): sync release workflow to main, seed manifest with 1.0.1
+- fix(release): retire the live Publish Dev workflow on main
+- fix(release): restore full publish flow with quoted step names
+- fix(release): probe publish job with environment only
+- fix(release): probe without job outputs and needs.outputs wiring
+- fix(release): restore full tag-gated publish logic
+- fix(release): reduce npm-publish workflow to minimal probe
+- fix(release): drop workflow_dispatch inputs, derive dist-tag from the tag version
+- fix(release): rename publish workflow to npm-publish to recover a fresh workflow_dispatch index
+- fix(release): add pack-verify script to main
+- fix(release): sync ci.yml with pack verification to main
+- fix(release): add tag-gated Publish workflow to main so workflow_dispatch works from tags
 
 ## 1.1.3-next.4 (2026-09-10)
 

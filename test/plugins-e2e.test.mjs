@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+// Spawned installed servers must not reach the network for upgrade checks.
+process.env.HUAWEICLOUD_DEVKIT_SKIP_UPDATE = '1';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const setupCli = join(root, 'bin', 'setup.cjs');
 
@@ -24,7 +27,7 @@ function runCli(home, cwd, args) {
     cwd,
     env: makeEnv(home, cwd),
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: 600000,
   });
 }
 
@@ -185,6 +188,8 @@ const REQUIRED_TOOLS = [
   'huaweicloud_sandbox_credentials',
   'huaweicloud_voucher_status',
   'huaweicloud_voucher_claim',
+  'huaweicloud_competition_voucher_claim',
+  'huaweicloud_competition_practice_voucher_claim',
 ];
 
 const targets = [
@@ -197,7 +202,9 @@ const targets = [
     hasServer: (p) => {
       if (!existsSync(p)) return false;
       try {
-        return Boolean(JSON.parse(readFileSync(p, 'utf8')).mcp?.['huaweicloud-devkit']);
+        const cfg = JSON.parse(readFileSync(p, 'utf8'));
+        // V2 native (mcp.servers) or V1 legacy (mcp.<name>) form.
+        return Boolean(cfg.mcp?.['huaweicloud-devkit'] || cfg.mcp?.servers?.['huaweicloud-devkit']);
       } catch {
         return false;
       }

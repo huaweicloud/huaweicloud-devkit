@@ -394,7 +394,7 @@ export function planHcloudCommand(args, options = {}) {
     warnings,
     classification: applyPreflightFindings(classification, sgFindings),
     sgFindings,
-    approvalToken: createApprovalToken(normalizedArgs),
+    approvalToken: options.createToken === false ? undefined : createApprovalToken(normalizedArgs),
     safeToRun: classification.decision === 'allow',
   };
 }
@@ -659,11 +659,39 @@ function runHcloudOnce(plan, options) {
         });
         return;
       }
+      // #921: the ok verdict converges on the exit code plus structured error
+      // parsing (errorCode-first, handled above). Two false-positive classes
+      // are closed here:
+      //   1. exit code 0 but the output carries a KooCLI parameter error (e.g.
+      //      `--delete_ip` instead of `--delete_publicip`) — the command never
+      //      executed; report ok:false with a PARAM_ERROR errorCode.
+      //   2. non-zero exit code with "successfully" in the output — the old
+      //      broad regex flagged ANY failure mentioning "successfully". It is
+      //      narrowed to OBS obsutil-style commands (which are known to return
+      //      non-zero exit codes on success, #57) AND require the output to
+      //      carry no error indicators.
+      const combined = `${stdout}${stderr}`;
+      const paramError = combined.match(
+        /\[?(?:ERROR|USE_ERROR)\]?[: ]*(?:unknown parameter|unknown option|incorrect (?:option|switch|parameter)|invalid (?:parameter|argument)|参数不存在|参数错误|无效的参数)[^\n]*/i,
+      );
+      if (paramError) {
+        finish({
+          ok: false,
+          exitCode: code,
+          signal,
+          errorCode: 'PARAM_ERROR',
+          errorMessage: paramError[0].trim(),
+          stdout: redactOutput(stdout),
+          stderr: redactOutput(stderr),
+          plan,
+        });
+        return;
+      }
+      const isObsCommand = /^obs\b/i.test(String(plan.rawArgs?.[0] || ''));
+      const successText = /successfully/i.test(combined);
+      const errorIndicators = /error|failed|失败|invalid|not found|denied|拒绝/i.test(combined);
       finish({
-        ok:
-          code === 0 ||
-          (code !== 0 &&
-            /successfully|succ?ess.*\[200\]|create bucket successfully|upload successfully/i.test(stdout + stderr)),
+        ok: code === 0 || (isObsCommand && successText && !errorIndicators),
         exitCode: code,
         signal,
         stdout: redactOutput(stdout),
@@ -771,8 +799,22 @@ export function extractApiError(stdout) {
   return null;
 }
 
+// A4 (#935): KooCLI 7.2.x prints a version-upgrade banner on EVERY command
+// output (e.g. 「可执行 hcloud update 更新至 7.3.12」), which floods agent
+// conversations and drowns the actual result. Banner lines are stripped from
+// command output here; the only upgrade hint DevKit emits is check_cli/doctor's
+// soft, one-shot mismatch hint — kooCliVersion in package.json is the single
+// source of truth for the paired version, and check_cli/doctor keep their
+// non-blocking semantics.
+export function stripKooCliUpdateBanner(output) {
+  return String(output || '')
+    .split('\n')
+    .filter((line) => !(/hcloud\s+update/i.test(line) && /更新至|update to/i.test(line)))
+    .join('\n');
+}
+
 export function redactOutput(output) {
-  let text = String(output || '');
+  let text = stripKooCliUpdateBanner(String(output || ''));
   const bracketIdx = text.indexOf('{');
   if (bracketIdx > 0) text = text.substring(bracketIdx);
   try {

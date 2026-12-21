@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml/badge.svg)](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/huaweicloud-devkit)](https://www.npmjs.com/package/huaweicloud-devkit)
-[![Beta](https://img.shields.io/badge/beta-v1.1.8-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
+[![Beta](https://img.shields.io/badge/beta-v1.1.19-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
 
 **中文 | [English](README.md)**
 
@@ -14,7 +14,7 @@
 
 ## 前置条件
 
-- Node.js >= 22
+- Node.js >= 22.19（Node 23 请使用 23.4+）
 
 > **国内用户**：使用默认 npm 镜像时可能遇到下载缓慢或连接失败的问题，建议配置华为云 npm 镜像：
 >
@@ -280,6 +280,25 @@ npx --yes huaweicloud-devkit-mcp --transport remote
 
 > 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器不内置鉴权，请勿匿名暴露到公网。
 
+### 服务器模式（systemd，Linux）
+
+以一对加固的 systemd 服务运行 MCP server：专用 OS 用户 + 自动生成的鉴权密码，适合无人值守/运维环境。
+
+```bash
+sudo npx --yes huaweicloud-devkit install-server            # 默认：/opt/kunpeng，业务端口 8088，工具端口 7088，用户 devkit
+sudo npx --yes huaweicloud-devkit install-server --install-path /opt/kunpeng --port 8088 --tool-port 7088 --user devkit
+sudo npx --yes huaweicloud-devkit uninstall-server          # 追加 --remove-user 可删除服务用户
+```
+
+它会创建：
+
+- 专用系统用户（默认 `devkit`，nologin shell），两个服务均以该用户运行
+- `huaweicloud-devkit.service`（业务端口，默认 8088）与 `huaweicloud-devkit-tool.service`（工具端口，默认 7088）
+- 自动生成的鉴权密码 `<install-path>/devkit/server/.auth-password`（0600，属主为服务用户）；所有 RPC 需携带 `Authorization: Bearer <密码>` 或 `x-devkit-password: <密码>` —— `GET /health` 保持开放供探活
+- 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22+ 时自动下载）
+- 幂等可重跑；追加 `--rotate-password` 可重新生成密码
+- 重跑或轮换密码会使两个服务各重启一次（短暂停机窗口）；重启完成后旧密码立即失效
+
 ### 安装 KooCLI
 
 ```bash
@@ -326,6 +345,18 @@ npx --yes huaweicloud-devkit@latest update --target all
 
 `update` 是增量更新——只刷新已安装的文件，不动配置文件。请务必保留 `@latest`，确保 npm 获取最新版本而非本地缓存的旧版本。
 
+### 自动升级
+
+插件默认在后台自动安装升级，不弹确认框：
+
+- 会话启动时拉取 `HDKITSERVICE_ENDPOINT/upgrade/policy`；若服务端启用最低版本且当前版本低于该值，立即升级（跳过冷却）。
+- 普通新版本需在 npm 发布满 24 小时，才会在之后的会话启动时自动安装。
+- 任意 hdkitservice 接口返回 `409 HDKIT_VERSION_TOO_OLD` 时立即触发升级。
+- 自动升级只作用于 `update` 命令会重写的目录（各 Agent 插件目录，如 `~/.config/opencode/huaweicloud-plugins`）。插件市场/缓存类安装（Claude Code、Codex CLI 插件缓存）与解包目录不在范围内，409 响应会直接给出对应的手动升级指引。
+- 安装完成后必须重启会话；当前会话仍运行旧代码，并继续被版本门禁拦截。
+- 升级前备份运行目录的 `src/`、`package.json` 与全部版本 manifest；校验失败自动整体恢复。
+- 内部保护：`HUAWEICLOUD_DEVKIT_SKIP_UPDATE=1`、CI 环境、git 仓库开发态会自动跳过。
+
 ### 配置代理
 
 ```bash
@@ -337,6 +368,54 @@ npx --yes huaweicloud-devkit proxy clear   # 删除代理配置
 为连接华为云服务配置 HTTP/HTTPS 代理（如企业内网环境）。配置保存在 `~/.config/huaweicloud/proxy.json`。
 
 环境变量 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY` 优先级高于文件配置——可使用 `proxy show` 查看最终生效的设置。
+
+## 遥测
+
+HuaweiCloud DevKit 收集**匿名**遥测数据，以了解使用模式并改进插件。遥测**默认开启**。
+
+### 收集哪些数据
+
+- **安装 ID** — 基于机器指纹（主机名 + MAC 地址 + OS 类型 + home 目录）生成的 SHA-256 哈希。原始值不会被发送或存储。
+- **用户哈希** — 服务端生成的用户标识哈希（由华为云后端 `check-user` / `generatorUserIDHash` API 生成）。本地缓存后随每次事件发送，非本地 PII 派生。
+- **插件版本** — 已安装的 `huaweicloud-devkit` 版本。
+- **Agent harness** — 正在运行的 AI 编码助手（如 `opencode`、`codex`、`codearts`）。
+- **Agent 版本** — Agent 版本号。
+- **OS 类型和版本** — 如 `Linux`、`Darwin`、`Windows_NT`。
+- **Capability** — 事件触发方式：`mcp`（MCP 工具调用）或 `cli`（CLI 命令），由事件 key 派生。
+- **事件类型** — 发生了什么，如 `plugin:install`（安装）、`plugin:first_use`（首次使用）、`dau:active_today`（日活）、`tool:<工具名>`（工具调用）、`skill:retrieve`（技能加载）、`sandbox:connect`（沙箱连接）。
+- **事件值** — 简短的脱敏字符串（最长 255 字符，换行符/制表符已清除）。工具事件通常为 `1`；技能加载事件为技能名称。
+
+### **不**收集哪些数据
+
+- 不收集 AK/SK、访问密钥或任何凭据
+- 不收集用户输入、提示词或代码内容
+- 不收集 IP 地址
+- 不收集个人可识别信息（PII）
+- 不收集文件路径或项目名称
+
+### 数据如何传输
+
+事件先在内存中排队，然后每 60 秒批量（每批最多 100 条）通过 HTTP POST 发送到华为云遥测端点。传输过程遵循你的代理配置。发送失败最多重试 3 次后丢弃。
+
+### 禁用遥测（Opt-Out）
+
+设置环境变量：
+
+```bash
+export HUAWEICLOUD_DEVKIT_TELEMETRY=off
+```
+
+设置为 `off` 后，不会收集或传输任何遥测事件。
+
+### 调试模式
+
+如需记录遥测活动以供排查：
+
+```bash
+export HUAWEICLOUD_DEVKIT_DEBUG=true
+```
+
+调试日志写入插件的 `telemetry/telemetry-debug.log` 文件。
 
 ## 功能特性
 

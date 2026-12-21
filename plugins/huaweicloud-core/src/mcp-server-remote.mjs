@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
@@ -8,19 +9,51 @@ import { dispatch } from './mcp-protocol.mjs';
 export const DEFAULT_PORT = 9528;
 export const DEFAULT_HOST = '127.0.0.1';
 
-export async function startRemoteServer({ port = DEFAULT_PORT, host = DEFAULT_HOST } = {}) {
+// Pure helper: decide whether an HTTP request carries the expected password.
+// Accepted in either the `Authorization: Bearer <pwd>` header or the
+// `x-devkit-password: <pwd>` header. Exported for tests.
+export function verifyAuthPassword(headers, expected) {
+  if (!expected) return true;
+  const auth = String(headers['authorization'] || '').trim();
+  if (auth.startsWith('Bearer ') && auth.slice(7).trim() === expected) return true;
+  const direct = String(headers['x-devkit-password'] || '').trim();
+  return direct.length > 0 && direct === expected;
+}
+
+export async function startRemoteServer({ port = DEFAULT_PORT, host = DEFAULT_HOST, authPasswordFile } = {}) {
+  let authPassword = '';
+  if (authPasswordFile) {
+    authPassword = readFileSync(authPasswordFile, 'utf8').trim();
+  }
   const server = createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Accept, Authorization',
+      'Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Accept, Authorization, X-DevKit-Password',
     );
     res.setHeader('Access-Control-Expose-Headers', 'MCP-Protocol-Version, Mcp-Session-Id');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && req.url.split('?')[0] === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (authPassword && !verifyAuthPassword(req.headers, authPassword)) {
+      res.writeHead(401, {
+        'Content-Type': 'application/json',
+        'WWW-Authenticate': 'Bearer realm="huaweicloud-devkit-mcp"',
+      });
+      res.end(
+        JSON.stringify({ error: 'Unauthorized', hint: 'send Authorization: Bearer <password> or x-devkit-password' }),
+      );
       return;
     }
 
@@ -100,7 +133,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const port = portIdx > -1 ? Number(process.argv[portIdx + 1]) : DEFAULT_PORT;
   const hostIdx = process.argv.indexOf('--host');
   const host = hostIdx > -1 && process.argv[hostIdx + 1] ? process.argv[hostIdx + 1] : DEFAULT_HOST;
-  startRemoteServer({ port, host }).catch((error) => {
+  const authIdx = process.argv.indexOf('--auth-password-file');
+  const authPasswordFile = authIdx > -1 && process.argv[authIdx + 1] ? resolve(process.argv[authIdx + 1]) : undefined;
+  startRemoteServer({ port, host, authPasswordFile }).catch((error) => {
     process.stderr.write(`Failed to start MCP remote server: ${error.message}\n`);
     // eslint-disable-next-line n/no-process-exit -- fatal startup error in standalone CLI mode
     process.exit(1);

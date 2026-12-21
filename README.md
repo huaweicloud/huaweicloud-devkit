@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml/badge.svg)](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/huaweicloud-devkit)](https://www.npmjs.com/package/huaweicloud-devkit)
-[![Beta](https://img.shields.io/badge/beta-v1.1.8-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
+[![Beta](https://img.shields.io/badge/beta-v1.1.19-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
 
 **[中文](README.zh-CN.md) | English**
 
@@ -14,7 +14,7 @@ Supports OpenCode, Codex, CodeArts Agent, WorkBuddy, DeepSeek Harness (DSH), Off
 
 ## Prerequisites
 
-- Node.js >= 22
+- Node.js >= 22.19 (Node 23 requires 23.4+)
 
 > **China mainland users**: If you experience slow downloads or connection issues with the default npm registry, configure the Huawei Cloud npm mirror:
 >
@@ -284,6 +284,25 @@ It listens on `127.0.0.1:9528` by default. Then connect with a remote config (op
 
 > Use `--port <port>` if 9528 is taken and update `url` accordingly; add `--host 0.0.0.0` for LAN access. The remote server has no built-in auth — do not expose it anonymously to the public internet.
 
+### Server Mode (systemd, Linux)
+
+Runs the MCP server as a pair of hardened systemd services with a dedicated OS user and generated auth password — for unattended/ops environments.
+
+```bash
+sudo npx --yes huaweicloud-devkit install-server            # defaults: /opt/kunpeng, business 8088, tool 7088, user devkit
+sudo npx --yes huaweicloud-devkit install-server --install-path /opt/kunpeng --port 8088 --tool-port 7088 --user devkit
+sudo npx --yes huaweicloud-devkit uninstall-server          # add --remove-user to delete the service user
+```
+
+What it provisions:
+
+- Dedicated system user (default `devkit`, nologin shell) that runs both services
+- `huaweicloud-devkit.service` (business port, default 8088) and `huaweicloud-devkit-tool.service` (tool port, default 7088)
+- Generated auth password at `<install-path>/devkit/server/.auth-password` (0600, owned by the service user); every RPC requires `Authorization: Bearer <password>` or `x-devkit-password: <password>` — `GET /health` stays open for probes
+- Self-contained runtime under `<install-path>/devkit/app` (Node.js 22+ is auto-provisioned when missing)
+- Idempotent: re-running refreshes services; add `--rotate-password` to regenerate the password
+- Side effect: re-runs and password rotation restart both services (brief downtime window); the previous password stops working as soon as the restart completes
+
 ### Install KooCLI
 
 ```bash
@@ -332,6 +351,18 @@ npx --yes huaweicloud-devkit@latest update --target all
 config. Always keep `@latest` so npm fetches the newest version instead of a
 locally cached older one.
 
+### Automatic upgrades
+
+The plugin upgrades itself in the background; there is no confirmation prompt:
+
+- At session start it fetches `HDKITSERVICE_ENDPOINT/upgrade/policy`; when the server enforces a minimum version and the client is below it, the upgrade runs immediately (bypassing the cooldown).
+- An ordinary new version is installed at a later session start only after it has been on npm for 24 hours.
+- Any `409 HDKIT_VERSION_TOO_OLD` from a hdkitservice endpoint triggers the same immediate upgrade.
+- Auto-upgrade only applies when the plugin runs from a directory the `update` command rewrites (per-agent plugin dirs such as `~/.config/opencode/huaweicloud-plugins`). Marketplace/cache installs (Claude Code, Codex CLI plugin cache) and unpacked tarballs get a manual-upgrade hint instead — the 409 response carries it.
+- Restart the session after installation; the current session keeps running the old code and remains blocked by the version gate.
+- Before an upgrade the running dir's `src/`, `package.json`, and the plugin version manifests are backed up; if verification against the backup fails, everything is restored.
+- Internal guards: `HUAWEICLOUD_DEVKIT_SKIP_UPDATE=1`, CI environments, and git checkouts skip automatic upgrades.
+
 ### Configure Proxy
 
 ```bash
@@ -343,6 +374,54 @@ npx --yes huaweicloud-devkit proxy clear   # remove proxy configuration
 Configures HTTP/HTTPS proxy for connections to Huawei Cloud services (e.g. enterprise intranet environments). Settings are saved to `~/.config/huaweicloud/proxy.json`.
 
 Environment variables `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` take precedence over the file configuration — use `proxy show` to inspect the effective settings.
+
+## Telemetry
+
+HuaweiCloud DevKit collects **anonymous** telemetry to understand usage patterns and improve the plugin. Telemetry is **enabled by default**.
+
+### What We Collect
+
+- **Installation ID** — a SHA-256 hash derived from a machine fingerprint (hostname + MAC address + OS type + home directory). The raw values are never sent or stored.
+- **User hash** — a server-generated user identifier hash (produced by the Huawei Cloud backend `check-user` / `generatorUserIDHash` API). It is cached locally and sent with every event; it is not derived from any local PII.
+- **Plugin version** — the installed `huaweicloud-devkit` version.
+- **Agent harness** — which AI coding agent is running (e.g. `opencode`, `codex`, `codearts`).
+- **Agent version** — the agent's version string.
+- **OS type and version** — e.g. `Linux`, `Darwin`, `Windows_NT`.
+- **Capability** — how the event was triggered: `mcp` (MCP tool invocation) or `cli` (CLI command), derived from the event key.
+- **Event type** — what happened, e.g. `plugin:install`, `plugin:first_use`, `dau:active_today` (daily active), `tool:<tool_name>`, `skill:retrieve`, `sandbox:connect`.
+- **Event value** — a short sanitized string (max 255 chars, newlines/tabs stripped). For tool events this is typically `1`; for skill retrieval it is the skill name.
+
+### What We Do **Not** Collect
+
+- No AK/SK, access keys, or any credentials
+- No user input, prompts, or code content
+- No IP addresses
+- No personally identifiable information (PII)
+- No file paths or project names
+
+### How Data Is Transmitted
+
+Events are queued in memory and sent in batches (up to 100 events per batch) via HTTP POST to Huawei Cloud's telemetry endpoint every 60 seconds. Transmission respects your proxy configuration. Failed requests are retried up to 3 times, then dropped.
+
+### Disable Telemetry (Opt-Out)
+
+Set the environment variable:
+
+```bash
+export HUAWEICLOUD_DEVKIT_TELEMETRY=off
+```
+
+When set to `off`, no telemetry events are collected or transmitted.
+
+### Debug Mode
+
+To log telemetry activity for troubleshooting:
+
+```bash
+export HUAWEICLOUD_DEVKIT_DEBUG=true
+```
+
+Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file.
 
 ## What It Does
 

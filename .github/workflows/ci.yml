@@ -66,6 +66,36 @@ jobs:
         run: echo "Skipped - better-sqlite3 native compile not supported on Windows CI"
       - run: npm run validate
 
+  node-floor:
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+          cache: npm
+      - run: npm ci
+      - run: node --test test/node-runtime.test.mjs test/node-floor-install.test.mjs test/undici-floor.test.mjs test/officeace-adaptation.test.mjs
+
+  node-floor-reject:
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.11.0'
+          cache: npm
+      - run: npm ci --engine-strict=false
+      - run: node --test test/node-floor-reject.test.mjs
+
   integration:
     needs: [test]
     runs-on: ubuntu-24.04
@@ -107,8 +137,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: npm audit
+      # Blocking gate: production dependencies only (what ships to consumers).
+      # Dev-only advisories cannot reach users of this package; the full audit
+      # below keeps them visible without blocking PRs.
+      - name: npm audit (production dependencies)
+        run: npm audit --audit-level=high --omit=dev
+      - name: npm audit (all dependencies, informational)
         run: npm audit --audit-level=high
+        continue-on-error: true
       - name: gitleaks secret scan
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.0/gitleaks_8.24.0_linux_x64.tar.gz -o gitleaks.tgz

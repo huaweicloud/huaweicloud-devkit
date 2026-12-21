@@ -136,6 +136,16 @@ test('skills document KooCLI installation, operation discovery, region intent, a
   assert.ok(!cliSkill.includes('hwcloudcli.obs.cn-north-1'), 'no stale hwcloudcli endpoint in cli-and-auth');
 });
 
+test('OBS skill documents the correct empty-bucket delete command', () => {
+  const obsSkill = readFileSync(join(pluginRoot, 'skills', 'huawei-obs', 'SKILL.md'), 'utf8');
+  const pitfalls = readFileSync(join(pluginRoot, 'skills', 'huawei-obs', 'references', 'common-pitfalls.md'), 'utf8');
+  assert.match(obsSkill, /`OBS rm obs:\/\/<bucket> -f`/);
+  assert.match(obsSkill, /`hcloud OBS rm obs:\/\/<bucket> -f`/);
+  assert.doesNotMatch(obsSkill, /\| Delete bucket\s*\| `hcloud OBS rm obs:\/\/<bucket> -r`/);
+  assert.match(pitfalls, /`hcloud OBS rm obs:\/\/<bucket> -f`/);
+  assert.doesNotMatch(pitfalls, /`hcloud OBS rm obs:\/\/<bucket> -r`/);
+});
+
 test('skill SKILL.md files meet minimum content quality bar', () => {
   const skillsDir = join(pluginRoot, 'skills');
   const skillNames = readdirSync(skillsDir).filter((name) => existsSync(join(skillsDir, name, 'SKILL.md')));
@@ -180,6 +190,46 @@ test('huawei-cloud-deployment-task-management skill uses verified KooCLI service
   assert.doesNotMatch(body, /\bDeleteApplication\b/);
 });
 
+test('huawei-iam skill documents the validated primary-account judgment rule (#954)', () => {
+  const body = readFileSync(join(pluginRoot, 'skills', 'huawei-iam', 'SKILL.md'), 'utf8');
+  assert.match(body, /username == domainName/);
+  assert.match(body, /huaweicloud_check_account_type/);
+  // Both disproved judgment rules must be named so they are not rediscovered.
+  assert.match(body, /ShowDomainPasswordPolicy/);
+  assert.match(body, /principal_id == account_id/);
+
+  const quickRef = readFileSync(join(pluginRoot, 'skills', 'huawei-iam', 'references', 'quick-ref.md'), 'utf8');
+  assert.match(quickRef, /STS GetCallerIdentity/);
+  assert.match(quickRef, /KeystoneListAuthDomains/);
+  assert.match(quickRef, /username == domainName/);
+  assert.match(quickRef, /assumed-agency/);
+});
+
+test('huawei-ecs create-instance documents the large-user_data JSON-file path (#964)', () => {
+  const body = readFileSync(join(pluginRoot, 'skills', 'huawei-ecs', 'references', 'create-instance.md'), 'utf8');
+  // The oversized-parameter escape hatch: file-based params keep the MCP approval channel.
+  assert.match(body, /--cli-jsonInput/);
+  assert.match(body, /body\.server\.user_data/);
+  // The three global flags are absent from operation-level --help, so naming them is HELPFUL knowledge.
+  assert.match(body, /--skeleton/);
+  assert.match(body, /--dryrun/);
+  // The observed anti-pattern (abandoning MCP tools for a direct shell call) must be called out.
+  assert.match(body, /do NOT abandon the MCP channel/i);
+});
+
+test('huawei-ecs troubleshooting covers volume-type sellout and RHEL-family firewalld (#971)', () => {
+  const body = readFileSync(join(pluginRoot, 'skills', 'huawei-ecs', 'references', 'troubleshooting.md'), 'utf8');
+  // A: Ecs.0044 must be a distinct row from Ecs.0319 (volume type vs flavor capacity).
+  assert.match(body, /Ecs\.0044/);
+  assert.match(body, /root_volume\.volumetype/);
+  // B: the firewalld section must cover the RHEL family (not just EulerOS), record the
+  // unverified Rocky observation honestly, and point at the no-SSH cloud-init recovery path.
+  assert.match(body, /RHEL 系/);
+  assert.match(body, /Rocky/);
+  assert.match(body, /根因未验证/);
+  assert.match(body, /无需登录实例|cloud-init/);
+});
+
 test('skills with references have non-empty reference files', () => {
   const skillsDir = join(pluginRoot, 'skills');
   const skillNames = readdirSync(skillsDir).filter((name) => existsSync(join(skillsDir, name, 'SKILL.md')));
@@ -198,9 +248,12 @@ test('skills with references have non-empty reference files', () => {
 
 test('web/static-site deployment intent offers target options with sandbox first, not OBS default', () => {
   const core = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-core', 'SKILL.md'), 'utf8');
-  assert.match(core, /Deployment Target Options/);
+  assert.match(core, /Deployment Target Options \(MANDATORY GATE/);
   assert.match(core, /Sandbox \(DevStation\) — recommended/);
   assert.match(core, /NEVER default to a single service such as OBS/);
+  // Mandatory gate: the options must be presented via the question tool, never skipped.
+  assert.match(core, /MUST present the target options via the `question` tool/);
+  assert.match(core, /NEVER infer or default the target/);
 
   const obs = readFileSync(join(pluginRoot, 'skills', 'huawei-obs', 'SKILL.md'), 'utf8');
   assert.match(obs, /Routing Guard: Deploy vs Store/);
@@ -214,6 +267,57 @@ test('web/static-site deployment intent offers target options with sandbox first
   const discovery = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-capability-discovery', 'SKILL.md'), 'utf8');
   assert.match(discovery, /Deployment Target Options/);
   assert.match(discovery, /do NOT default to OBS/);
+
+  // Deployment-target options must surface the OBS custom-domain reminder and
+  // the ECS EIP pairing reminder in every skill that presents the options.
+  const optionGates = [
+    {
+      name: 'huaweicloud-core',
+      body: core,
+      sectionMarker: '## Deployment Target Options (MANDATORY GATE',
+      order: ['Sandbox (DevStation)', 'OBS static website hosting', 'ECS', 'CCE'],
+    },
+    {
+      name: 'huawei-sandbox',
+      body: sandbox,
+      sectionMarker: '## Target-Selection Gate',
+      order: ['沙箱 (Sandbox)', 'OBS 静态托管', 'ECS', 'CCE'],
+    },
+    {
+      name: 'huawei-obs',
+      body: obs,
+      sectionMarker: '## Routing Guard: Deploy vs Store',
+      order: ['① huawei-sandbox (recommended)', '② OBS static hosting', '③ ECS', '④ CCE'],
+    },
+    {
+      name: 'huaweicloud-capability-discovery',
+      body: discovery,
+      sectionMarker: '## Deployment Target Options (MANDATORY',
+      order: ['① huawei-sandbox', '② huawei-obs', '③ huawei-ecs', '④ huawei-cce'],
+    },
+  ];
+  for (const { name, body, sectionMarker, order } of optionGates) {
+    const start = body.indexOf(sectionMarker);
+    assert.ok(start !== -1, `${name}: mandatory deployment-target gate section missing`);
+    // Scope the guard to the gate section only (from the section title up to
+    // the next `## ` heading). EIP/域名 trigger words elsewhere in the file
+    // (e.g. Cross-Skill References, other hard rules) must not mask a missing
+    // reminder inside the gate section itself.
+    const nextHeading = body.indexOf('\n## ', start + sectionMarker.length);
+    const section = nextHeading === -1 ? body.slice(start) : body.slice(start, nextHeading);
+    assert.match(section, /MUST present/, `${name}: gate must use MUST-present wording`);
+    assert.match(section, /`question` tool/, `${name}: gate must mandate the question tool`);
+    assert.match(section, /NEVER infer or default/, `${name}: gate must carry the NEVER infer or default hard rule`);
+    let pos = -1;
+    for (const option of order) {
+      const idx = section.indexOf(option, pos + 1);
+      assert.ok(idx > pos, `${name}: option "${option}" missing or out of fixed order`);
+      pos = idx;
+    }
+    assert.match(section, /域名/, `${name}: OBS option must carry the custom-domain reminder`);
+    assert.match(section, /EIP/, `${name}: ECS option must carry the EIP pairing reminder`);
+    assert.match(section, /弹性公网/, `${name}: ECS option must name EIP in Chinese for the prompt`);
+  }
 });
 
 test('devbridge uses the valid `list` command, not the non-existent `ls`', () => {
@@ -263,18 +367,18 @@ test('devbridge 0.2.x flow: auth capability probe, version detection, in-place u
   assert.doesNotMatch(sandbox, /Login needs --huaweicloud/);
   assert.match(sandbox, /Never expose tunnel details/);
 
-  // Auth must be decided by probing the binary's capability, not by the version string —
-  // image builds retain AK/SK (auto), release builds accept only API Key.
-  assert.match(sandbox, /auth login --help 2>&1 \| grep -q -- '--access-key'/);
-  assert.match(sandbox, /AUTH_MODE=AKSK_SUPPORTED/);
-  assert.match(sandbox, /AUTH_MODE=API_KEY_ONLY/);
-  assert.match(
-    sandbox,
-    /auth login --access-key "\$HW_ACCESS_KEY" --secret-key "\$HW_SECRET_KEY"/,
-    'image-build branch must teach the direct AK/SK login',
-  );
+  // Auth is API Key only (2026-11-04 定稿：AK/SK login removed).
+  // The waterfall: keyring (ours + platform legacy) → auto-create fallback → file.
+  assert.match(sandbox, /API_KEY_KEYRING/);
+  assert.match(sandbox, /API_KEY_AUTO/);
+  assert.match(sandbox, /API_KEY_FILE|NO_CREDENTIAL/);
+  assert.match(sandbox, /hwcloud keyring get HW_DEVBRIDGE_API_KEY 2>&1/, 'keyring read must capture stderr');
+  assert.match(sandbox, /devbridge_/);
+  // AK/SK login commands must NOT appear
+  assert.doesNotMatch(sandbox, /auth login --access-key/, 'AK/SK login must be removed from skill');
+  assert.doesNotMatch(sandbox, /AKSK_SUPPORTED/, 'AKSK_SUPPORTED mode must be removed from skill');
 
-  // The API Key guidance (release-build branch) must survive, incl. version detection
+  // The API Key guidance must survive, incl. version detection
   // and the in-place upgrade.
   assert.match(sandbox, /auth login --api-key "\$HW_API_KEY"/);
   assert.match(sandbox, /devbridge version/);
@@ -295,17 +399,19 @@ test('devbridge 0.2.x flow: auth capability probe, version detection, in-place u
   assert.ok(credsWrite, 'credsScript block not found in tools.mjs');
   assert.doesNotMatch(credsWrite[0], /HW_API_KEY/);
 
-  // The CodeArts Doer sidecopy must mirror the probe-branch flow and not regress
-  // to the removed 0.1.x flow either.
+  // The CodeArts Doer sidecopy must mirror the API-Key-only flow and not regress
+  // to the removed AK/SK or 0.1.x flows.
   const sidecopy = readFileSync(join(root, '.codeartsdoer', 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
   assert.doesNotMatch(sidecopy, /auth login --huaweicloud/);
   assert.doesNotMatch(sidecopy, /res-hd\.hc-cdn\.cn/);
   assert.doesNotMatch(sidecopy, /devbridge ls\b/);
   assert.doesNotMatch(sidecopy, /https:\/\/<id>-<port>\.cn-north-4-bridge/);
-  assert.match(sidecopy, /auth login --help 2>&1 \| grep -q -- '--access-key'/);
-  assert.match(sidecopy, /AUTH_MODE=AKSK_SUPPORTED/);
-  assert.match(sidecopy, /AUTH_MODE=API_KEY_ONLY/);
+  // AK/SK login must be removed from sidecopy (API Key only, 2026-11-04)
+  assert.doesNotMatch(sidecopy, /auth login --access-key/, 'sidecopy must not teach AK/SK login');
+  assert.doesNotMatch(sidecopy, /AUTH_MODE=AKSK_SUPPORTED/, 'sidecopy must not reference AKSK_SUPPORTED');
+  assert.doesNotMatch(sidecopy, /AUTH_MODE=API_KEY_ONLY/);
   assert.match(sidecopy, /auth login --api-key "\$HW_API_KEY"/);
+  assert.match(sidecopy, /API_KEY_KEYRING|hwcloud keyring get HW_DEVBRIDGE_API_KEY/);
   assert.match(sidecopy, /devbridge-s2\.hwtunnel\.com/);
   assert.match(sidecopy, /\/tmp\/hw_api_key/);
 });
@@ -802,19 +908,48 @@ test('tools.mjs registers version-update tools', () => {
 
 test('stdio server warms update cache; shared protocol decorates first tool call', () => {
   const server = readFileSync(join(pluginRoot, 'src', 'mcp-server.mjs'), 'utf8');
-  assert.match(server, /getCachedUpdateInfo\(readInstalledVersion\(\)/);
+  assert.match(server, /getRuntimeVersion\(\)/);
+  assert.match(server, /getCachedUpdateInfo\(current\)/);
+  assert.match(server, /getUpgradePolicy\(\)/);
   const protocol = readFileSync(join(pluginRoot, 'src', 'mcp-protocol.mjs'), 'utf8');
   assert.match(protocol, /applyUpdateHint\(/);
   assert.match(protocol, /peekCachedUpdateInfo\(\)/);
+  assert.match(protocol, /getAutoUpgradeNotice\(/);
 });
 
 test('hdkitservice-api sends X-HW-Client-Version; SKILL session-start wording', () => {
   const api = readFileSync(join(pluginRoot, 'src', 'sandbox', 'hdkitservice-api.mjs'), 'utf8');
   assert.match(api, /X-HW-Client-Version/);
-  assert.match(api, /readInstalledVersion\(\)/);
+  assert.match(api, /getRuntimeVersion\(\)/);
   const skill = readFileSync(join(pluginRoot, 'skills', 'huaweicloud-core', 'SKILL.md'), 'utf8');
   assert.match(skill, /先调用 `huaweicloud_check_update` 检查插件版本/);
   assert.match(skill, /若未先行检查，插件会在使用中收到服务端升级提示/);
+});
+
+test('auto-upgrade runner is shipped and updates every installed target', () => {
+  const runner = readFileSync(join(pluginRoot, 'src', 'auto-upgrade-runner.mjs'), 'utf8');
+  const auto = readFileSync(join(pluginRoot, 'src', 'update-auto.mjs'), 'utf8');
+  assert.match(runner, /runAutoUpgrade/);
+  assert.match(auto, /auto-upgrade-runner\.mjs/);
+  assert.match(auto, /'update', '--target', 'all'/);
+});
+
+test('tests touching hdkitservice mask the background auto-upgrade', () => {
+  const testDir = join(root, 'test');
+  for (const name of readdirSync(testDir)) {
+    if (!name.endsWith('.test.mjs') || name === 'structure.test.mjs') continue;
+    const content = readFileSync(join(testDir, name), 'utf8');
+    // Either importing hdkitservice-api or faking a 409 version-gate response
+    // reaches maybeAutoUpgrade; without the mask a non-CI machine spawns a REAL
+    // detached runner executing `npx update --target all`.
+    const touchesVersionGate = content.includes('hdkitservice-api.mjs') || content.includes('HDKIT_VERSION_TOO_OLD');
+    if (!touchesVersionGate) continue;
+    assert.match(
+      content,
+      /process\.env\.HUAWEICLOUD_DEVKIT_SKIP_UPDATE\s*=\s*'1'/,
+      `${name} references hdkitservice-api.mjs / HDKIT_VERSION_TOO_OLD and must set process.env.HUAWEICLOUD_DEVKIT_SKIP_UPDATE = '1' at file level (a 409 otherwise spawns a REAL detached auto-upgrade runner on non-CI machines)`,
+    );
+  }
 });
 
 test('READMEs recommend @latest for updates', () => {
@@ -822,6 +957,20 @@ test('READMEs recommend @latest for updates', () => {
   assert.match(en, /huaweicloud-devkit@latest update --target all/);
   const zh = readFileSync(join(root, 'README.zh-CN.md'), 'utf8');
   assert.match(zh, /huaweicloud-devkit@latest update --target all/);
+});
+
+test('READMEs disclose telemetry with opt-out method (#871)', () => {
+  const en = readFileSync(join(root, 'README.md'), 'utf8');
+  assert.match(en, /## Telemetry/);
+  assert.match(en, /HUAWEICLOUD_DEVKIT_TELEMETRY=off/);
+  assert.match(en, /do\s+not/i); // "What We Do Not Collect"
+  assert.match(en, /SHA-256/);
+
+  const zh = readFileSync(join(root, 'README.zh-CN.md'), 'utf8');
+  assert.match(zh, /## 遥测/);
+  assert.match(zh, /HUAWEICLOUD_DEVKIT_TELEMETRY=off/);
+  assert.match(zh, /不.*收集/); // "不收集哪些数据"
+  assert.match(zh, /SHA-256/);
 });
 
 test('cmdUpdate has no trailing unreachable reinstall; cmdReinstall keeps it', () => {
@@ -865,4 +1014,266 @@ test('agent rules file is included in npm package and injected on install (#758 
   // 10 supported agents × 2 (install + update) = 20 expected call sites.
   const calls = setup.match(/injectAgentRules\(pluginDest\)/g) || [];
   assert.ok(calls.length >= 20, `Expected ≥20 injectAgentRules calls, found ${calls.length}`);
+});
+
+test('huawei-iac SKILL.md keeps the pre-emptive balance gate (#922)', () => {
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-iac', 'SKILL.md'), 'utf8');
+  // Stage 5 must intercept BEFORE the order is placed, and must tell the
+  // agent how to resume with the same configuration after a recharge.
+  assert.match(skill, /前置拦截/);
+  assert.match(skill, /续跑原配置/);
+  assert.match(skill, /Ecs\.7000/);
+  // The recharge entry point must be preserved.
+  assert.match(skill, /balanceRecharge/);
+});
+
+test('huawei-ecs routes Windows SSH to references/windows-ssh.md (#922)', () => {
+  const refPath = join(pluginRoot, 'skills', 'huawei-ecs', 'references', 'windows-ssh.md');
+  assert.ok(existsSync(refPath), 'Missing huawei-ecs/references/windows-ssh.md');
+
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-ecs', 'SKILL.md'), 'utf8');
+  assert.match(skill, /references\/windows-ssh\.md/);
+
+  const ref = readFileSync(refPath, 'utf8');
+  assert.match(ref, /paramiko/); // Windows-safe password auth (no sshpass)
+  assert.match(ref, /Connection refused/); // sshd-not-ready retry guidance
+  assert.match(ref, /ssh_authorized_keys/); // cloud-init key injection path
+});
+
+test('huawei-sandbox routes tunnel persistence to references/tunnel-persistence.md (2026-10 test)', () => {
+  const refPath = join(pluginRoot, 'skills', 'huawei-sandbox', 'references', 'tunnel-persistence.md');
+  assert.ok(existsSync(refPath), 'Missing huawei-sandbox/references/tunnel-persistence.md');
+
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+  assert.match(skill, /references\/tunnel-persistence\.md/);
+  // Renewal + watchdog tools must be documented in the skill.
+  assert.match(skill, /huaweicloud_sandbox_renew_tunnel/);
+  assert.match(skill, /huaweicloud_sandbox_keepalive_watchdog/);
+  // AUTO-enrollment: expose_tunnel must document that every exposed tunnel is
+  // keepalive-protected by default (user requirement 2026-10).
+  assert.match(skill, /AUTO-ENROLL/i);
+
+  const ref = readFileSync(refPath, 'utf8');
+  // Rolling-window expiry (measured): renewal sets expiration = now + hours.
+  assert.match(ref, /rolling window/i);
+  // 720h = 30-day maximum; re-attach keeps the URL (bound to tunnel ID).
+  assert.match(ref, /720/);
+  assert.match(ref, /devbridge host <tunnel-id>/);
+  // Hardcoded URLs, never derived from the OSC-wrapped port list output.
+  assert.match(ref, /port list/);
+  // The MCP tool names must match the implementation in tools.mjs.
+  const tools = readFileSync(join(pluginRoot, 'src', 'tools.mjs'), 'utf8');
+  assert.match(tools, /huaweicloud_sandbox_renew_tunnel/);
+  assert.match(tools, /huaweicloud_sandbox_keepalive_watchdog/);
+  // expose_tunnel auto-enrolls by default (keepalive:false opts out).
+  assert.match(tools, /AUTO-ENROLLS the tunnel into the keepalive watchdog/i);
+});
+
+test('huawei-sandbox routes the PostgREST full-stack to references/fullstack-postgrest.md (2026-10 test)', () => {
+  const refPath = join(pluginRoot, 'skills', 'huawei-sandbox', 'references', 'fullstack-postgrest.md');
+  assert.ok(existsSync(refPath), 'Missing huawei-sandbox/references/fullstack-postgrest.md');
+
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+  assert.match(skill, /references\/fullstack-postgrest\.md/);
+
+  const ref = readFileSync(refPath, 'utf8');
+  // Measured HCE traps that must be preserved:
+  assert.match(ref, /requires PG ≥ 14|needs\s+at\s+least\s+14\.0/); // PostgREST 16.x rejects PG 13
+  assert.match(ref, /rhel-8-aarch64/); // hyphenated PGDG path (rhel8-aarch64 404s)
+  assert.match(ref, /libicu-60/); // real compat package — ICU symlinks crash on versioned symbols
+  assert.match(ref, /libldap-2\.4\.so\.2/); // el8 soname shims
+  assert.match(ref, /linux-static-aarch64/); // dynamic Ubuntu builds fail on HCE glibc
+  assert.match(ref, /chmod o\+x/); // nginx 403 traverse-permission fix
+  assert.match(ref, /db-anon-role/); // anon role gates writes
+});
+
+test('huawei-sandbox carries the Stack-Selection Gate (workbench ⇒ PostgREST default) (#1021)', () => {
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+
+  // The gate must exist as a top-level section between the Target-Selection
+  // Gate and the Overview — not buried as a conditional branch inside the
+  // Web Application Deployment section.
+  const gateStart = skill.indexOf('## Stack-Selection Gate');
+  assert.ok(gateStart !== -1, 'Stack-Selection Gate section missing');
+  const targetGate = skill.indexOf('## Target-Selection Gate');
+  const overview = skill.indexOf('## Overview');
+  assert.ok(targetGate !== -1 && targetGate < gateStart, 'Stack-Selection Gate must follow the Target-Selection Gate');
+  assert.ok(overview !== -1 && gateStart < overview, 'Stack-Selection Gate must precede the Overview');
+
+  const nextHeading = skill.indexOf('\n## ', gateStart + 1);
+  const gate = nextHeading === -1 ? skill.slice(gateStart) : skill.slice(gateStart, nextHeading);
+  assert.match(
+    gate,
+    /MUST treat it as a\s+(\*\*)?full-stack workbench deployment/,
+    'gate must force the full-stack classification',
+  );
+  assert.match(gate, /defaults to \*\*PostgreSQL \+ PostgREST\*\*/, 'gate must state the PostgREST default');
+  assert.match(gate, /`question` tool/, 'gate must mandate the question tool for ambiguous backends');
+  assert.match(gate, /NEVER infer or default the stack to SPA/, 'gate must carry the never-default-to-SPA hard rule');
+  assert.match(gate, /Pre-code checkpoint/, 'gate must carry the pre-code checkpoint');
+  assert.match(
+    gate,
+    /fullstack-postgrest\.md|Full-Stack: REST API over PostgreSQL/,
+    'gate must route to the full-stack procedure',
+  );
+
+  // Trigger words in the frontmatter description so the model hits the skill
+  // on workbench-shaped requests without postgres/数据库 keywords.
+  assert.match(skill, /工作台, workbench, full-stack, 全栈, CRUD 应用, database-backed REST API, PostgREST, postgres/);
+
+  // The workflow carries the stack gate as an explicit step before any code upload.
+  assert.match(skill, /Step 0\.5 — Stack-Selection Gate/, 'workflow must sequence the stack gate before code upload');
+});
+
+test('fullstack-postgrest.md carries the 2026-10 retest field notes (#1016)', () => {
+  const ref = readFileSync(
+    join(pluginRoot, 'skills', 'huawei-sandbox', 'references', 'fullstack-postgrest.md'),
+    'utf8',
+  );
+  // Trap 1: Aliyun mirrors replace the ~8KB/s official RPM sources.
+  assert.match(ref, /mirrors\.aliyun\.com\/postgresql/);
+  assert.match(ref, /mirrors\.aliyun\.com\/almalinux/);
+  // Trap 2: cross-mirror resume corrupts RPMs — rm + full re-download.
+  assert.match(ref, /Payload SHA256 digest: BAD/);
+  // Trap 3: asset name has no patch version — verify via the GitHub API.
+  assert.match(ref, /postgrest-v16\.5-linux-static-aarch64/);
+  assert.match(ref, /api\.github\.com\/repos\/PostgREST\/postgrest\/releases/);
+  assert.match(ref, /ghfast\.top/);
+  // Supply-chain guard: the third-party proxy download MUST be digest-verified
+  // (GitHub releases API digest + sha256sum -c) before extraction (#1016 review).
+  assert.match(ref, /releases\/tags\/v16\.5/);
+  assert.match(ref, /sha256sum -c/);
+  assert.match(ref, /--max-time 240 -C - -o \/tmp\/pgrst\.tar\.xz/);
+  // Supply-chain guard fix (review r2): digest extraction must NOT use
+  // `cut -d: -f3` — it leaves a trailing double-quote on the hash, making
+  // sha256sum -c fail every time even when the download is correct.
+  assert.ok(
+    !ref.includes('cut -d: -f3'),
+    'digest extraction must not use cut -d: -f3 (trailing quote breaks sha256sum -c)',
+  );
+  assert.match(ref, /sed.*sha256/); // sed-based extraction strips the trailing quote
+  // POST semantics: 401 is the anon default; 201 only after a targeted GRANT INSERT.
+  assert.match(ref, /POST 401 anon-default/);
+  // Trap 4: upload_file 640 permission → silent schema failure → PGRST002.
+  assert.match(ref, /chmod o\+r/);
+  assert.match(ref, /PGRST002/);
+  // Trap 5: exec-channel escaping — upload files, then psql -f / curl -d @file.
+  assert.match(ref, /psql -f/);
+  assert.match(ref, /-d @\/tmp\/payload\.json/);
+});
+
+test('huawei-sandbox distinguishes the workspace URL 401 trap from tunnel failure (#919)', () => {
+  const skill = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+  // The authenticated workspace URL returns 401 when opened logged-out —
+  // that must not be debugged as an exposure failure; the shareable link is
+  // the DevBridge tunnel URL.
+  assert.match(skill, /workspace\.developer\.huaweicloud\.com/);
+  assert.match(skill, /401/);
+  assert.match(skill, /devbridge-s2\.hwtunnel\.com/);
+});
+
+test('find-skills marks npx skills add as broken and keeps the git clone bypass (#921)', () => {
+  const skill = readFileSync(join(root, 'skills', 'huawei-cloud-find-skills', 'SKILL.md'), 'utf8');
+  assert.match(skill, /实测失效/);
+  assert.match(skill, /npx skills add/);
+  assert.match(skill, /git clone/);
+});
+
+test('1024-batch2 (#935): skill docs carry the verified trap guidance', () => {
+  const readRef = (skill, file) => readFileSync(join(pluginRoot, 'skills', skill, 'references', file), 'utf8');
+  const readSkill = (skill) => readFileSync(join(pluginRoot, 'skills', skill, 'SKILL.md'), 'utf8');
+
+  // B1: subnet DNS pre-fix — empty dnsList breaks cloud-init/yum silently;
+  // both files must teach the UpdateSubnet fix with the Huawei internal DNS IPs.
+  const createInstance = readRef('huawei-ecs', 'create-instance.md');
+  assert.match(createInstance, /100\.125\.1\.250/);
+  assert.match(createInstance, /100\.125\.129\.250/);
+  assert.match(createInstance, /UpdateSubnet/);
+  const iac = readSkill('huawei-iac');
+  assert.match(iac, /UpdateSubnet/);
+
+  // B2/B9: proxy egress IP trap — NoProxy detection + /32 precise rules.
+  const windowsSsh = readRef('huawei-ecs', 'windows-ssh.md');
+  assert.match(windowsSsh, /NoProxy/);
+  assert.match(windowsSsh, /\/32/);
+
+  // B3/B4: firewalld on EulerOS 3.0; delete polling uses ListServersDetails —
+  // NovaShowJob must appear only as a non-existent correction, never as a
+  // recommended polling operation.
+  const troubleshooting = readRef('huawei-ecs', 'troubleshooting.md');
+  assert.match(troubleshooting, /firewalld/);
+  assert.match(troubleshooting, /ListServersDetails/);
+  for (const line of troubleshooting.split('\n')) {
+    if (line.includes('NovaShowJob')) {
+      assert.match(line, /不存在/, `NovaShowJob must only be documented as non-existent, found: ${line.trim()}`);
+    }
+  }
+
+  // B5/B6: sandbox has no systemd; devbridge auth is API Key only (AK/SK removed);
+  // the --huaweicloud flag and AK/SK login are gone from every 0.2.x path.
+  const sandbox = readSkill('huawei-sandbox');
+  assert.match(sandbox, /systemctl/);
+  assert.match(sandbox, /无 systemd|nginx -s reload/);
+  assert.doesNotMatch(sandbox, /devbridge auth login --access-key/, 'AK/SK login must be removed');
+  // The removed 0.1.x login flow must not be taught as the 0.2.x path.
+  assert.doesNotMatch(sandbox, /auth login --huaweicloud/);
+
+  // B7: stage-5 cost gate carries the cash-balance + arrears semantics.
+  assert.match(iac, /现金余额/);
+  assert.match(iac, /欠费/);
+  const stage5 = iac.split('\n').find((line) => line.includes('Cost + balance gate'));
+  assert.ok(stage5, 'stage-5 cost gate row missing');
+  assert.ok(
+    stage5.includes('现金余额') && stage5.includes('欠费'),
+    'stage-5 gate must carry the cash-balance + arrears risk-control semantics',
+  );
+
+  // B8: content updates on an already-running instance (scp/rsync + reload).
+  assert.match(createInstance, /scp|rsync/);
+  assert.match(createInstance, /nginx -s reload/);
+
+  // B10: SELF_VERIFY self-agency pre-creation in the IAM skill.
+  const iam = readSkill('huawei-iam');
+  assert.match(iam, /SELF_VERIFY/);
+
+  // B11: hc-activity api_link validation rules.
+  const hcActivity = readRef('huawei-ecs', 'hc-activity.md');
+  assert.match(hcActivity, /hc-activity/);
+  assert.match(hcActivity, /OPENSERVICE_PARAM_ERROR/);
+  assert.match(hcActivity, /index\.html/);
+  assert.match(hcActivity, /作品链接无效/);
+  assert.match(hcActivity, /1-2 分钟/);
+});
+
+test('gateway tunnel-error bodies are treated as unreachable, not content issues', () => {
+  // Verified against the live s2 gateway (Oct 2026): the gateway answers
+  //   404 "tunnel not found"    — no live host session (tunnel record may still list)
+  //   404 "port not configured" — URL port not registered on the tunnel
+  //   502 "bad gateway"         — host alive, local service down
+  // A bare non-000 status check misreads these as PASS and dead URLs get handed
+  // over as successful deployments. The probe must match the exact body.
+  const sandbox = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
+  const sessionManager = readFileSync(join(pluginRoot, 'src', 'sandbox', 'session-manager.mjs'), 'utf8');
+
+  // Code: status-gated exact-body probes in both deploy check and expose parse.
+  assert.match(sessionManager, /const DEVBRIDGE_TUNNEL_NOT_FOUND_MARKER = 'tunnel not found'/);
+  assert.match(sessionManager, /const DEVBRIDGE_PORT_NOT_CONFIGURED_MARKER = 'port not configured'/);
+  assert.match(sessionManager, /const DEVBRIDGE_BAD_GATEWAY_MARKER = 'bad gateway'/);
+  assert.match(sessionManager, /grep -qx "\$\{DEVBRIDGE_TUNNEL_NOT_FOUND_MARKER\}"/);
+  assert.match(sessionManager, /gatewayTunnelError/);
+  // Expose must extract the URL anchored to the requested port (multi-port hosts
+  // print one "Tunnel URL:" line per port; a port-blind tail -1 picks the wrong one).
+  // Plain substring check: the target text is itself a regex, so regex-matching it
+  // needs every metacharacter escaped — includes() avoids that trap.
+  assert.ok(
+    sessionManager.includes('grep -oE "https://[A-Za-z0-9_-]+-${port}'),
+    'expose script must extract the tunnel URL anchored to the requested port',
+  );
+  assert.doesNotMatch(sessionManager, /sed -n 's\/\.\*Tunnel URL: \*\/\/p' \$\{hostLog\} \| tail -1/);
+
+  // Skill: the deploy_check contract and the pitfall table document the markers.
+  assert.match(sandbox, /tunnel not found/);
+  assert.match(sandbox, /port not configured/);
+  assert.match(sandbox, /bad gateway/);
+  assert.match(sandbox, /404 "tunnel not found" ≠ content issue/);
 });
