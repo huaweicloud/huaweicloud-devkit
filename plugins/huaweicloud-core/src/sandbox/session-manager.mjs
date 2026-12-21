@@ -1073,6 +1073,7 @@ export function buildDeployCheckScript({ port, project, outputPath, isCrossPlatf
     `echo "=== DEPLOY CHECK ==="`,
     `PASS=0`,
     `TOTAL=0`,
+    `ACTUAL_PORT="${port}"`,
     ``,
     `TOTAL=$((TOTAL+1))`,
     `HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${port} 2>/dev/null)`,
@@ -1080,8 +1081,23 @@ export function buildDeployCheckScript({ port, project, outputPath, isCrossPlatf
     `  echo "nginx_serving:PASS (port ${port}, HTTP \${HTTP_CODE})"`,
     `  PASS=$((PASS+1))`,
     `else`,
-    `  echo "nginx_serving:FAIL (port ${port}, no HTTP response)"`,
+    `  # Fallback: deploy_nginx may have auto-incremented the port (basePort occupied).`,
+    `  # Probe nginx's actual listen port via ss and retry on the detected port.`,
+    `  DETECTED_PORT=$(ss -tlnp 2>/dev/null | grep -i nginx | grep -oP ':\\K\\d+(?=\\s)' | head -1)`,
+    `  if [ -n "$DETECTED_PORT" ] && [ "$DETECTED_PORT" != "${port}" ]; then`,
+    `    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:\${DETECTED_PORT} 2>/dev/null)`,
+    `    if [ -n "$HTTP_CODE" ] && [ "$HTTP_CODE" != "000" ]; then`,
+    `      ACTUAL_PORT="$DETECTED_PORT"`,
+    `      echo "nginx_serving:PASS (port \${DETECTED_PORT}, auto-detected — requested port ${port} was auto-incremented, HTTP \${HTTP_CODE})"`,
+    `      PASS=$((PASS+1))`,
+    `    else`,
+    `      echo "nginx_serving:FAIL (port ${port}, no HTTP response; detected port \${DETECTED_PORT} also unresponsive)"`,
+    `    fi`,
+    `  else`,
+    `    echo "nginx_serving:FAIL (port ${port}, no HTTP response)"`,
+    `  fi`,
     `fi`,
+    `echo "ACTUAL_PORT:$ACTUAL_PORT"`,
     ``,
     `TOTAL=$((TOTAL+1))`,
     `if [ -d "${outputPath}" ] && ls -A "${outputPath}" 2>/dev/null | grep -q .; then`,
@@ -1095,7 +1111,7 @@ export function buildDeployCheckScript({ port, project, outputPath, isCrossPlatf
     `FINGERPRINT_FILE="${outputPath}/.deploy_fingerprint"`,
     `FINGERPRINT_EXPECTED=$(cat "$FINGERPRINT_FILE" 2>/dev/null)`,
     `if [ -n "$FINGERPRINT_EXPECTED" ]; then`,
-    `  FINGERPRINT_ACTUAL=$(curl -s http://localhost:${port}/.deploy_fingerprint 2>/dev/null)`,
+    `  FINGERPRINT_ACTUAL=$(curl -s http://localhost:\${ACTUAL_PORT}/.deploy_fingerprint 2>/dev/null)`,
     `  if [ "$FINGERPRINT_EXPECTED" = "$FINGERPRINT_ACTUAL" ]; then`,
     `    echo "content_verified:PASS"`,
     `    PASS=$((PASS+1))`,
@@ -1150,7 +1166,7 @@ export function buildDeployCheckScript({ port, project, outputPath, isCrossPlatf
     `FIRST_ID=""`,
     `for CAND in $TUNNEL_IDS; do`,
     `  if [ -z "$FIRST_ID" ]; then FIRST_ID="$CAND"; fi`,
-    `  CAND_URL="https://\${CAND}-${port}.${DEVBRIDGE_TUNNEL_DOMAIN}"`,
+    `  CAND_URL="https://\${CAND}-\${ACTUAL_PORT}.${DEVBRIDGE_TUNNEL_DOMAIN}"`,
     `  if probe_tunnel "$CAND_URL"; then`,
     `    SELECTED_URL="$CAND_URL"`,
     `    break`,
@@ -1161,7 +1177,7 @@ export function buildDeployCheckScript({ port, project, outputPath, isCrossPlatf
     `  echo "tunnel_url_accessible:PASS ($SELECTED_URL)"`,
     `  PASS=$((PASS+1))`,
     `elif [ -n "$FIRST_ID" ]; then`,
-    `  echo "tunnel_url_accessible:FAIL (https://\${FIRST_ID}-${port}.${DEVBRIDGE_TUNNEL_DOMAIN} -> $PROBE_FAIL_REASON)"`,
+    `  echo "tunnel_url_accessible:FAIL (https://\${FIRST_ID}-\${ACTUAL_PORT}.${DEVBRIDGE_TUNNEL_DOMAIN} -> $PROBE_FAIL_REASON)"`,
     `else`,
     `  echo "tunnel_url_accessible:FAIL (no tunnel)"`,
     `fi`,
@@ -1237,6 +1253,9 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform } = {}) {
   }
   const scoreMatch = cleanStdout.match(/SCORE:(\d+)\/(\d+)/);
   const tunnelMatch = cleanStdout.match(TUNNEL_URL_PATTERN);
+  const actualPortMatch = cleanStdout.match(/^ACTUAL_PORT:(.+)$/m);
+  const detectedPort = actualPortMatch ? actualPortMatch[1].trim() : undefined;
+  const portShifted = Boolean(detectedPort && port !== undefined && port !== null && detectedPort !== String(port));
   const complete = /VERDICT:COMPLETE/.test(cleanStdout);
 
   const missing = [];
@@ -1271,11 +1290,15 @@ export function parseDeployCheckOutput(stdout, { port, isCrossPlatform } = {}) {
     checks,
     score: scoreMatch ? { pass: parseInt(scoreMatch[1], 10), total: parseInt(scoreMatch[2], 10) } : null,
     publicUrl: tunnelMatch ? tunnelMatch[1] : undefined,
+    detectedPort: portShifted ? detectedPort : undefined,
+    portWarning: portShifted
+      ? `Requested port ${port} was auto-incremented to ${detectedPort} by deploy_nginx. Use ${detectedPort} for DevBridge tunnel.`
+      : undefined,
     missingSteps: missing.length > 0 ? missing.join(', ') : undefined,
     parseWarning,
     rawOutput: parseWarning ? String(stdout || '').trim() : undefined,
     nextStep: nextStepValue,
-    remediation: nextStepValue === 'expose_via_devbridge' ? buildExposeRemediation(port) : undefined,
+    remediation: nextStepValue === 'expose_via_devbridge' ? buildExposeRemediation(detectedPort || port) : undefined,
   };
 }
 
