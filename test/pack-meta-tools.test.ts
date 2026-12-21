@@ -15,7 +15,6 @@ const PACK_IDS: readonly PackId[] = [
   'sandbox',
   'auth',
   'obs',
-  'voucher',
   'update',
   'discovery',
   'huaweicloud-open-mcp',
@@ -73,10 +72,10 @@ interface ClientToolResult {
   isError?: boolean;
 }
 
-test('huaweicloud_list_packs returns all 13 packs, sandbox carries exactly 17 tool names', async () => {
+test('huaweicloud_list_packs returns all 12 packs, sandbox carries exactly 17 tool names', async () => {
   const result = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
   assert.equal(result.ok, true);
-  assert.equal(result.count, 13);
+  assert.equal(result.count, 12);
   assert.deepEqual(
     result.packs.map((pack) => pack.id),
     PACK_IDS,
@@ -388,12 +387,12 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 71 registry
-    // tools - 1 = 70, including the async-exec claim protocol's exec_poll,
+    // filters it from core's listing on non-session surfaces): 67 registry
+    // tools - 1 = 66, including the async-exec claim protocol's exec_poll,
     // the port-pr6 shutdown, the async-expose expose_poll, the gaussdb
     // proxy trio, the skill_loaded confirm channel, the feedback submit
     // tool, and the two supabase proxy trios.
-    assert.equal(compared, 70, 'every registered tool must be compared');
+    assert.equal(compared, 66, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();

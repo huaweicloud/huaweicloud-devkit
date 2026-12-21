@@ -217,7 +217,6 @@ test(
           'sandbox',
           'auth',
           'obs',
-          'voucher',
           'update',
           'discovery',
           'huaweicloud-open-mcp',

@@ -264,24 +264,6 @@ export function serviceCatalog(intent: string = '') {
       skills: ['huawei-openapi'],
       services: [],
     },
-    {
-      keywords: [
-        'voucher',
-        'coupon',
-        'incentive',
-        'credit',
-        '领券',
-        '代金券',
-        '优惠券',
-        '激励金',
-        '领取',
-        '实践赛',
-        '华为开发者大赛实践赛',
-        '实践赛代金券',
-      ],
-      skills: ['huawei-voucher'],
-      services: ['Incentive Voucher'],
-    },
   ];
   const matched = [];
   const tokens = new Set(it.split(/[\s,./-]+/).filter((t) => t.length > 0));

@@ -26,12 +26,6 @@ export async function selfcheck(bin: string, kooCliVersion: string): Promise<boo
     await wsFake.start();
     const hwlinkScript = JSON.stringify({
       responses: [
-        {
-          path: '/voucher/status',
-          method: 'GET',
-          status: 200,
-          body: { claimed: true, voucherId: 'vou-selfcheck-001' },
-        },
         { path: '/check-user', method: 'GET', status: 200, body: { realnameVerified: true, agreementSigned: true } },
         {
           path: '/connect',
@@ -56,7 +50,7 @@ export async function selfcheck(bin: string, kooCliVersion: string): Promise<boo
     const httpFake = new HttpFake(JSON.parse(hwlinkScript));
     try {
       await httpFake.start();
-      // S1 vault seed: voucher_status reads credentials via hdkitRequest,
+      // S1 vault seed: sandbox_check_user reads credentials via hdkitRequest,
       // which throws without them — the same precondition the live case has.
       mkdirSync(join(home, '.config', 'huaweicloud'), { recursive: true });
       writeFileSync(
@@ -127,7 +121,7 @@ export async function selfcheck(bin: string, kooCliVersion: string): Promise<boo
           jsonrpc: '2.0',
           id: 5,
           method: 'tools/call',
-          params: { name: 'huaweicloud_voucher_status', arguments: {} },
+          params: { name: 'huaweicloud_sandbox_check_user', arguments: {} },
         },
         {
           jsonrpc: '2.0',
@@ -160,7 +154,7 @@ export async function selfcheck(bin: string, kooCliVersion: string): Promise<boo
       // Drive the server like a real client: keep stdin OPEN until the last
       // (slow, HTTP-bound) response arrives, then close. spawnSync would end
       // stdin with the input, and the transport's stdin-close semantics
-      // process.exit(0) before the voucher HTTP roundtrip completes.
+      // process.exit(0) before the HTTP roundtrip completes.
       const res = await new Promise<{ stdout: string; stderr: string }>((resolveRun) => {
         const child = spawn(process.execPath, [server], { env, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '';

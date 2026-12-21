@@ -23,18 +23,16 @@ import type { ToolArgs, CallToolOptions } from './tools.ts';
 // deliberate: every call re-asserts, no session or cross-request state,
 // so the stateless remote face is covered by construction.
 //
-// Scope: the MEASURED entry set (the probe/execution chain above) plus
-// the sibling claim face — not every cloud-facing tool. Deliberately
-// ungated, extend on measurement (never silently): gateway_call (its own
-// policy engine is its consent plane — devkit does not double-gate it);
-// the sandbox exec/upload/deploy faces (they take a workspace_id
-// directly — NOT only behind connect — but every e2e flow reaches them
-// through gated connect or a user-supplied id); the obs faces
-// (setup_obs_config, obs_set_website_config), auth_sync/auth_confirm,
-// sandbox check_user/sign_agreement/credentials/expose_tunnel/shutdown,
-// and voucher_status (account-state probes and writers that no measured
-// vendor-neutral first move has landed on); and the devkit meta tools
-// (check_update, list_skills, ...) the rule exempts.
+// Scope: the MEASURED entry set (the probe/execution chain above) — not
+// every cloud-facing tool. Deliberately ungated, extend on measurement
+// (never silently): gateway_call (its own policy engine is its consent
+// plane — devkit does not double-gate it); the sandbox exec/upload/deploy
+// faces (they take a workspace_id directly — NOT only behind connect —
+// but every e2e flow reaches them through gated connect or a user-supplied
+// id); the obs faces (setup_obs_config, obs_set_website_config),
+// auth_sync/auth_confirm, sandbox
+// check_user/sign_agreement/credentials/expose_tunnel/shutdown; and the
+// devkit meta tools (check_update, list_skills, ...) the rule exempts.
 export const VENDOR_GATED_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   'huaweicloud_auth_status',
   'huaweicloud_auth_init',
@@ -48,9 +46,6 @@ export const VENDOR_GATED_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   'huaweicloud_run_approved_command',
   'huaweicloud_service_catalog',
   'huaweicloud_sandbox_connect',
-  'huaweicloud_voucher_claim',
-  'huaweicloud_competition_voucher_claim',
-  'huaweicloud_competition_practice_voucher_claim',
 ]);
 
 // Both messages exceed call-trace's 300-char error cap, so the trace copy

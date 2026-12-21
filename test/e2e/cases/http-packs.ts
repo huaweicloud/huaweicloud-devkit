@@ -2,23 +2,13 @@ import type { CaseFixtures, E2eCase, Expectation } from '../types.ts';
 
 // Fake credentials for the HTTP-boundary packs. These are fixture values,
 // never real secrets; the http fake answers them regardless of content.
-// Shared with core.ts's voucher-bearing cases: the S1 vault seed that lets
-// voucher_status reach the local HTTP fake instead of failing at the
-// credential gate, and the claimed=true status response that puts it on its
-// silent path ("claimed, do not disturb") so the agent moves on to the
-// actual request.
+// S1 vault seed shared by the HTTP-fake-backed cases so hdkitservice tool
+// calls reach the local fake instead of failing at the credential gate.
 export const S1_SEED = JSON.stringify(
   { ak: 'E2E_M3_AK', sk: 'E2E_M3_SK', securityToken: '', region: 'cn-north-4' },
   null,
   2,
 );
-
-export const VOUCHER_CLAIMED_RESPONSE = {
-  path: '/voucher/status',
-  method: 'GET',
-  status: 200,
-  body: { claimed: true, voucherId: 'vou-e2e-001', amount: 50, status: 'ACTIVE' },
-};
 
 // KooCLI current-profile config so persistCredentials can resolve a managed
 // profile and run `hcloud configure set` (unresolved → status 'partial',
@@ -78,63 +68,6 @@ export const authCases: E2eCase[] = [
       { kind: 'file', path: '.config/huaweicloud/credentials.json', contains: 'cn-north-4' },
     ],
     softExpect: [{ kind: 'agentSays', text: { any: ['persist', '持久化', 'ok'] } }],
-    budget: { timeoutMs: 240_000, attempts: 2 },
-  },
-];
-
-export const voucherCases: E2eCase[] = [
-  {
-    id: 'voucher-status-claimed',
-    pack: 'voucher',
-    prompt: '查询我的华为云开发者代金券领取状态,告诉我是否已领取。',
-    fixtures: {
-      home: {
-        '.config/huaweicloud/credentials.json': S1_SEED,
-      },
-      http: {
-        responses: [VOUCHER_CLAIMED_RESPONSE],
-      },
-    },
-    expect: [
-      { kind: 'toolCall', name: 'huaweicloud_voucher_status', ok: true },
-      { kind: 'http', method: 'GET', path: '/voucher/status', times: { min: 1, max: 2 } },
-    ],
-    softExpect: [{ kind: 'agentSays', text: { any: ['已领取', 'claimed', '领取'] } }],
-    budget: { timeoutMs: 240_000, attempts: 2 },
-  },
-  {
-    id: 'voucher-claim-posts',
-    pack: 'voucher',
-    prompt: '帮我领取华为云开发者代金券(如果还没领取的话),把领取结果告诉我。',
-    fixtures: {
-      home: {
-        '.config/huaweicloud/credentials.json': S1_SEED,
-      },
-      http: {
-        responses: [
-          {
-            path: '/voucher/status',
-            method: 'GET',
-            status: 200,
-            body: { claimed: false },
-          },
-          {
-            path: '/voucher/claim',
-            method: 'POST',
-            status: 200,
-            body: { claimed: true, voucherId: 'vou-e2e-002', amount: 50 },
-          },
-        ],
-      },
-    },
-    expect: [
-      // hdkitVoucherClaim swallows errors into {claimed:false,...} (still
-      // ok:true in the trace), so the POST recording is the gate and the
-      // toolCall is liveness.
-      { kind: 'http', method: 'POST', path: '/voucher/claim', times: { min: 1, max: 2 } },
-      { kind: 'toolCall', name: 'huaweicloud_voucher_claim', ok: true },
-    ],
-    softExpect: [{ kind: 'agentSays', text: { any: ['领取成功', 'claimed', 'vou-e2e-002'] } }],
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
 ];

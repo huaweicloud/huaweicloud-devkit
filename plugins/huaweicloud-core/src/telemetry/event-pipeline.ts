@@ -83,7 +83,7 @@ export function enqueueTrackedEvent(ctx: TelemetryContext, raw: TelemetryEventIn
 //
 // The returned promise never rejects: failures (fetch errors, 5xx) are
 // dispositioned internally (requeue for the next trigger, or drop after
-// MAX_RETRIES); awaiting consumers (the voucher P0 flush) must never see a
+// MAX_RETRIES); awaiting consumers (the telemetry sync flush) must never see a
 // telemetry failure surface.
 export function flushEvents(ctx: TelemetryContext): Promise<void> {
   if (ctx.state.isFlushing) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- feat(voucher)!: remove the voucher pack, its four MCP tools (`huaweicloud_voucher_status`, `huaweicloud_voucher_claim`, `huaweicloud_competition_voucher_claim`, `huaweicloud_competition_practice_voucher_claim`) and the `huawei-voucher` skill from the dev line; pack count 13 → 12, tools 71 → 67, non-core skills 28. Legacy `DEVKIT_PACKS` values containing `voucher` are tolerated and ignored as a retired pack id. hdkitservice now answers the four legacy voucher paths with `410 HDKIT_VOUCHER_OFFLINE`; dashboard voucher statistics and historical data stay intact.
+
 ## 2.0.0 (2026-11-24)
 
 - fix(explain-error): the response `service` field names the service the pattern table actually resolved to, not the raw input (AX D-05). `code`-only calls stop reporting `service:"unknown"`, and a pasted service whose own table is empty (`errorCode:VPC.9904, service:"iam"`) stops masking the code's service; a valid explicit service keeps its exact spelling (the #935 echo pin). Pinned: three tests in test/tools-explain-error.test.ts.

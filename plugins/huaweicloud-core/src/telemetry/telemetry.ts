@@ -191,7 +191,7 @@ export function enqueueEvent(raw: TelemetryEventInput): void {
 // Arriving mid-round chains onto the in-flight round plus one follow-up
 // round (the full contract lives on flushEvents in event-pipeline.ts).
 // Consumers that must not lose their own event to a session end (the
-// voucher P0 flush) await this; the returned promise never rejects.
+// telemetry sync flush) await this; the returned promise never rejects.
 export function flushTelemetryEvents(): Promise<void> {
   return flushEvents(ctx);
 }

@@ -87,17 +87,17 @@ jobs:
       # zero coverage. Same-event runs still serialize, newest wins.
       group: ${{ github.event_name == 'pull_request' && format('e2e-pr-{0}-{1}', github.event.pull_request.number, matrix.agent) || format('e2e-trunk-{0}-{1}', github.event_name, matrix.agent) }}
       cancel-in-progress: true
-    # Per leg: 33 cases for opencode, 31 cases plus 2 recorded skips for
-    # codex (the installPacks channel has no codex write path), 33 cases
+    # Per leg: 31 cases for opencode, 29 cases plus 2 recorded skips for
+    # codex (the installPacks channel has no codex write path), 31 cases
     # for hermes (installPacks rides writeHermesMcpConfig), attempts
-    # cap 2, per-attempt budget caps sum to 155 min single-pass / 310 min
-    # worst case for opencode (147/294 for codex), plus the vendor
+    # cap 2, per-attempt budget caps sum to 147 min single-pass / 294 min
+    # worst case for opencode (139/278 for codex), plus the vendor
     # challenge's one extra model turn per case-session (worst-case
-    # ~= +20 min), npm ci + npm pack + install, and per-attempt
+    # ~= +19 min), npm ci + npm pack + install, and per-attempt
     # install/teardown cycles. The codex leg carries its own per-turn
     # overhead (~18.6k base tokens per model turn); the hermes leg pays a
     # ~15s gateway boot and a ~12s dependency-template copy per attempt
-    # (66 attempts ≈ +30 min bounded overhead) plus its install step's
+    # (62 attempts ≈ +30 min bounded overhead) plus its install step's
     # clone+venv (network-bound, once per run).
     timeout-minutes: 360
     steps:
