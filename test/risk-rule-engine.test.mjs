@@ -336,3 +336,25 @@ test('evaluateDeployPlan warns when plan contains adminPass field (#733 D4-6)', 
   assert.equal(result.decision, 'warn');
   assert.equal(result.findings[0].ruleId, 'hwc-command-adminpass-exposure');
 });
+
+// ===== #712 D4-6: adminPass plaintext exposure in command stage =====
+
+test('evaluateCommandRisk warns on space-separated and = separated adminPass (#712)', () => {
+  for (const cmd of [
+    'hcloud ECS CreateServers --adminPass MyPassword123',
+    'hcloud ECS CreateServers --adminPass=MyPassword123',
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.equal(result.findings[0].ruleId, 'hwc-command-secret-in-arg');
+    assert.equal(result.findings[0].severity, 'warn');
+    assert.doesNotMatch(JSON.stringify(result), /MyPassword123/, `${cmd} must redact plaintext`);
+    assert.match(JSON.stringify(result), /<redacted>/, `${cmd} must contain <redacted>`);
+  }
+});
+
+test('evaluateCommandRisk still allows unrelated commands (#712 regression)', () => {
+  const result = evaluateCommandRisk('hcloud ECS NovaListServers --limit=1');
+  assert.equal(result.decision, 'allow');
+  assert.equal(result.findings.length, 0);
+});
