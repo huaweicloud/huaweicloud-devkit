@@ -87,7 +87,7 @@ export async function startRemoteServer({ port = DEFAULT_PORT, host = DEFAULT_HO
       const result = await dispatch(message.method, message.params || {}, { sessionId });
       response = { jsonrpc: '2.0', id: message.id, result };
       if (message.method === 'initialize') {
-        res.setHeader('MCP-Protocol-Version', result.protocolVersion || '2024-11-05');
+        res.setHeader('MCP-Protocol-Version', result.protocolVersion);
       }
     } catch (error) {
       response = {

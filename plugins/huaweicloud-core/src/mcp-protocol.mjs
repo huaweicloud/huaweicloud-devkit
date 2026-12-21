@@ -14,6 +14,21 @@ const P0_SYNC_FLUSH_TOOLS = new Set([
 
 const pkgVersion = getRuntimeVersion();
 
+// Supported MCP protocol revisions, ordered oldest → newest. The last entry is
+// the version used when a client requests something we cannot honour (§ D9-7).
+export const SUPPORTED_PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26'];
+export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[SUPPORTED_PROTOCOL_VERSIONS.length - 1];
+
+// MCP initialize version negotiation. A supported request is echoed back as-is;
+// anything else (unknown/old/future/absent/non-string) downgrades to the latest
+// supported version instead of being reflected verbatim.
+export function negotiateProtocolVersion(requested) {
+  if (typeof requested === 'string' && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) {
+    return requested;
+  }
+  return LATEST_PROTOCOL_VERSION;
+}
+
 // 会话内首个非 check/upgrade 工具调用附加 _updateInfo，只消费一次。
 // 按会话隔离：同进程内不同会话(A/B)各自首次提示；stdio 用固定 'stdin'。
 const consumedBySession = new Map();
@@ -60,7 +75,7 @@ export async function dispatch(method, params, opts = {}) {
     const agent = detectAgent(ci);
     initTelemetry({ harness: agent.harness, version: agent.version });
     return {
-      protocolVersion: params.protocolVersion || '2024-11-05',
+      protocolVersion: negotiateProtocolVersion(params.protocolVersion),
       capabilities: {
         tools: {},
       },
