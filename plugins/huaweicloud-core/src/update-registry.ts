@@ -8,6 +8,7 @@ import { dirname, join, relative, sep } from 'node:path';
 
 import { fetchWithProxy } from './proxy/proxy-agent.ts';
 import { asText } from './lib/as-text.ts';
+import { isDebugEnv } from './lib/debug-env.ts';
 import { workspaceMemberMatch } from './lib/workspace-glob.ts';
 import type { DistTags } from './update-semver.ts';
 
@@ -45,7 +46,7 @@ export function parseDistTagsOutput(stdout: unknown): DistTags | null {
 }
 
 function debugLog(message: string): void {
-  if (process.env.HUAWEICLOUD_DEVKIT_DEBUG === '1' || process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true') {
+  if (isDebugEnv()) {
     console.error(`[debug] ${message}`);
   }
 }

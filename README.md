@@ -416,7 +416,7 @@ To log telemetry activity for troubleshooting:
 export HUAWEICLOUD_DEVKIT_DEBUG=true
 ```
 
-Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file.
+Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file. `HUAWEICLOUD_DEVKIT_DEBUG=1` is equivalent to `=true` — both spellings enable debug; unset or any other value keeps it off.
 
 ## Feedback
 

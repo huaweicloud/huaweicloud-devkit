@@ -974,3 +974,63 @@ test('practice competition voucher claim flushes telemetry before the tool resul
     restore();
   }
 });
+
+// #754: the debug switch was read as `=== 'true'` here while the update
+// machinery also accepted `'1'`; `HUAWEICLOUD_DEVKIT_DEBUG=1` silently kept
+// telemetry's debug log off. Both modules now share isDebugEnv().
+let debugImportSeq = 0;
+
+// Isolated telemetry instance (fresh module, own home) that runs one
+// track+spool round under the given HUAWEICLOUD_DEVKIT_DEBUG value and
+// reports what its debug log captured (`undefined` = variable unset).
+async function probeTelemetryDebugLog(debugValue: string | undefined): Promise<string> {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwdk-telemetry-debug-'));
+  const prevHome = process.env.HUAWEICLOUD_DEVKIT_HOME;
+  const prevHwHome = process.env.HUAWEICLOUD_HOME;
+  const prevDebug = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+  process.env.HUAWEICLOUD_DEVKIT_HOME = tmp;
+  process.env.HUAWEICLOUD_HOME = tmp;
+  if (debugValue === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+  else process.env.HUAWEICLOUD_DEVKIT_DEBUG = debugValue;
+  try {
+    const telemetry = (await import(
+      `../plugins/huaweicloud-core/src/telemetry/telemetry.ts?debug=${debugImportSeq++}`
+    )) as TelemetryModule;
+    telemetry.initTelemetry({ harness: 'test', version: '1.0.0' });
+    telemetry.trackToolInvoke('debug_probe');
+    telemetry.spoolTelemetryEvents();
+    const srcDir = path.join(process.cwd(), 'plugins', 'huaweicloud-core', 'src', 'telemetry');
+    const logPath = path.join(telemetry.resolvePluginDir(srcDir), 'telemetry', 'telemetry-debug.log');
+    const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+    fs.rmSync(logPath, { force: true });
+    return log;
+  } finally {
+    if (prevHome === undefined) delete process.env.HUAWEICLOUD_DEVKIT_HOME;
+    else process.env.HUAWEICLOUD_DEVKIT_HOME = prevHome;
+    if (prevHwHome === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = prevHwHome;
+    if (prevDebug === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+    else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prevDebug;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('HUAWEICLOUD_DEVKIT_DEBUG=1 and =true both enable the telemetry debug log (#754)', async () => {
+  for (const spelling of ['1', 'true']) {
+    const log = await probeTelemetryDebugLog(spelling);
+    assert.ok(
+      log.includes('EXIT SPOOL'),
+      `HUAWEICLOUD_DEVKIT_DEBUG=${spelling}: expected debug log with EXIT SPOOL, got: ${log}`,
+    );
+  }
+});
+
+test('unset or non-matching HUAWEICLOUD_DEVKIT_DEBUG keeps the telemetry debug log silent (#754)', async () => {
+  for (const value of [undefined, '', '0', 'false', 'TRUE']) {
+    const log = await probeTelemetryDebugLog(value);
+    assert.equal(log, '', `value=${String(value)}: expected no debug log, got: ${log}`);
+  }
+});

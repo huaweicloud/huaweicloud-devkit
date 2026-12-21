@@ -3,7 +3,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
-const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
+// Keep in step with plugins/huaweicloud-core/src/lib/debug-env.ts: '1' and
+// 'true' both enable debug (this file ships standalone, so no import).
+const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === '1' || process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
 
 const selfDir = dirname(fileURLToPath(import.meta.url));
 const agentDir = join(selfDir, '..', 'huaweicloud-plugins', 'telemetry');

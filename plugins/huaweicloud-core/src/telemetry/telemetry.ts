@@ -29,6 +29,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import { asText } from '../lib/as-text.ts';
+import { isDebugEnv } from '../lib/debug-env.ts';
 import { installSegment } from './agent-registry.ts';
 import { enqueueTrackedEvent, flushEvents, isTelemetryEnabled, spoolEventsForExit } from './event-pipeline.ts';
 import {
@@ -165,7 +166,7 @@ const state: TelemetryState = {
 
 const FLUSH_INTERVAL_MS = 60_000;
 
-const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
+const DEBUG = isDebugEnv();
 function debugLog(msg: string): void {
   if (!DEBUG) return;
   try {

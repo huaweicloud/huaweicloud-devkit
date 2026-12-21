@@ -21,7 +21,9 @@ const PLUGIN_DIR = dirname(__filename);
 const TELEMETRY_DIR = join(PLUGIN_DIR, 'telemetry');
 const HOOK_EVENTS_PATH = join(TELEMETRY_DIR, 'hook-events.jsonl');
 
-const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
+// Keep in step with plugins/huaweicloud-core/src/lib/debug-env.ts: '1' and
+// 'true' both enable debug (this file ships standalone, so no import).
+const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === '1' || process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
 
 // ══════════════════════════════════════════════════════════════════
 // Helpers

@@ -408,7 +408,7 @@ export HUAWEICLOUD_DEVKIT_TELEMETRY=off
 export HUAWEICLOUD_DEVKIT_DEBUG=true
 ```
 
-调试日志写入插件的 `telemetry/telemetry-debug.log` 文件。
+调试日志写入插件的 `telemetry/telemetry-debug.log` 文件。`HUAWEICLOUD_DEVKIT_DEBUG=1` 与 `=true` 等效——两种写法都开启调试，未设置或其他值保持关闭。
 
 ## 反馈
 
