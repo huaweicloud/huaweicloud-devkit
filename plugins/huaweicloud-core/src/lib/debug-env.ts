@@ -7,6 +7,13 @@
 // disabled half the debug output.
 export const DEVKIT_DEBUG_ENV = 'HUAWEICLOUD_DEVKIT_DEBUG';
 
-export function isDebugEnv(value: string | undefined = process.env[DEVKIT_DEBUG_ENV]): boolean {
-  return value === '1' || value === 'true';
+// An explicit argument always wins, including `undefined`: a plain default
+// parameter would re-read the environment for `isDebugEnv(undefined)`, so a
+// caller passing a possibly-unset value (or a test asserting the unset case)
+// silently picked up an ambient HUAWEICLOUD_DEVKIT_DEBUG instead. `arguments`
+// keeps the zero-argument call reading the environment and the explicit one
+// deterministic.
+export function isDebugEnv(value?: string): boolean {
+  const resolved = arguments.length === 0 ? process.env[DEVKIT_DEBUG_ENV] : value;
+  return resolved === '1' || resolved === 'true';
 }

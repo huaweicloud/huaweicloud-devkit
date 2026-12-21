@@ -14,6 +14,18 @@ test('isDebugEnv rejects unset, empty and other values (#754)', () => {
   }
 });
 
+test('isDebugEnv(undefined) does not fall back to an ambient HUAWEICLOUD_DEVKIT_DEBUG (#754)', () => {
+  const prev = process.env[DEVKIT_DEBUG_ENV];
+  try {
+    process.env[DEVKIT_DEBUG_ENV] = '1';
+    assert.equal(isDebugEnv(undefined), false);
+    assert.equal(isDebugEnv(), true);
+  } finally {
+    if (prev === undefined) delete process.env[DEVKIT_DEBUG_ENV];
+    else process.env[DEVKIT_DEBUG_ENV] = prev;
+  }
+});
+
 test('isDebugEnv reads HUAWEICLOUD_DEVKIT_DEBUG from process.env by default (#754)', () => {
   const prev = process.env[DEVKIT_DEBUG_ENV];
   try {
