@@ -382,7 +382,7 @@
           },
           {
             "field": "text",
-            "regex": "(--adminPass|--password|--secret|--token)\\s*[=:]\\s*[^\\s<]"
+            "regex": "--(?:[\\w-]+\\.)*(?:admin[_-]?pass|password|secret|token)(?:\\s*[=:]\\s*|\\s+)[^\\s<]"
           }
         ]
       },
