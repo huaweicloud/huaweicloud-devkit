@@ -974,3 +974,40 @@ test('practice competition voucher claim flushes telemetry before the tool resul
     restore();
   }
 });
+
+// #754: the debug switch was read as `=== 'true'` here while the update
+// machinery also accepted `'1'`; `HUAWEICLOUD_DEVKIT_DEBUG=1` silently kept
+// telemetry's debug log off. Both modules now share isDebugEnv().
+test('HUAWEICLOUD_DEVKIT_DEBUG=1 also enables the telemetry debug log (#754)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwdk-telemetry-debug-'));
+  const prevHome = process.env.HUAWEICLOUD_DEVKIT_HOME;
+  const prevHwHome = process.env.HUAWEICLOUD_HOME;
+  const prevDebug = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+  process.env.HUAWEICLOUD_DEVKIT_HOME = tmp;
+  process.env.HUAWEICLOUD_HOME = tmp;
+  process.env.HUAWEICLOUD_DEVKIT_DEBUG = '1';
+  try {
+    const telemetry = (await import(
+      `../plugins/huaweicloud-core/src/telemetry/telemetry.ts?debug1=${Date.now()}`
+    )) as TelemetryModule;
+    telemetry.initTelemetry({ harness: 'test', version: '1.0.0' });
+    telemetry.trackToolInvoke('debug_probe');
+    telemetry.spoolTelemetryEvents();
+    const srcDir = path.join(process.cwd(), 'plugins', 'huaweicloud-core', 'src', 'telemetry');
+    const logPath = path.join(telemetry.resolvePluginDir(srcDir), 'telemetry', 'telemetry-debug.log');
+    const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+    assert.ok(log.includes('EXIT SPOOL'), `expected debug log at ${logPath}, got: ${log}`);
+    fs.rmSync(logPath, { force: true });
+  } finally {
+    if (prevHome === undefined) delete process.env.HUAWEICLOUD_DEVKIT_HOME;
+    else process.env.HUAWEICLOUD_DEVKIT_HOME = prevHome;
+    if (prevHwHome === undefined) delete process.env.HUAWEICLOUD_HOME;
+    else process.env.HUAWEICLOUD_HOME = prevHwHome;
+    if (prevDebug === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+    else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prevDebug;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

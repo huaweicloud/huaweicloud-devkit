@@ -29,7 +29,9 @@ import { fileURLToPath } from 'node:url';
 // Debug
 // ══════════════════════════════════════════════════════════════════
 
-const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
+// Keep in step with plugins/huaweicloud-core/src/lib/debug-env.ts: '1' and
+// 'true' both enable debug (this file ships standalone, so no import).
+const DEBUG = process.env.HUAWEICLOUD_DEVKIT_DEBUG === '1' || process.env.HUAWEICLOUD_DEVKIT_DEBUG === 'true';
 
 function debugLog(msg) {
   if (!DEBUG) return;
