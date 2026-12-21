@@ -67,7 +67,7 @@ export async function handleConnect(args: ToolArgs = {}, _opts: CallToolOptions 
     poolType = connectArgs.pool_type !== undefined ? validatePoolType(connectArgs.pool_type) : null;
     if (poolType) connectArgs.pool_type = poolType;
   } catch (error) {
-    // 非法 pool_type 结构化返回：MCP 错误信封只携带 code+message，指引字段在 throw 路径会丢失（参照 voucher 模式）
+    // 非法 pool_type 结构化返回：MCP 错误信封只携带 code+message，指引字段在 throw 路径会丢失
     return { ok: false, code: 'HDKIT_INVALID_POOL_TYPE', message: (error as Error).message };
   }
   let connectResult: Record<string, unknown>;
@@ -94,7 +94,7 @@ export async function handleConnect(args: ToolArgs = {}, _opts: CallToolOptions 
     // 有状态换值、非对象 JSON 视图一并不骑信封
     // 判等口径 vs 渲染口径（round 26/MUST 3）：canonCode 只作判等——织入/垫
     // 码的业务码仍按 round-12 教义识别（传输噪声下的真服务码）；渲染对齐
-    // voucher 谓词——服务端亲署码不含空白渲染字符，原始拼写带空白渲染字
+    // 渲染谓词——服务端亲署码不含空白渲染字符，原始拼写带空白渲染字
     // 符即非亲署，渲染其清洗形会把伪造码洗成亲署拼写的字节等价物（
     // HDKIT_QUOTA\u200b_EXCEEDED 洗成签名 HDKIT_QUOTA_EXCEEDED——真实 wire
     // 路径可经网关/代理注入织入拼写）——一律省略（码字段与前缀同判）；

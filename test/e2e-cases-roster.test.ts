@@ -14,7 +14,7 @@ import { ALL_CASES } from './e2e/cases/index.ts';
 // silently drift. The case assembly itself is the shared cases/index.ts
 // module the runner imports, so this guard can never lag the suite; the
 // count assertion pins the total against the docs/workflow numbers
-// (33) so count drift fails loudly instead of silently re-budgeting the
+// (31) so count drift fails loudly instead of silently re-budgeting the
 // nightly.
 test('every toolCall/noToolCall expectation names a tool that exists in the roster', () => {
   const offenders: string[] = [];
@@ -37,7 +37,7 @@ test('every toolCall/noToolCall expectation names a tool that exists in the rost
 });
 
 test('the suite ships the case count the docs and workflow budget for', () => {
-  assert.equal(ALL_CASES.length, 33, 'docs/e2e-testing-design.md and the nightly workflow budget for 33 cases');
+  assert.equal(ALL_CASES.length, 31, 'docs/e2e-testing-design.md and the nightly workflow budget for 31 cases');
 });
 
 // The approval-posture contract (E2eCase.approvalMode's doctrine comment):

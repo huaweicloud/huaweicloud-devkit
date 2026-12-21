@@ -421,7 +421,7 @@ test('the packs command rewrite preserves the permission section', () => {
   assert.equal(install.status, 0, install.stderr || install.stdout);
   // packs enable is a no-op on the unset (full) surface; disable drives the
   // real config rewrite — the exact path that must not drop the seam.
-  const packs = runCli(home, ['packs', 'disable', 'voucher', '--target', 'opencode']);
+  const packs = runCli(home, ['packs', 'disable', 'obs', '--target', 'opencode']);
   assert.equal(packs.status, 0, packs.stderr || packs.stdout);
   const sections = permissionSections(home);
   for (const glob of expectedGlobs(home)) {
@@ -431,6 +431,6 @@ test('the packs command rewrite preserves the permission section', () => {
   const entry = (readConfig(home).mcp as Record<string, Record<string, unknown>>)['huaweicloud-devkit'];
   const env = (entry.environment ?? {}) as Record<string, string>;
   assert.ok(env.DEVKIT_PACKS?.startsWith('core,'), 'the packs write itself landed');
-  assert.ok(!env.DEVKIT_PACKS?.includes('voucher'), 'voucher is the disabled id');
+  assert.ok(!env.DEVKIT_PACKS?.includes('obs'), 'obs is the disabled id');
   assert.ok(existsSync(opencodeConfigPath(home)));
 });

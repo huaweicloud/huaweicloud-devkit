@@ -593,7 +593,7 @@ export interface GateFoldPayload {
  * 服务端字段——消息过 versionGateMessage 清洗口，remediation 缺失时就地铸出，
  * 版本字段同样清洗（纯不可见视同缺失）。无码 409 走未知版本兜底——body 不可读
  * 时消息用设计文案（传输噪声不冒充服务端话术，bodyUnreadable 标记），可读时
- * 透传服务端 copy。versionGateResult / voucherFallback / relay 折叠共用此份。
+ * 透传服务端 copy。versionGateResult / relay 折叠共用此份。
  */
 export function gateFoldPayload(error: unknown): GateFoldPayload {
   // 装填被拒的载体（round 19 建、round 20 收口裁决、round 22 身份先于读）：

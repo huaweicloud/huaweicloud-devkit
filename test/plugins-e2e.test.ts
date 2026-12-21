@@ -23,7 +23,7 @@ test('MCP tools/list includes all required core tools with valid schemas', async
     const fullSurfaceEnv: NodeJS.ProcessEnv = {
       ...makeEnv(home, cwd),
       DEVKIT_PACKS:
-        'core,huaweicloud-cli,sandbox,auth,obs,voucher,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
+        'core,huaweicloud-cli,sandbox,auth,obs,update,discovery,huaweicloud-open-mcp,secrets,gaussdb,supabase-mgr,supabase-data',
     };
     const responses = await invokeMcpSequence(mcpServerPath, fullSurfaceEnv, listTools);
     const tools = responses[1].result.tools;
@@ -34,14 +34,14 @@ test('MCP tools/list includes all required core tools with valid schemas', async
       assert.ok(toolNames.includes(required), `Missing tool: ${required}`);
     }
     // Plus every optional-pack tool. The roster tables cover the full registry
-    // (71 tools today; packs-registry.test.ts pins the same total).
+    // (67 tools today; packs-registry.test.ts pins the same total).
     const perPackNames = Object.values(PER_PACK_TOOLS).flat();
     for (const name of perPackNames) {
       assert.ok(toolNames.includes(name), `Missing tool: ${name}`);
     }
     assert.equal(
       REQUIRED_TOOLS.length + perPackNames.length,
-      71,
+      67,
       'always-on + per-pack lists must cover the full registry',
     );
     assert.ok(toolNames.length >= 25, `Expected >= 25 tools, got ${toolNames.length}`);

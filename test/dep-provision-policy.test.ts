@@ -146,7 +146,7 @@ test('uninstall refuses while the effective pack union still requires the id', (
     enabledPacks: new Set<PackId>(['core', 'huaweicloud-cli', 'auth']),
     carriers: [
       { label: 'OpenCode', packs: new Set<PackId>(['core', 'huaweicloud-cli', 'auth']) },
-      { label: 'Codex CLI', packs: new Set<PackId>(['core', 'voucher']) },
+      { label: 'Codex CLI', packs: new Set<PackId>(['core', 'discovery']) },
     ],
   };
   const result = uninstallDependency('hcloud', targets, { receiptsDir: dir });

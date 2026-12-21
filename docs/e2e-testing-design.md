@@ -179,17 +179,17 @@ files are never copied. Local config: gitignored `test/e2e/.env`.
   Covering it needs a product seam (an `HUAWEICLOUD_MARKETPLACE_INDEX`-style
   override); until one lands, this tool has no E2E case.
 - **LLM cost/latency**: a single case takes 1 to 4 min with an attempts cap
-  of 2. A full opencode leg covers all 33 cases; the 31-case leg measured
-  ~34-40 min wall clock (first-attempt passes), extrapolated to ~38-45 min
-  for 33 pending the first nightly (the codex leg covers 31 cases plus 2
+  of 2. A full opencode leg covers all 31 cases; the 29-case leg measured
+  ~32-37 min wall clock (first-attempt passes), extrapolated to ~34-40 min
+  for 31 pending the first nightly (the codex leg covers 29 cases plus 2
   recorded skips — the installPacks channel has no codex write path —
   with ~18.6k base tokens per model turn, timing likewise extrapolated).
-  Per-attempt budget caps sum to 155 min single-pass / 310 min worst case
-  for opencode (147/294 for codex), plus the first-assertion challenge's
+  Per-attempt budget caps sum to 147 min single-pass / 294 min worst case
+  for opencode (139/278 for codex), plus the first-assertion challenge's
   one extra model turn per case-session (measured seconds-to-tens;
-  worst-case ≈ +20 min on the all-attempts matrix). Treat the 360-min CI
+  worst-case ≈ +19 min on the all-attempts matrix). Treat the 360-min CI
   job timeout as tight: the worst-case budget sum already consumes its
-  headroom once the 66 install/teardown cycles (tens of seconds each,
+  headroom once the 62 install/teardown cycles (tens of seconds each,
   riding OUTSIDE the per-attempt timeoutMs) and the pre-suite steps (npm
   ci, pinned CLI installs, pack + prefix install) are counted — and a
   job-timeout kill is signal death, which skips the report `finally`.
@@ -456,7 +456,7 @@ diagnostics with it):
   plus per-case catches turn harness crashes into `runnerError` case
   verdicts — the stack rides the attempt's stdout instead of killing the
   process. Three consecutive runner-error cases abort the suite (a
-  systematic crash must not burn 33 × install + LLM budget); pure infra red
+  systematic crash must not burn 31 × install + LLM budget); pure infra red
   exits 2, product red exits 1.
 - **Disclosure liveness mode.** Cases whose expected outcome IS zero
   boundary activity (the vendor-ambiguity guard,

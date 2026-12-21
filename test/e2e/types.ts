@@ -7,16 +7,7 @@
 import type { HttpScript } from './http-fake.ts';
 
 export type PackId =
-  | 'core'
-  | 'huaweicloud-cli'
-  | 'sandbox'
-  | 'auth'
-  | 'obs'
-  | 'voucher'
-  | 'update'
-  | 'discovery'
-  | 'huaweicloud-open-mcp'
-  | 'secrets';
+  'core' | 'huaweicloud-cli' | 'sandbox' | 'auth' | 'obs' | 'update' | 'discovery' | 'huaweicloud-open-mcp' | 'secrets';
 
 export interface Range {
   min: number;
