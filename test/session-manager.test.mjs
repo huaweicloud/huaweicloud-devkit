@@ -542,7 +542,7 @@ test('G404: buildDeployCheckScript probes listed tunnels and selects one that ac
   // Candidate loop (bounded) instead of blindly taking the first `devbridge list` row —
   // list order is arbitrary and a stale tunnel listed first must not shadow the live one.
   assert.match(script, /for CAND in \$TUNNEL_IDS/);
-  assert.match(script, /CAND_URL="https:\/\/\$\{CAND\}-8080\./);
+  assert.match(script, /CAND_URL="https:\/\/\$\{CAND\}-\$\{ACTUAL_PORT\}\./);
   assert.match(script, /head -5/);
   // TUNNEL_URL is only set from a candidate that passed the probe
   assert.match(script, /TUNNEL_URL="\$SELECTED_URL"/);
@@ -932,4 +932,79 @@ test('exposeTunnel reports the post-auto-create auth mode (API_KEY_AUTO, not the
     'utf8',
   );
   assert.match(src, /authMode: effectiveAuthMode/);
+});
+
+test('D3-S3: buildDeployCheckScript includes ACTUAL_PORT and ss-based port fallback (#769 defect 6)', () => {
+  const script = buildDeployCheckScript({
+    port: 8080,
+    project: 'myapp',
+    outputPath: '/workspace/myapp/dist',
+    isCrossPlatform: false,
+  });
+  assert.ok(script.includes('ACTUAL_PORT="8080"'), 'must initialize ACTUAL_PORT to requested port');
+  assert.ok(script.includes('ss -tlnp'), 'must probe nginx listen port via ss');
+  assert.ok(script.includes('DETECTED_PORT'), 'must extract detected port');
+  assert.ok(script.includes('ACTUAL_PORT:$ACTUAL_PORT'), 'must export ACTUAL_PORT for parser');
+  assert.ok(script.includes('localhost:${ACTUAL_PORT}/.deploy_fingerprint'), 'fingerprint must use ACTUAL_PORT');
+  assert.ok(script.includes('${CAND}-${ACTUAL_PORT}.'), 'tunnel candidate URL must use ACTUAL_PORT');
+  assert.ok(script.includes('${FIRST_ID}-${ACTUAL_PORT}.'), 'tunnel failure detail must use ACTUAL_PORT');
+});
+
+test('D3-S3: parseDeployCheckOutput extracts detectedPort when ACTUAL_PORT differs from requested (#769 defect 6)', () => {
+  const stdout = [
+    '=== DEPLOY CHECK ===',
+    'nginx_serving:PASS (port 8081, auto-detected — requested port 8080 was auto-incremented, HTTP 200)',
+    'ACTUAL_PORT:8081',
+    'output_dir:PASS (/workspace/myapp/dist)',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://abc-8081.devbridge-s2.hwtunnel.com)',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:4/4',
+    'TUNNEL_URL:https://abc-8081.devbridge-s2.hwtunnel.com',
+    'VERDICT:COMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.checks.nginx_serving.status, 'PASS');
+  assert.equal(result.detectedPort, '8081', 'detectedPort must be 8081 (shifted from 8080)');
+  assert.equal(
+    result.portWarning,
+    'Requested port 8080 was auto-incremented to 8081 by deploy_nginx. Use 8081 for DevBridge tunnel.',
+  );
+  assert.equal(result.complete, true);
+});
+
+test('D3-S3: parseDeployCheckOutput detectedPort is undefined when port did not shift (#769 defect 6)', () => {
+  const stdout = [
+    '=== DEPLOY CHECK ===',
+    'nginx_serving:PASS (port 8080, HTTP 200)',
+    'ACTUAL_PORT:8080',
+    'output_dir:PASS (/workspace/myapp/dist)',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:PASS (https://abc-8080.devbridge-s2.hwtunnel.com)',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:4/4',
+    'TUNNEL_URL:https://abc-8080.devbridge-s2.hwtunnel.com',
+    'VERDICT:COMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.detectedPort, undefined, 'detectedPort must be undefined when port unchanged');
+  assert.equal(result.portWarning, undefined, 'portWarning must be undefined when port unchanged');
+  assert.equal(result.complete, true);
+});
+
+test('D3-S3: parseDeployCheckOutput uses detectedPort in expose_via_devbridge remediation (#769 defect 6)', () => {
+  const stdout = [
+    '=== DEPLOY CHECK ===',
+    'nginx_serving:PASS (port 8081, auto-detected — requested port 8080 was auto-incremented, HTTP 200)',
+    'ACTUAL_PORT:8081',
+    'output_dir:PASS (/workspace/myapp/dist)',
+    'devbridge_tunnel:PASS',
+    'tunnel_url_accessible:FAIL (https://abc12345-8081.devbridge-s2.hwtunnel.com -> port not configured (URL port not registered on the tunnel))',
+    'qr_code:SKIP (not a cross-platform project)',
+    'SCORE:3/4',
+    'VERDICT:INCOMPLETE',
+  ].join('\n');
+  const result = parseDeployCheckOutput(stdout, { port: 8080, isCrossPlatform: false });
+  assert.equal(result.nextStep, 'expose_via_devbridge');
+  assert.match(result.remediation, /-p 8081 /, 'remediation must reference the actual detected port');
 });
