@@ -336,3 +336,62 @@ test('evaluateDeployPlan warns when plan contains adminPass field (#733 D4-6)', 
   assert.equal(result.decision, 'warn');
   assert.equal(result.findings[0].ruleId, 'hwc-command-adminpass-exposure');
 });
+
+// ===== #712 D4-6: adminPass plaintext exposure in command stage =====
+
+test('evaluateCommandRisk warns on space-separated and = separated adminPass (#712)', () => {
+  for (const cmd of [
+    'hcloud ECS CreateServers --adminPass MyPassword123',
+    'hcloud ECS CreateServers --adminPass=MyPassword123',
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.equal(result.findings[0].ruleId, 'hwc-command-secret-in-arg');
+    assert.equal(result.findings[0].severity, 'warn');
+    assert.doesNotMatch(JSON.stringify(result), /MyPassword123/, `${cmd} must redact plaintext`);
+    assert.match(JSON.stringify(result), /<redacted>/, `${cmd} must contain <redacted>`);
+  }
+});
+
+// ===== #712 review: redaction must not swallow the flag after an operation name containing 'token' =====
+
+test('evaluateCommandRisk keeps operation names intact and still redacts space-separated secrets (#712 review)', () => {
+  for (const [cmd, secret] of [
+    ['hcloud IAM KeystoneCreateUserToken --adminPass Secret123', 'Secret123'],
+    ['hcloud IAM KeystoneCreateUserToken --secret TopSecret9', 'TopSecret9'],
+    ['hcloud ECS CreateServers --server.adminPass Secret456', 'Secret456'],
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.equal(result.findings[0].ruleId, 'hwc-command-secret-in-arg');
+    const serialized = JSON.stringify(result);
+    assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo plaintext`);
+    assert.match(
+      result.findings[0].evidence,
+      /KeystoneCreateUserToken|CreateServers/,
+      `${cmd} must keep the operation name`,
+    );
+    assert.doesNotMatch(
+      result.findings[0].evidence,
+      /KeystoneCreateUserToken <redacted>/,
+      `${cmd} must not redact the next flag`,
+    );
+    assert.match(
+      result.findings[0].evidence,
+      /--(?:[\w-]+\.)*(?:adminPass|secret) <redacted>/,
+      `${cmd} must redact the flag value`,
+    );
+  }
+});
+
+test('evaluateCommandRisk does not treat a following flag as a secret value (#712 review boundary)', () => {
+  const result = evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4');
+  assert.equal(result.decision, 'allow');
+  assert.equal(result.findings.length, 0);
+});
+
+test('evaluateCommandRisk still allows unrelated commands (#712 regression)', () => {
+  const result = evaluateCommandRisk('hcloud ECS NovaListServers --limit=1');
+  assert.equal(result.decision, 'allow');
+  assert.equal(result.findings.length, 0);
+});

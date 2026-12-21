@@ -673,3 +673,32 @@ test('hcloud classification quote normalization preserves existing exemptions (#
   assert.equal(jsonInput.decision, 'deny');
   assert.equal(jsonInput.risk, 'write');
 });
+
+test('redactSecrets redacts space-separated --flag secrets without swallowing operation names (#712 review)', () => {
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --adminPass Secret123'),
+    'hcloud ECS CreateServers --adminPass <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud IAM KeystoneCreateUserToken --secret TopSecret9'),
+    'hcloud IAM KeystoneCreateUserToken --secret <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud IAM KeystoneCreateUserToken --server.adminPass Secret456'),
+    'hcloud IAM KeystoneCreateUserToken --server.adminPass <redacted>',
+  );
+  // A following flag is not a secret value (allow boundary).
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --password --region=cn-north-4'),
+    'hcloud ECS CreateServers --password --region=cn-north-4',
+  );
+  // Array form: the value is a separate argv element.
+  assert.deepEqual(redactSecrets(['ECS', 'CreateServers', '--adminPass', 'Secret123']), [
+    'ECS',
+    'CreateServers',
+    '--adminPass',
+    '<redacted>',
+  ]);
+  // = form keeps working.
+  assert.equal(redactSecrets('--adminPass=Secret123'), '--adminPass=<redacted>');
+});

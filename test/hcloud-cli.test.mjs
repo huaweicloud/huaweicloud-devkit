@@ -286,6 +286,18 @@ test('redactOutput redacts admin-pass / admin_pass / adminPass variants (#726 D4
   assert.equal(parsed.admin_pass, '<redacted>');
 });
 
+test('planHcloudCommand and redactOutput redact space-separated --flag secrets (#712 review)', () => {
+  const plan = planHcloudCommand(['ECS', 'CreateServers', '--adminPass', 'Secret123'], { allowWrites: true });
+  assert.doesNotMatch(plan.command, /Secret123/);
+  assert.match(plan.command, /--adminPass <redacted>/);
+  assert.doesNotMatch(plan.executableBlock, /Secret123/);
+  assert.equal(plan.args.at(-1), '<redacted>');
+  assert.equal(
+    redactOutput('hcloud IAM KeystoneCreateUserToken --secret TopSecret9'),
+    'hcloud IAM KeystoneCreateUserToken --secret <redacted>',
+  );
+});
+
 test('runHcloud succeeds with active runtime credentials and no KooCLI config (no-crash, no authWarning)', async () => {
   const script = fakeHcloudScript(`
 console.log(JSON.stringify({ ok: true }));
