@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 jobs:
   release:
@@ -23,7 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci
 
       - name: Configure git
         run: |
@@ -40,21 +38,3 @@ jobs:
             git push origin "v${VERSION}"
             echo "Created tag v${VERSION}"
           fi
-
-      - name: Compute next version
-        id: bump
-        if: ${{ github.event_name != 'push' || github.ref_name != 'dev' }}
-        run: |
-          VERSION=$(node ./scripts/bump-version.mjs ${{ github.ref_name }})
-          if [ -n "$VERSION" ]; then
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "Next version: $VERSION"
-          else
-            echo "Skipping (already released or no new commits)."
-          fi
-
-      - name: Create release PR
-        if: ${{ steps.bump.outputs.version != '' }}
-        env:
-          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
-        run: node ./scripts/create-release-pr.mjs "${{ steps.bump.outputs.version }}" "${{ github.ref_name }}"
