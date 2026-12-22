@@ -1,7 +1,7 @@
 {
   "name": "huaweicloud-devkit",
   "mcpName": "io.github.huaweicloud/huaweicloud-devkit",
-  "version": "1.1.19",
+  "version": "2.0.5",
   "kooCliVersion": "7.3.12",
   "description": "Agent toolkit that helps coding agents use Huawei Cloud Skills, KooCLI, APIs, SDKs, and future MCP capabilities safely and accurately.",
   "type": "module",
@@ -11,6 +11,11 @@
     ".agents",
     "rules",
     "plugins/huaweicloud-core",
+    "!plugins/huaweicloud-core/src/packs/*/skills",
+    "!plugins/huaweicloud-core/skills.new-*",
+    "!plugins/huaweicloud-core/dist.new",
+    "!plugins/huaweicloud-core/telemetry",
+    "!**/__pycache__",
     "integrations/hermes",
     "integrations/opencode",
     "integrations/dsh",
@@ -19,7 +24,7 @@
   ],
   "bin": {
     "huaweicloud-devkit": "./bin/setup.cjs",
-    "huaweicloud-devkit-mcp": "./plugins/huaweicloud-core/src/mcp-server.mjs"
+    "huaweicloud-devkit-mcp": "./plugins/huaweicloud-core/dist/mcp-server.js"
   },
   "repository": {
     "type": "git",
@@ -31,14 +36,25 @@
     }
   },
   "scripts": {
-    "test": "node --experimental-test-module-mocks --test \"test/*.test.mjs\"",
+    "build": "node ./scripts/build-plugin.mjs",
+    "typecheck": "tsc -p plugins/huaweicloud-core/tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "pretest": "npm run build",
+    "prepack": "npm run build && node ./scripts/sync-skills.mjs --check",
+    "skills:sync": "node ./scripts/sync-skills.mjs --write",
+    "test": "node --experimental-test-module-mocks --test \"test/*.test.ts\"",
+    "pretest:quick": "npm run build",
+    "test:quick": "node scripts/test-quick.mjs",
+    "test:e2e": "node test/e2e/runner.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint:md": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.git\" \"#test/**\" \"#docs/**\" \"#.superpowers/**\"",
+    "lint:md": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.git\" \"#test/**\" \"#docs/**\" \"#.superpowers/**\" \"#plugins/huaweicloud-core/skills/**\" \"#plugins/huaweicloud-core/skills.new-*/**\"",
     "lint:js": "eslint .",
     "lint": "npm run lint:md && npm run lint:js",
-    "validate": "node ./scripts/validate-package.mjs && node ./scripts/sync-readme-badge.mjs",
+    "lint:dup": "jscpd plugins/huaweicloud-core/src plugins/huaweicloud-core/hooks scripts bin test integrations eslint.config.mjs",
+    "validate": "node ./scripts/validate-package.mjs && node ./scripts/sync-skills.mjs --check && node ./scripts/sync-readme-badge.mjs",
+    "registry:diff": "node ./scripts/registry-snapshot-diff.mjs",
     "badge:sync": "node ./scripts/sync-readme-badge.mjs --write",
+    "smoke:agents": "node ./scripts/smoke-agents.mjs",
     "pack:verify": "node ./scripts/pack-verify.mjs",
     "postinstall": "node ./bin/dsh-postinstall.cjs"
   },
@@ -47,19 +63,26 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "@types/node": "^22.20.4",
+    "@types/ws": "^8.18.1",
+    "esbuild": "0.28.2",
     "eslint": "^10.8.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import-x": "^4.17.1",
     "eslint-plugin-n": "^18.3.0",
     "eslint-plugin-unicorn": "^73.0.0",
     "globals": "^17.11.0",
-    "markdownlint-cli2": "^0.23.2",
-    "prettier": "^3.9.6"
+    "jscpd": "5.4.1",
+    "markdownlint-cli2": "^0.24.0",
+    "prettier": "^3.9.6",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.70.1",
+    "ws": "^8.18.3",
+    "zod": "4.6.7"
   },
   "overrides": {
-    "smol-toml": "^1.9.0",
-    "brace-expansion": "5.0.12",
-    "katex": "^0.19.0"
+    "smol-toml": "1.9.1"
   },
   "keywords": [
     "huaweicloud",
@@ -81,6 +104,6 @@
   ],
   "license": "Apache-2.0",
   "engines": {
-    "node": "^22.19.0 || >=23.4.0"
+    "node": ">=22.19"
   }
 }

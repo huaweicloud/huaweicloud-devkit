@@ -134,15 +134,17 @@ The agent can fetch this URL using `curl` or its web-fetch tool, then present th
 ```bash
 # Option A: HTTP download (default, no git required)
 # Download the skills repo ZIP, extract, locate the skill folder, copy it into
-# this agent's skills dir. Replace <skills-dir> and <category>/<service> as needed.
-mkdir -p <skills-dir>
-SKILL_SRC=$(find /tmp/hw-skills-net -type d -name "<skill-name>" 2>/dev/null | head -1)
+# this agent's skills dir. Replace <skills-dir> and <category>/<service> as needed;
+# with category/service from the Step 1 results, SKILL_SRC can be assigned the exact
+# path /tmp/hw-skills-net/huaweicloud-skills-master/skills/<category>/<service>/<skill-name> instead of the find.
 ( curl -fsSL https://gitcode.com/huaweicloud/huaweicloud-skills/-/archive/master/huaweicloud-skills-master.zip -o /tmp/hw-skills.zip \
   && unzip -oq /tmp/hw-skills.zip -d /tmp/hw-skills-net ) \
   || ( curl -fsSL https://github.com/huaweicloud/huaweicloud-skills/archive/refs/heads/master.zip -o /tmp/hw-skills.zip \
-  && unzip -oq /tmp/hw-skills.zip -d /tmp/hw-skills-net )
-SKILL_SRC=$(find /tmp/hw-skills-net -type d -name "<skill-name>" 2>/dev/null | head -1)
-[ -n "$SKILL_SRC" ] && cp -r "$SKILL_SRC" "<skills-dir>/<skill-name>" || echo "SKILL_SRC_NOT_FOUND"
+  && unzip -oq /tmp/hw-skills.zip -d /tmp/hw-skills-net ) \
+  && SKILL_SRC=$(find /tmp/hw-skills-net/huaweicloud-skills-master/skills -type d -name "<skill-name>" 2>/dev/null | head -1) \
+  && ( test -d "$SKILL_SRC" || { echo "SKILL_SRC_NOT_FOUND"; false; } ) \
+  && ( test -f "$SKILL_SRC/SKILL.md" || { echo "SKILL_SRC_NOT_FOUND"; false; } ) \
+  && mkdir -p "<skills-dir>" && cp -r "$SKILL_SRC" "<skills-dir>/<skill-name>"
 
 # Option B: npx clawhub install (OpenClaw ecosystem)
 npx clawhub install <skill-name> -y

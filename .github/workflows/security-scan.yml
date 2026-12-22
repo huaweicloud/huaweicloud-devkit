@@ -2,9 +2,9 @@ name: Security Scan
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   schedule:
     - cron: '23 14 * * 3'
   workflow_dispatch: {}
@@ -33,7 +33,7 @@ jobs:
         include:
           - language: actions
             build-mode: none
-          - language: javascript
+          - language: javascript-typescript
             build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

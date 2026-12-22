@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml/badge.svg)](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/huaweicloud-devkit)](https://www.npmjs.com/package/huaweicloud-devkit)
-[![Beta](https://img.shields.io/badge/beta-v1.1.19-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
+[![Beta](https://img.shields.io/badge/beta-v2.0.0-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
 
 **[中文](README.zh-CN.md) | English**
 
@@ -14,7 +14,7 @@ Supports OpenCode, Codex, CodeArts Agent, WorkBuddy, DeepSeek Harness (DSH), Off
 
 ## Prerequisites
 
-- Node.js >= 22.19 (Node 23 requires 23.4+)
+- Node.js >= 22.19
 
 > **China mainland users**: If you experience slow downloads or connection issues with the default npm registry, configure the Huawei Cloud npm mirror:
 >
@@ -47,7 +47,8 @@ The commands below are global (they act on every agent):
 
 ```bash
 npx --yes huaweicloud-devkit version  # print CLI version and installed plugin versions per agent
-npx --yes huaweicloud-devkit uninstall --target all --clean-global  # also remove KooCLI + OBS config
+npx --yes huaweicloud-devkit packs status  # per-agent pack surface (what DEVKIT_PACKS enables)
+npx --yes huaweicloud-devkit uninstall --target all --clean-global  # also remove KooCLI + OBS config + open-mcp-gateway
 ```
 
 ### OpenCode
@@ -138,6 +139,8 @@ npx --yes huaweicloud-devkit uninstall --target codearts-work
 ```
 
 > **CodeArts Work** (CodeArts Space, appId: `com.codearts.work`) uses user-level config at `%USERPROFILE%\.codeartswork\`. No project-level `.codeartswork` directory is created.
+>
+> **Read-only home**: when `~/.config/huaweicloud` is not writable (sandbox home), devkit state — gateway policy, approval tokens, update skip, S1 writes — moves automatically to `~/.codearts*/devkit-state`; a pre-provisioned `credentials.json` in the old tree remains readable. `doctor` reports the resolved state directory; set `HUAWEICLOUD_STATE_DIR` to an absolute path to pin it explicitly.
 
 ### WorkBuddy
 
@@ -282,7 +285,7 @@ It listens on `127.0.0.1:9528` by default. Then connect with a remote config (op
 }
 ```
 
-> Use `--port <port>` if 9528 is taken and update `url` accordingly; add `--host 0.0.0.0` for LAN access. The remote server has no built-in auth — do not expose it anonymously to the public internet.
+> Use `--port <port>` if 9528 is taken and update `url` accordingly; add `--host 0.0.0.0` for LAN access. The remote server is unauthenticated unless you pass `--auth-password-file <file>` — do not expose it anonymously to the public internet.
 
 ### Server Mode (systemd, Linux)
 
@@ -299,9 +302,13 @@ What it provisions:
 - Dedicated system user (default `devkit`, nologin shell) that runs both services
 - `huaweicloud-devkit.service` (business port, default 8088) and `huaweicloud-devkit-tool.service` (tool port, default 7088)
 - Generated auth password at `<install-path>/devkit/server/.auth-password` (0600, owned by the service user); every RPC requires `Authorization: Bearer <password>` or `x-devkit-password: <password>` — `GET /health` stays open for probes
-- Self-contained runtime under `<install-path>/devkit/app` (Node.js 22+ is auto-provisioned when missing)
+- Self-contained runtime under `<install-path>/devkit/app` (Node.js 22.19+ is auto-provisioned when missing)
 - Idempotent: re-running refreshes services; add `--rotate-password` to regenerate the password
 - Side effect: re-runs and password rotation restart both services (brief downtime window); the previous password stops working as soon as the restart completes
+
+Firewall rules are never changed by the installer. When firewalld is detected the install output prints the exact `--add-port` commands to run yourself; other distros: open the two ports per your firewall tool.
+
+Note: the remote transport has no session for interactive confirmations, so write operations fall back to token approval — on the server, confirm write commands with `npx huaweicloud-devkit approve <token>`.
 
 ### Install KooCLI
 
@@ -351,18 +358,6 @@ npx --yes huaweicloud-devkit@latest update --target all
 config. Always keep `@latest` so npm fetches the newest version instead of a
 locally cached older one.
 
-### Automatic upgrades
-
-The plugin upgrades itself in the background; there is no confirmation prompt:
-
-- At session start it fetches `HDKITSERVICE_ENDPOINT/upgrade/policy`; when the server enforces a minimum version and the client is below it, the upgrade runs immediately (bypassing the cooldown).
-- An ordinary new version is installed at a later session start only after it has been on npm for 24 hours.
-- Any `409 HDKIT_VERSION_TOO_OLD` from a hdkitservice endpoint triggers the same immediate upgrade.
-- Auto-upgrade only applies when the plugin runs from a directory the `update` command rewrites (per-agent plugin dirs such as `~/.config/opencode/huaweicloud-plugins`). Marketplace/cache installs (Claude Code, Codex CLI plugin cache) and unpacked tarballs get a manual-upgrade hint instead — the 409 response carries it.
-- Restart the session after installation; the current session keeps running the old code and remains blocked by the version gate.
-- Before an upgrade the running dir's `src/`, `package.json`, and the plugin version manifests are backed up; if verification against the backup fails, everything is restored.
-- Internal guards: `HUAWEICLOUD_DEVKIT_SKIP_UPDATE=1`, CI environments, and git checkouts skip automatic upgrades.
-
 ### Configure Proxy
 
 ```bash
@@ -389,7 +384,7 @@ HuaweiCloud DevKit collects **anonymous** telemetry to understand usage patterns
 - **OS type and version** — e.g. `Linux`, `Darwin`, `Windows_NT`.
 - **Capability** — how the event was triggered: `mcp` (MCP tool invocation) or `cli` (CLI command), derived from the event key.
 - **Event type** — what happened, e.g. `plugin:install`, `plugin:first_use`, `dau:active_today` (daily active), `tool:<tool_name>`, `skill:retrieve`, `sandbox:connect`.
-- **Event value** — a short sanitized string (max 255 chars, newlines/tabs stripped). For tool events this is typically `1`; for skill retrieval it is the skill name.
+- **Event value** — a short sanitized string (max 255 chars, newlines/tabs stripped). For tool events this is typically `1`; for skill retrieval it is the skill name; for CLI events it is the trimmed `hcloud <Service> <Operation>` command summary — arguments, paths, and values are never included.
 
 ### What We Do **Not** Collect
 
@@ -401,7 +396,7 @@ HuaweiCloud DevKit collects **anonymous** telemetry to understand usage patterns
 
 ### How Data Is Transmitted
 
-Events are queued in memory and sent in batches (up to 100 events per batch) via HTTP POST to Huawei Cloud's telemetry endpoint every 60 seconds. Transmission respects your proxy configuration. Failed requests are retried up to 3 times, then dropped.
+MCP-tool events are queued in memory; CLI events are staged in a local file (`telemetry/hook-events.jsonl` under the plugin directory) and ingested on the next flush. Events are sent in batches (up to 100 events per batch) via HTTP POST to Huawei Cloud's telemetry endpoint every 60 seconds. Transmission respects your proxy configuration. Failed requests are retried up to 3 times, then dropped.
 
 ### Disable Telemetry (Opt-Out)
 
@@ -423,6 +418,12 @@ export HUAWEICLOUD_DEVKIT_DEBUG=true
 
 Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file.
 
+## Feedback
+
+If you find a DevKit problem or have a suggestion, run `/huaweicloud-feedback` in OpenCode, or ask your agent to submit DevKit feedback. The agent offers the `huaweicloud_submit_feedback` tool; it never submits on its own.
+
+The first call returns a preview and a short-lived `confirmToken`; nothing is sent. After you explicitly approve the preview, the agent submits with the same text and the token. The preview shows exactly what will be sent (feedback text, title, plugin version, agent, OS) and what will not be sent: **账号、URL、命令输出、聊天记录**. A local installation ID is used only for rate limiting. Feedback goes to the HuaweiCloud DevKit team through `hdkitservice`; the plugin never holds VOD credentials. Service incidents (permission errors, quotas, failed cloud operations) should go through the normal troubleshooting path, not this tool.
+
 ## What It Does
 
 - **Guided cloud operations** — agents get step-by-step guidance for 20+ commonly used Huawei Cloud services (ECS, OBS, VPC, RDS, GaussDB, FunctionGraph, APIG, CCE, and more)
@@ -430,6 +431,18 @@ Debug logs are written to the plugin's `telemetry/telemetry-debug.log` file.
 - **Pre-execution risk checks** — public exposure, credential leaks, and destructive operations are caught before they run
 - **Regional awareness** — auto-discovers available regions and checks service availability before creating resources
 - **Sandbox (DevStation)** — temporary cloud runtime for web app deployment with instant public URL preview
+- **Capability packs (67 MCP tools)** — the devkit ships twelve packs (core 14 tools; huaweicloud-cli carries the 20 service skills plus the 7 KooCLI execution tools; sandbox, auth, obs, update, discovery, secrets, gaussdb, supabase-mgr, supabase-data, huaweicloud-open-mcp for the rest). The huaweicloud-open-mcp pack proxies Huawei Cloud's full OpenAPI catalog through the local huaweicloud-open-mcp gateway with one generic call tool (`huaweicloud_gateway_call`: search_apis → list_apis → get_api discovery, execute_api with gateway-engine-gated consent; install the gateway with pip or uv, or just have `uvx` on PATH — no persistent install needed). Discover packs with `huaweicloud_list_packs` → `huaweicloud_pack_info`, browse the effective skill catalog with `huaweicloud_list_skills` (every enabled pack's skills with name, description, version, and reference filenames in one call, plus `skillRoot` — the tree's absolute location; which skills are ENABLED is pack-gated and can change at runtime, so a `huawei-*` service skill absent from the catalog belongs to a trimmed pack — the six `huaweicloud-*` meta-skills never appear in it and are always available), read the skill files directly under `skillRoot` on a same-machine install (the stdio server instructions state the location at initialize, so no catalog call is needed just to start reading; the taught policy is action-first — attempt the direct read, the attempt itself is the reachability check), and fall back to `huaweicloud_retrieve_skill` only when the attempted read fails or is denied — the taught reaction is falling back (the loader needs no file access), never repeatedly requesting. (the gated, telemetry-bearing, portable fallback, whose stdio payload also carries `skillRoot`; the six core meta-skills are additionally installed as native skill copies on directory-loading agents for system-prompt visibility). Trim the surface with `DEVKIT_PACKS` (comma-separated pack ids, e.g. `DEVKIT_PACKS=core,sandbox`); unset means the default surface (every pack except huaweicloud-open-mcp, which ships off by default — opt in by naming it, `npx huaweicloud-devkit packs enable huaweicloud-open-mcp`, or the session-scoped `huaweicloud_packs_configure`), unknown ids fail fast at startup (the retired `voucher` id is ignored for backward compatibility), and core (pack meta, safety and discovery surface) is always included — trimming huaweicloud-cli removes the CLI execution face and its approval tools together. In a live stdio agent session, `huaweicloud_packs_configure` enables or disables packs on the spot (session-scoped; the refreshed tool list is pushed to the agent, and restarting the session restores the operator posture; the stateless remote surface does not carry it). Manage the surface persistently after install with `npx huaweicloud-devkit packs status | enable <ids> | disable <ids> | all [--target <agent>]`: the command rewrites `DEVKIT_PACKS` inside every installed agent's MCP config (the install-time `--packs` flag never overwrites an existing value), and the change takes effect on the agent's next session restart.
+
+Harness permission notes (skill-tree reads outside the workspace): the taught reaction above is universal — when a direct read fails or is denied, fall back to `huaweicloud_retrieve_skill`, never repeatedly request. The OpenCode installer writes a persistent permission seam (external_directory allow + edit deny over the tree globs, plus an edit-only deny over the plugin payload root so the edit tools cannot rewrite the deployed classifier the in-process gate imports); on other harnesses the operator can pre-allow the tree in the harness's own config if prompts bother them. Honest semantics for the seam: the allow covers every path-taking tool including bash (an allowed external directory inherits workspace defaults), so shell-mediated writes to the tree stop asking too — the edit deny governs only the edit tools; the tree is regenerated on every install/update, and the devkit's PreToolUse hook still denies hcloud writes. On opencode at or above 1.19.0 the installer additionally writes the ASK approval posture as a pair — one exact `allow` entry per roster tool on the `huaweicloud-devkit_<tool>` action (a top-level `permissions` array entry on 2.0+, a `permission`-object key on 1.19–1.x; the two generations name the rule identically) plus `DEVKIT_APPROVAL_MODE=ask` in the mcp entry's environment. Ask mode is the devkit-wide default (an env-less install runs it too); the explicit env half pins the posture and anchors doctor's drift check, and the client `allow` rule only yields the client's own redundant popup to the server-run gate. On opencode 2.x the gate raises an elicitation form, so the form is the single confirmation; on 1.19–1.x the client cannot render forms, so the yield hands the confirmation to the chat round-trip — the envelope answered in chat and retried with `approvedByUser: true`, which the consent ledger records as posture trust (the user's word as the agent reports it, no mechanical proof a human answered). No terminal approve trip, no token UUID (`DEVKIT_APPROVAL_MODE=token` opts back into the PIN-checked terminal gate); below the floor neither half is written — the server still runs its env-unset ask default, just without the client yield — and an install or update still removes the legacy ask rules. The allow rules are written only when the server half is present or established this run; a user-set `DEVKIT_APPROVAL_MODE` value wins, no client rules are kept, and rules a past install wrote are removed value-exact so the user's mechanical posture stays clean. A client `allow` rule can no longer fail anything open, while a `deny` rule still blocks the call in the client — which is why `npx huaweicloud-devkit doctor` fails one, fails a leftover devkit-written ask rule (the migration missed it), and warns when allow rules are present without the server env or the client half is unverifiable. Ownership follows the skills-tree seam's doctrine — add-only-if-absent per rule and value-exact removal — including its accepted edge: a user-authored rule of the identical shape that predates the install is removed together with the devkit's own. Residual from pre-yield installs: a saved "Always allow" row in OpenCode's permission store is a stale grant — the gate never consults it, and the yield rules mean the popup no longer appears to recreate it. `npx huaweicloud-devkit doctor` reports it as a `[WARN]` naming the row and the store; clean it up with `opencode api GET /api/permission/saved` (list) and `opencode api DELETE /api/permission/saved/<id>` (remove). See the huaweicloud-safety skill's approvals reference.
+
+Harness tool-routing note (Codex with a custom OpenAI-compatible provider): codex presents MCP tools as namespace-type tools and dispatches only through the `namespace` field on function_call items, with no flat-name fallback. A provider that drops that field (request history and/or generated calls) turns every regenerated call namespace-less, so codex answers `unsupported call: <huaweicloud tool>` without the call ever reaching the devkit — measured 2026-11-13 on codex 0.167.2 with an OpenAI-compatible gateway (a live session: 690 of 692 huaweicloud calls failed this way, only the fresh-history first call dispatched; reproduced with a two-call `codex exec` against the same provider). Nothing devkit-side can observe or fix these calls. Do not retry — the identical call cannot succeed. Remediation is gateway-side: round-trip the `namespace` field on function_call items in both directions (or use a provider that preserves it). Measured non-fix: codex's `non_prefixed_mcp_tool_names` feature only renames the namespace; regenerated calls still arrive namespace-less. The huaweicloud-troubleshooting skill and the server's initialize instructions teach the signature so agents stop retrying and report it instead.
+
+| Harness                                                                  | Outside-workspace reads                                                                                                   | Operator relief                                                                                                                  |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode                                                                 | gated; the approval prompt scopes to the touched file's own directory and "always" is session-scoped (measured on 1.19.0) | handled by the installer (permission seam); legacy installs: re-run install, or see `npx huaweicloud-devkit doctor`              |
+| Claude Code                                                              | permission rules exist (not verified here)                                                                                | `--add-dir <skillRoot>` / settings `additionalDirectories` (committed rules need workspace trust), or a `Read(~/...)` allow rule |
+| Codex CLI                                                                | sandbox governs writes; reads generally unrestricted (not verified here; binary strings on 0.162.x)                       | none needed                                                                                                                      |
+| Others (dsh, hermes, workbuddy, atomcode, codearts, officeace, openclaw) | no known read gating (not verified here)                                                                                  | —                                                                                                                                |
 
 ## Supported Services
 

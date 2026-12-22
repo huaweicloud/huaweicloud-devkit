@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml/badge.svg)](https://github.com/huaweicloud/huaweicloud-devkit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/huaweicloud-devkit)](https://www.npmjs.com/package/huaweicloud-devkit)
-[![Beta](https://img.shields.io/badge/beta-v1.1.19-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
+[![Beta](https://img.shields.io/badge/beta-v2.0.0-orange)](https://github.com/huaweicloud/huaweicloud-devkit)
 
 **中文 | [English](README.md)**
 
@@ -14,7 +14,7 @@
 
 ## 前置条件
 
-- Node.js >= 22.19（Node 23 请使用 23.4+）
+- Node.js >= 22.19
 
 > **国内用户**：使用默认 npm 镜像时可能遇到下载缓慢或连接失败的问题，建议配置华为云 npm 镜像：
 >
@@ -43,7 +43,8 @@
 
 ```bash
 npx --yes huaweicloud-devkit version  # 查看 CLI 版本和各 agent 已安装的插件版本
-npx --yes huaweicloud-devkit uninstall --target all --clean-global  # 一并删除 KooCLI 与 OBS 配置
+npx --yes huaweicloud-devkit packs status  # 查看各 agent 的能力包启用面（DEVKIT_PACKS）
+npx --yes huaweicloud-devkit uninstall --target all --clean-global  # 一并删除 KooCLI、OBS 配置与 open-mcp-gateway
 ```
 
 ### OpenCode
@@ -278,7 +279,7 @@ npx --yes huaweicloud-devkit-mcp --transport remote
 }
 ```
 
-> 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器不内置鉴权，请勿匿名暴露到公网。
+> 端口被占用时用 `--port <端口>` 换端口，`url` 同步修改；需要局域网访问时加 `--host 0.0.0.0`。remote 服务器默认不内置鉴权，须加 `--auth-password-file <文件>` 才启用密码校验——请勿匿名暴露到公网。
 
 ### 服务器模式（systemd，Linux）
 
@@ -295,9 +296,13 @@ sudo npx --yes huaweicloud-devkit uninstall-server          # 追加 --remove-us
 - 专用系统用户（默认 `devkit`，nologin shell），两个服务均以该用户运行
 - `huaweicloud-devkit.service`（业务端口，默认 8088）与 `huaweicloud-devkit-tool.service`（工具端口，默认 7088）
 - 自动生成的鉴权密码 `<install-path>/devkit/server/.auth-password`（0600，属主为服务用户）；所有 RPC 需携带 `Authorization: Bearer <密码>` 或 `x-devkit-password: <密码>` —— `GET /health` 保持开放供探活
-- 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22+ 时自动下载）
+- 自包含运行时 `<install-path>/devkit/app`（缺 Node.js 22.19+ 时自动下载）
 - 幂等可重跑；追加 `--rotate-password` 可重新生成密码
 - 重跑或轮换密码会使两个服务各重启一次（短暂停机窗口）；重启完成后旧密码立即失效
+
+装机不会改动任何防火墙规则：检测到 firewalld 在运行时，安装输出会原样打印 `--add-port` 命令由你自己执行；其他发行版请按各自防火墙工具放行两个端口。
+
+注意：remote 传输没有会话可承载交互确认，写操作自动回退令牌审批——在服务器上用 `npx huaweicloud-devkit approve <token>` 确认写命令。
 
 ### 安装 KooCLI
 
@@ -345,18 +350,6 @@ npx --yes huaweicloud-devkit@latest update --target all
 
 `update` 是增量更新——只刷新已安装的文件，不动配置文件。请务必保留 `@latest`，确保 npm 获取最新版本而非本地缓存的旧版本。
 
-### 自动升级
-
-插件默认在后台自动安装升级，不弹确认框：
-
-- 会话启动时拉取 `HDKITSERVICE_ENDPOINT/upgrade/policy`；若服务端启用最低版本且当前版本低于该值，立即升级（跳过冷却）。
-- 普通新版本需在 npm 发布满 24 小时，才会在之后的会话启动时自动安装。
-- 任意 hdkitservice 接口返回 `409 HDKIT_VERSION_TOO_OLD` 时立即触发升级。
-- 自动升级只作用于 `update` 命令会重写的目录（各 Agent 插件目录，如 `~/.config/opencode/huaweicloud-plugins`）。插件市场/缓存类安装（Claude Code、Codex CLI 插件缓存）与解包目录不在范围内，409 响应会直接给出对应的手动升级指引。
-- 安装完成后必须重启会话；当前会话仍运行旧代码，并继续被版本门禁拦截。
-- 升级前备份运行目录的 `src/`、`package.json` 与全部版本 manifest；校验失败自动整体恢复。
-- 内部保护：`HUAWEICLOUD_DEVKIT_SKIP_UPDATE=1`、CI 环境、git 仓库开发态会自动跳过。
-
 ### 配置代理
 
 ```bash
@@ -383,7 +376,7 @@ HuaweiCloud DevKit 收集**匿名**遥测数据，以了解使用模式并改进
 - **OS 类型和版本** — 如 `Linux`、`Darwin`、`Windows_NT`。
 - **Capability** — 事件触发方式：`mcp`（MCP 工具调用）或 `cli`（CLI 命令），由事件 key 派生。
 - **事件类型** — 发生了什么，如 `plugin:install`（安装）、`plugin:first_use`（首次使用）、`dau:active_today`（日活）、`tool:<工具名>`（工具调用）、`skill:retrieve`（技能加载）、`sandbox:connect`（沙箱连接）。
-- **事件值** — 简短的脱敏字符串（最长 255 字符，换行符/制表符已清除）。工具事件通常为 `1`；技能加载事件为技能名称。
+- **事件值** — 简短的脱敏字符串（最长 255 字符，换行符/制表符已清除）。工具事件通常为 `1`；技能加载事件为技能名称；CLI 事件为截断后的 `hcloud <Service> <Operation>` 命令摘要——不包含任何参数、路径或值。
 
 ### **不**收集哪些数据
 
@@ -395,7 +388,7 @@ HuaweiCloud DevKit 收集**匿名**遥测数据，以了解使用模式并改进
 
 ### 数据如何传输
 
-事件先在内存中排队，然后每 60 秒批量（每批最多 100 条）通过 HTTP POST 发送到华为云遥测端点。传输过程遵循你的代理配置。发送失败最多重试 3 次后丢弃。
+MCP 工具事件在内存中排队；CLI 事件先暂存于本地文件（插件目录下的 `telemetry/hook-events.jsonl`）并在下一轮刷新时摄取。事件每 60 秒批量（每批最多 100 条）通过 HTTP POST 发送到华为云遥测端点。传输过程遵循你的代理配置。发送失败最多重试 3 次后丢弃。
 
 ### 禁用遥测（Opt-Out）
 
@@ -417,6 +410,12 @@ export HUAWEICLOUD_DEVKIT_DEBUG=true
 
 调试日志写入插件的 `telemetry/telemetry-debug.log` 文件。
 
+## 反馈
+
+如果发现 DevKit 的问题或有建议，在 OpenCode 中运行 `/huaweicloud-feedback`，或让 Agent 提交 DevKit 反馈。Agent 会提供 `huaweicloud_submit_feedback` 工具，不会自动提交。
+
+首次调用只返回预览和短期有效的 `confirmToken`，不发送任何内容。用户明确确认预览后，Agent 用相同正文和令牌再次调用提交。预览会展示将发送的内容（反馈正文、标题、插件版本、Agent、操作系统）和不会发送的内容：**账号、URL、命令输出、聊天记录**；本机安装标识仅用于限流。反馈经 `hdkitservice` 转交 HuaweiCloud DevKit 团队，插件不持有 VOD 凭证。云资源故障（权限、配额、资源操作失败）走正常排障路径，不要使用此工具。
+
 ## 功能特性
 
 - **引导式云操作** — Agent 获得 20+ 常用华为云服务的分步操作指引（ECS、OBS、VPC、RDS、GaussDB、FunctionGraph、APIG、CCE 等）
@@ -424,6 +423,16 @@ export HUAWEICLOUD_DEVKIT_DEBUG=true
 - **执行前风险检查** — 公网暴露、凭证泄露、破坏性操作在执行前即被拦截
 - **区域感知** — 自动发现可用区域，创建资源前检查服务可用性
 - **沙箱（DevStation）** — 临时云端运行环境，部署 Web 应用并即刻获得公网预览地址
+- **能力包（67 个 MCP 工具）** — 内置十二个能力包（core 14 个工具；huaweicloud-cli 承载 20 个服务技能外加 7 个 KooCLI 执行工具；sandbox、auth、obs、update、discovery、secrets、gaussdb、supabase-mgr、supabase-data、huaweicloud-open-mcp 合计其余 46 个）。huaweicloud-open-mcp 包经本地 huaweicloud-open-mcp 网关代理华为云全量 OpenAPI 目录，统一走一个泛型调用工具（`huaweicloud_gateway_call`：search_apis → list_apis → get_api 发现链，execute_api 由网关 policy engine 把关同意；网关可用 pip 或 uv 安装，PATH 上有 `uvx` 即无需持久安装）。用 `huaweicloud_list_packs` → `huaweicloud_pack_info` 发现能力包，用 `huaweicloud_list_skills` 一次调用浏览有效技能目录（每个已启用包的技能名称、描述、版本与引用文件名；stdio 会话的载荷还携带 `skillRoot`——技能树绝对路径；哪些技能**已启用**由 pack 开关决定且可在运行时变化，不在目录里的 `huawei-*` 服务技能属于被裁剪的包——六个 `huaweicloud-*` 元技能按设计不进目录、始终可用），同机安装默认直读 `<skillRoot>/<name>/SKILL.md` 与 `references/`（stdio 会话的 MCP 服务器 instructions 在 initialize 即给出树路径，仅为了开始读取无需先调目录；教学行为是动作优先——先尝试直读，尝试本身就是可达性检查，不做预判），直读失败/被拒时才回退 `huaweicloud_retrieve_skill`（该工具无需文件权限），绝不反复请求。（受门控、带遥测、remote 面依赖的可移植回退路径，其 stdio 载荷同样携带 `skillRoot`；六个核心元技能在目录加载型 agent 上额外以原生副本安装以获得系统提示可见性）。可用 `DEVKIT_PACKS` 裁剪启用面（逗号分隔的包 id，如 `DEVKIT_PACKS=core,sandbox`）；未设置即默认启用面——除 huaweicloud-open-mcp 外全部启用，该包默认关闭，显式点名即启用（env、`npx huaweicloud-devkit packs enable huaweicloud-open-mcp` 或会话内 `huaweicloud_packs_configure`），未知 id 启动即报错（已退役的 `voucher` id 为兼容旧配置自动忽略），core（包元数据、安全与发现面）始终强制包含——裁剪 huaweicloud-cli 会同时移除 CLI 执行面及其审批工具。stdio 会话内可用 `huaweicloud_packs_configure` 即时开关能力包（仅会话内生效，刷新后的工具列表立即推给 agent，重启会话即回到操作者姿态；无状态 remote 面不提供该工具）。安装后可用 `npx huaweicloud-devkit packs status | enable <ids> | disable <ids> | all [--target <agent>]` 持久管理启用面：该命令直接改写各已安装 agent MCP 配置里的 `DEVKIT_PACKS`（安装期 `--packs` 不会覆盖已有值），重启会话后生效。
+
+Harness 权限说明（工作目录外的技能树读取）：上文的通用教学行为是直读失败/被拒时回退 `huaweicloud_retrieve_skill`，绝不反复请求。OpenCode 安装器会写入持久权限缝（对技能树 glob 的 external_directory allow + edit deny）；其他 harness 上若弹窗困扰，操作者可在其自身配置里预授权技能树。权限缝的真实语义：allow 覆盖一切带路径工具（含 bash——被 allow 的外部目录继承工作区默认），bash 介导的树写入也不再询问，edit deny 只罩编辑工具族；技能树每次安装/更新都会再生，devkit 的 PreToolUse hook 仍拒绝 hcloud 写操作。
+
+| Harness                                                                 | 工作目录外读取                                                           | 操作者救济                                                                                                                    |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode                                                                | 有门控；审批弹窗按被触文件所在目录请求，"always" 仅会话内（实测 1.19.0） | 安装器已处理（权限缝）；存量安装：重跑 install，或看 `npx huaweicloud-devkit doctor`                                          |
+| Claude Code                                                             | 存在权限规则（此处未验证）                                               | `--add-dir <skillRoot>` / settings `additionalDirectories`（提交进仓库的规则需 workspace trust），或 `Read(~/...)` allow 规则 |
+| Codex CLI                                                               | 沙箱管写、读基本不受限（此处未验证；0.162.x 二进制字串佐证）             | 无需配置                                                                                                                      |
+| 其他（dsh、hermes、workbuddy、atomcode、codearts、officeace、openclaw） | 未知读取门控（此处未验证）                                               | —                                                                                                                             |
 
 ## 支持的服务
 
