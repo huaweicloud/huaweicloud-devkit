@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat(safety): ECS deletion guidance gets a single source of truth (`huawei-ecs/references/delete-instance.md`) plus a warn-only rule `hwc-ecs-delete-verify-attachments` for `hcloud ECS DeleteServers` commands that omit the attachment flags or pass `false`. The rule's message and the docs spell out the three layers (omitted flag follows each resource's `delete_on_termination`, explicit `--delete_publicip=false` keeps the EIP, explicit `--delete_volume=false` cannot keep a policy-`true` data disk), the API-doc `false` default is not the same as omitting, and post-delete verification uses the single-object by-ID queries (`ShowServer` / `ShowPublicip` / `ShowVolume`) with only an explicit 404 counting as `deleted`.
 - feat(voucher)!: remove the voucher pack, its four MCP tools (`huaweicloud_voucher_status`, `huaweicloud_voucher_claim`, `huaweicloud_competition_voucher_claim`, `huaweicloud_competition_practice_voucher_claim`) and the `huawei-voucher` skill from the dev line; pack count 13 → 12, tools 71 → 67, non-core skills 28. Legacy `DEVKIT_PACKS` values containing `voucher` are tolerated and ignored as a retired pack id. hdkitservice now answers the four legacy voucher paths with `410 HDKIT_VOUCHER_OFFLINE`; dashboard voucher statistics and historical data stay intact.
 
 ## 2.0.0 (2026-11-24)

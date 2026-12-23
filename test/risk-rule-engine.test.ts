@@ -898,3 +898,60 @@ test('wildcard IAM actions are caught in Terraform, plural, and no-Effect shapes
     ),
   );
 });
+
+test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed flags without duplicate warnings (#1276)', () => {
+  const ruleIds = (command: string) => evaluateCommandRisk(command).findings.map((finding) => finding.ruleId);
+
+  const omitted = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1');
+  assert.ok(omitted.includes('hwc-ecs-delete-verify-attachments'), 'omitted flags warn to verify attachments');
+  assert.ok(!omitted.includes('hwc-destructive-delete-cascade'), 'cascade must not fire without explicit true');
+
+  const volumeFalse = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_volume=false');
+  assert.ok(
+    volumeFalse.includes('hwc-ecs-delete-verify-attachments'),
+    'delete_volume=false still needs policy verification',
+  );
+  assert.ok(!volumeFalse.includes('hwc-destructive-delete-cascade'));
+
+  const bothTrue = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=true --delete_volume=true');
+  assert.ok(bothTrue.includes('hwc-destructive-delete-cascade'), 'both-true is covered by cascade');
+  assert.ok(
+    !bothTrue.includes('hwc-ecs-delete-verify-attachments'),
+    'verify rule must exclude explicit delete_publicip/delete_volume true to avoid duplicating cascade',
+  );
+
+  const mixed = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=true --delete_volume=false');
+  assert.ok(mixed.includes('hwc-destructive-delete-cascade'), 'mixed explicit true is covered by cascade');
+  assert.ok(!mixed.includes('hwc-ecs-delete-verify-attachments'), 'mixed explicit true must not duplicate cascade');
+
+  const allFalse = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=false --delete_volume=false');
+  assert.ok(
+    allFalse.includes('hwc-ecs-delete-verify-attachments'),
+    'all-false still needs attachment verification (EIP kept, policy-true data disk still deleted)',
+  );
+  assert.ok(!allFalse.includes('hwc-destructive-delete-cascade'));
+
+  const catalog = loadRiskRules();
+  const verifyRule = catalog.rules.find((rule) => rule.id === 'hwc-ecs-delete-verify-attachments');
+  assert.ok(verifyRule, 'hwc-ecs-delete-verify-attachments must exist');
+  assert.equal(verifyRule.severity, 'warn');
+  assert.match(verifyRule.match.all?.[0]?.regex ?? '', /DeleteServers/);
+  // The message is the model-visible safety hint: it must separate the three
+  // layers instead of claiming every false flag follows the policy.
+  assert.match(verifyRule.message, /--delete_publicip=false unbinds and keeps the EIP/);
+  assert.match(verifyRule.message, /--delete_volume=false cannot keep a data disk whose delete_on_termination is true/);
+  assert.match(verifyRule.message, /omitted flags follow the resource's delete_on_termination/);
+  assert.ok(
+    Array.isArray(verifyRule.match.none) && verifyRule.match.none.length > 0,
+    'verify rule needs none exclusion',
+  );
+
+  const cascade = catalog.rules.find((rule) => rule.id === 'hwc-destructive-delete-cascade');
+  assert.ok(cascade, 'hwc-destructive-delete-cascade must exist');
+  assert.doesNotMatch(
+    cascade.remediation,
+    /set delete_publicip\/delete_volume to false to keep them/i,
+    'cascade remediation must not claim false flags keep the resources',
+  );
+  assert.match(cascade.remediation, /delete_on_termination/);
+});

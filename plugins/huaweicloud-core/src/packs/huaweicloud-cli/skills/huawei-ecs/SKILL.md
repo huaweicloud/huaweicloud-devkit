@@ -28,14 +28,14 @@ Before creating an ECS instance from scratch, you MUST have:
 
 ## Critical Warnings
 
-| Trap                            | Why                                                                                                                                                |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flavor not in region            | Not all flavors available everywhere. Check with ECS ListFlavors first                                                                             |
-| Security group denies all       | New SGs deny ALL inbound. Must explicitly add rules                                                                                                |
-| Reusing existing security group | Existing SGs may have 0.0.0.0/0 rules. Before referencing, run hcloud VPC ListSecurityGroupRules --security_group_id.1=<id> to audit inbound rules |
-| EIP bills when idle             | Unattached EIP still incurs charges                                                                                                                |
-| Stopped instance still bills    | Pay-per-use instances bill when stopped (unless shutdown-no-billing flavor)                                                                        |
-| Disk survives instance delete   | Deleting instance does NOT delete system disk by default                                                                                           |
+| Trap                            | Why                                                                                                                                                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flavor not in region            | Not all flavors available everywhere. Check with ECS ListFlavors first                                                                                                                                                                                         |
+| Security group denies all       | New SGs deny ALL inbound. Must explicitly add rules                                                                                                                                                                                                            |
+| Reusing existing security group | Existing SGs may have 0.0.0.0/0 rules. Before referencing, run hcloud VPC ListSecurityGroupRules --security_group_id.1=<id> to audit inbound rules                                                                                                             |
+| EIP bills when idle             | Unattached EIP still incurs charges                                                                                                                                                                                                                            |
+| Stopped instance still bills    | Pay-per-use instances bill when stopped (unless shutdown-no-billing flavor)                                                                                                                                                                                    |
+| Delete flags follow policies    | Omitting `--delete_publicip` / `--delete_volume` follows each resource's `delete_on_termination`; `--delete_volume=false` cannot keep a policy-`true` data disk; the system disk is released with the instance by default. See `references/delete-instance.md` |
 
 ## Flavor Selection Guide
 
@@ -60,7 +60,7 @@ Flavor families are **region-dependent**. Always run `hcloud ECS ListFlavors --c
 | Bind EIP            | hcloud EIP AssociatePublicips --publicip_id=<id> --publicip.associate_instance_id=<port-id> --publicip.associate_instance_type=PORT                      | Get port ID from `hcloud ECS ListServersDetails --server_id=<id>` → `OS-EXT-IPS:port_id` |
 | Security group rule | hcloud VPC CreateSecurityGroupRule --security_group_id=<id> --direction=<direction> --protocol=<protocol>                                                | see huawei-vpc                                                                           |
 | Attach disk         | hcloud ECS AttachServerVolume --server_id=<id> --volumeAttachment.volumeId=<id>                                                                          | references/evs.md                                                                        |
-| Delete instance     | hcloud ECS DeleteServers --servers.1.id=<id> --delete_publicip=true --delete_volume=true                                                                 | references/create-instance.md                                                            |
+| Delete instance     | hcloud ECS DeleteServers --servers.1.id=<id>                                                                                                             | Read `references/delete-instance.md` §1–§2 and decide flags per resource ID first        |
 | Reboot instance     | hcloud ECS BatchRebootServers --reboot.servers.1.id=<id> --reboot.type=SOFT                                                                              | NOT `RebootServer` — that operation does not exist                                       |
 | HC活动部署          | 按量付费购买ECS+Nginx部署后端服务                                                                                                                        | references/hc-activity.md                                                                |
 
@@ -130,10 +130,14 @@ Windows has NO working `sshpass` — password automation must go through paramik
 
 ## Deleting Instances
 
-- Show the user the exact command and get explicit approval before running
-- By default, `--delete_publicip` and `--delete_volume` are **false** — public IP and system disk survive deletion
-- Set both to `true` to avoid orphaned resources and unexpected billing
-- Data disks ARE deleted by default (unlike system disk)
+Full decision table, pre-approval resource listing, per-ID verification, and residual-charge checks: `references/delete-instance.md`.
+
+- Show the user the exact command and get explicit approval before running.
+- **Omitted flag** → follows the resource's own `delete_on_termination` policy (EIP binding / data-disk mount).
+- **EIP**: explicit `--delete_publicip=false` unbinds and keeps it; explicit `true` deletes it.
+- **Data disk**: `--delete_volume=false` does **not** keep a disk whose `delete_on_termination=true` (it is still deleted — detach it first to keep it).
+- **System disk**: released with the instance by default; `delete_volume` does not control it (recycle-bin rules are separate).
+- Before approval, list EIP, system disk, and each data disk by resource ID with policy and expected fate; verify each by ID after deletion (only explicit 404 = deleted, query failure / unfiltered list = unverified).
 
 ## Troubleshooting
 
@@ -194,5 +198,6 @@ For Flexus X, use standard ECS CreateServers flow with `x1.*` flavors. For Flexu
 - ECS Docs: https://support.huaweicloud.com/ecs/
 - Flavor specs: references/flavors.md
 - Create instance: references/create-instance.md
+- Delete instance (semantics, pre-approval listing, post-delete verification): references/delete-instance.md
 - Windows SSH login/upload: references/windows-ssh.md
 - HC活动 ECS+Nginx部署: references/hc-activity.md

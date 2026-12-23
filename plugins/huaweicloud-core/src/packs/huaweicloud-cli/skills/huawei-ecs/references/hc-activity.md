@@ -24,7 +24,7 @@
 - 后端3000仅监听回环
 - Nginx修改后 nginx -t 再 reload
 - 按量付费停机仍计费
-- 删除实例时 --delete_publicip=true --delete_volume=true
+- 删除实例前先按资源 ID 列示 EIP、系统盘、各数据盘的挂载策略与预期去留，再按 `huawei-ecs/references/delete-instance.md` 决定删除参数（不要默认追加两个删除参数）
 
 ## 作品提交链接（api_link）校验规则（实测 #935 报告2 问题4/5、报告4 问题3）
 
