@@ -925,7 +925,10 @@ test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed fla
   assert.ok(!mixed.includes('hwc-ecs-delete-verify-attachments'), 'mixed explicit true must not duplicate cascade');
 
   const allFalse = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=false --delete_volume=false');
-  assert.ok(allFalse.includes('hwc-ecs-delete-verify-attachments'), 'all-false still follows attachment policy');
+  assert.ok(
+    allFalse.includes('hwc-ecs-delete-verify-attachments'),
+    'all-false still needs attachment verification (EIP kept, policy-true data disk still deleted)',
+  );
   assert.ok(!allFalse.includes('hwc-destructive-delete-cascade'));
 
   const catalog = loadRiskRules();
@@ -933,6 +936,11 @@ test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed fla
   assert.ok(verifyRule, 'hwc-ecs-delete-verify-attachments must exist');
   assert.equal(verifyRule.severity, 'warn');
   assert.match(verifyRule.match.all?.[0]?.regex ?? '', /DeleteServers/);
+  // The message is the model-visible safety hint: it must separate the three
+  // layers instead of claiming every false flag follows the policy.
+  assert.match(verifyRule.message, /--delete_publicip=false unbinds and keeps the EIP/);
+  assert.match(verifyRule.message, /--delete_volume=false cannot keep a data disk whose delete_on_termination is true/);
+  assert.match(verifyRule.message, /omitted flags follow the resource's delete_on_termination/);
   assert.ok(
     Array.isArray(verifyRule.match.none) && verifyRule.match.none.length > 0,
     'verify rule needs none exclusion',
