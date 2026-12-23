@@ -432,7 +432,30 @@
         ]
       },
       "message": "This delete command will also remove associated resources (EIP, volume). Check that these should be deleted together.",
-      "remediation": "Confirm with the user whether to delete the associated resources, or set delete_publicip/delete_volume to false to keep them."
+      "remediation": "List each EIP, system disk, and data disk by resource ID and confirm with the user which should be deleted or retained. Omitted flags follow the resource's binding/mount delete_on_termination policy; setting delete_volume=false does not keep a data disk whose delete_on_termination is true (detach it first). See huawei-ecs references/delete-instance.md."
+    },
+    {
+      "id": "hwc-ecs-delete-verify-attachments",
+      "title": "ECS delete without explicit attachment flags",
+      "category": "destructive",
+      "severity": "warn",
+      "stages": ["command"],
+      "match": {
+        "all": [
+          {
+            "field": "text",
+            "regex": "hcloud(?:\\.exe)?\\s+ECS\\s+DeleteServers\\b"
+          }
+        ],
+        "none": [
+          {
+            "field": "text",
+            "regex": "(delete_publicip\\s*[=:]\\s*true|delete_volume\\s*[=:]\\s*true)"
+          }
+        ]
+      },
+      "message": "This ECS DeleteServers command does not explicitly delete the attached EIP/disk: omitted or false flags still follow each resource's delete_on_termination policy, so an attached EIP or data disk may be removed or retained unexpectedly.",
+      "remediation": "Before deletion, list the EIP, system disk, and each data disk by resource ID with its delete_on_termination policy and expected fate, confirm with the user, then verify each resource by ID after deletion (only an explicit 404 proves deletion). See huawei-ecs references/delete-instance.md."
     },
     {
       "id": "hwc-sandbox-missing-ttl",
