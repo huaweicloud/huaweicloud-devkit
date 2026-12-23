@@ -249,7 +249,7 @@ curl http://<eip-address>
 # Expected: HTTP 200 (if port 80 open and web server installed)
 ```
 
-## 9. Delete instance (with cleanup)
+## 9. Delete instance (per-resource decision)
 
 ```bash
 hcloud ECS DeleteServers --servers.1.id=<instance-id>

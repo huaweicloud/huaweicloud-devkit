@@ -454,7 +454,7 @@
           }
         ]
       },
-      "message": "This ECS DeleteServers command does not explicitly delete the attached EIP/disk: omitted or false flags still follow each resource's delete_on_termination policy, so an attached EIP or data disk may be removed or retained unexpectedly.",
+      "message": "This ECS DeleteServers command omits an explicit delete flag or passes false, so each attachment's fate follows policy: omitted flags follow the resource's delete_on_termination (an EIP or data disk with policy true is deleted), --delete_publicip=false unbinds and keeps the EIP, and --delete_volume=false cannot keep a data disk whose delete_on_termination is true.",
       "remediation": "Before deletion, list the EIP, system disk, and each data disk by resource ID with its delete_on_termination policy and expected fate, confirm with the user, then verify each resource by ID after deletion (only an explicit 404 proves deletion). See huawei-ecs references/delete-instance.md."
     },
     {

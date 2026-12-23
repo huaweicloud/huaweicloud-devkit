@@ -98,9 +98,9 @@ hcloud ECS DeleteServers --servers.1.id=<instance-id>
 hcloud ECS ShowJob --job_id=<job-id>
 
 # 按记录的资源 ID 分别核验（实例 / EIP / 每块云硬盘）；仅显式 404/not-found 判为 deleted
-hcloud ECS ListServersDetails --cli-region=<r> --server_id=<instance-id>
+hcloud ECS ShowServer --cli-region=<r> --server_id=<instance-id>
 hcloud EIP ShowPublicip --cli-region=<r> --publicip_id=<eip-id>
 hcloud EVS ShowVolume --cli-region=<r> --volume_id=<volume-id>
 ```
 
-核验结论分三态：**仅按 ID 查询返回显式 404/not-found 才记 `deleted`**；查询返回该 ID 记 `present`；查询失败（鉴权/网络/超时/服务端错误）或结果无法与该 ID 绑定（如未按 ID 过滤、分页截断的 `ListServersDetails --limit=50` 列表里没有该 ID）一律记 `unverified`，不得视为已删除。残余费用按计费使用时间核对，详见 `references/delete-instance.md` §4–§5。
+核验结论分三态：**仅按 ID 查询返回显式 404/not-found 才记 `deleted`**；查询返回该 ID 记 `present`；查询失败（鉴权/网络/超时/服务端错误）或结果无法与该 ID 绑定（如未按 ID 过滤、分页截断的 `ListServersDetails --limit=50` 列表里没有该 ID）一律记 `unverified`，不得视为已删除。`ShowServer` / `ShowPublicip` / `ShowVolume` 是按 ID 的单对象查询（未命中返回显式 404）；`ListServersDetails --server_id` 只是列表过滤，未知 ID 返回字段为 null 的占位对象而非 404，不能用来证明已删除。残余费用按计费使用时间核对，详见 `references/delete-instance.md` §4–§5。
