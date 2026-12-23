@@ -81,26 +81,26 @@ SSH 超时时按序排查，先比对**本机真实直连出口 IP** 与安全�
 
 ## 删除注意事项
 
-- `--delete_publicip` 默认 false — EIP 不随实例删除，继续计费
-- `--delete_volume` 默认 false — 系统盘不随实例删除
-- 数据盘默认随实例删除（与系统盘行为相反）
+- 省略 `--delete_publicip` 时按 EIP 绑定策略 `delete_on_termination` 决定去留（策略为 true 同样会删除）；显式 `false` 解绑并保留，显式 `true` 删除。
+- 省略 `--delete_volume` 时按数据盘挂载策略 `delete_on_termination` 决定；`--delete_volume=false` **不能**保住 `delete_on_termination=true` 的数据盘（仍需删除，需先卸载才能保留）；显式 `true` 删除数据盘。
+- 系统盘默认随实例释放，`--delete_volume` 不作用于系统盘（回收站规则另行确认）。
+- 审批前按资源 ID 列示 EIP、系统盘、各数据盘的策略与预期去留，策略未知或与用户意图冲突时先核实再提交。完整语义表与核验流程见 `references/delete-instance.md`。
 
 ## 删除完成验证：轮询操作纠正（实测 #935 坑8）
 
 `NovaShowJob` 操作**不存在**（KooCLI 与 ECS API 均无此拼写 —— #935 报告用的是错误操作名）。Job 状态查询的正确操作是 `hcloud ECS ShowJob`（查询创建/删除云服务器等异步 API 返回的 job_id 执行状态）。删除 ECS 后的验证方式：
 
 ```bash
-# 删除 ECS（异步任务，返回 job_id）
-hcloud ECS DeleteServers --servers.1.id=<instance-id> --delete_publicip=true --delete_volume=true
+# 删除 ECS（异步任务，返回 job_id）—— 删除参数按资源 ID 逐个决定，见 references/delete-instance.md
+hcloud ECS DeleteServers --servers.1.id=<instance-id>
 
-# 首选：轮询 job 状态直至 SUCCESS
+# 轮询 job 状态直至 SUCCESS（仅进度提示，不替代附属资源的按 ID 核验）
 hcloud ECS ShowJob --job_id=<job-id>
 
-# 未记录 job_id 时的兜底：列表轮询直至实例不在列表中
-for i in 1 2 3 4 5 6; do
-  hcloud ECS ListServersDetails --cli-region=<r> --limit=50 | grep -q "<instance-id>" || { echo "DELETED (not in list)"; break; }
-  echo "still deleting..."; sleep 10
-done
+# 按记录的资源 ID 分别核验（实例 / EIP / 每块云硬盘）；仅显式 404/not-found 判为 deleted
+hcloud ECS ListServersDetails --cli-region=<r> --server_id=<instance-id>
+hcloud EIP ShowPublicip --cli-region=<r> --publicip_id=<eip-id>
+hcloud EVS ShowVolume --cli-region=<r> --volume_id=<volume-id>
 ```
 
-列表查询返回 404 或实例不在列表中，同样视为删除完成。
+核验结论分三态：**仅按 ID 查询返回显式 404/not-found 才记 `deleted`**；查询返回该 ID 记 `present`；查询失败（鉴权/网络/超时/服务端错误）或结果无法与该 ID 绑定（如未按 ID 过滤、分页截断的 `ListServersDetails --limit=50` 列表里没有该 ID）一律记 `unverified`，不得视为已删除。残余费用按计费使用时间核对，详见 `references/delete-instance.md` §4–§5。
