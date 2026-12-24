@@ -15,6 +15,7 @@ Please take a moment to read the contribution guidelines below before opening is
 - [Testing](#testing)
 - [npm Publishing Rules](#npm-publishing-rules)
 - [Release Process](#release-process)
+- [Related Repositories](#related-repositories)
 - [Reporting Bugs](#reporting-bugs)
 - [Feature Requests](#feature-requests)
 - [Security](#security)
@@ -115,6 +116,11 @@ To request a release, use the two live workflows:
 | Prerelease | `next`   | `X.Y.Z-next.N` | manual flow in [docs/RELEASING.md](docs/RELEASING.md) §4 → dispatch **Publish npm** on the `vX.Y.Z-next.N` tag |
 
 The full release policy — version semantics, the prerelease workflow, and the phase plan — lives in [docs/RELEASING.md](docs/RELEASING.md).
+
+## Related Repositories
+
+- [huaweicloud-mate/hdkitservice](https://github.com/huaweicloud-mate/hdkitservice) — backend service for DevStation/sandbox APIs, telemetry, and dashboard statistics.
+- [huaweicloud-mate/huaweicloud-devkitadmin](https://github.com/huaweicloud-mate/huaweicloud-devkitadmin) — web console for dashboards and operations management.
 
 ## Reporting Bugs
 
