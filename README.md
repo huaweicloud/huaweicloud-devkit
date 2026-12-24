@@ -452,6 +452,15 @@ ECS, OBS, VPC, IAM, RDS, GaussDB, FunctionGraph, APIG, CCE, SMN/DMS, ModelArts, 
 > are still reachable via KooCLI / API / SDK routing (see capability-discovery
 > and cli-and-auth meta-skills).
 
+## Local Development & Testing
+
+For the full contributor guide, see [CONTRIBUTING.md](CONTRIBUTING.md). Run these commands from the repository root:
+
+- `npm run build` — build `dist/` and generate the `skills/` tree (required before running from a source checkout)
+- `npm run test:quick` — fast local test loop (everything except the install family)
+- `npm test` — full test suite (the same gate CI and the publish workflow run)
+- `npm run validate` — package, version, skill, and KooCLI pairing validation
+
 ## Documentation
 
 - [Architecture](docs/architecture.md)

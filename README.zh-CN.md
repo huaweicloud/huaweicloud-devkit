@@ -440,6 +440,15 @@ ECS、OBS、VPC、IAM、RDS、GaussDB、FunctionGraph、APIG、CCE、SMN/DMS、M
 
 > 以上为预置指引的服务列表；其余 200+ 华为云服务仍可通过 KooCLI / API / SDK 路由调用（见 capability-discovery 与 cli-and-auth 元技能）。
 
+## 本地开发与测试
+
+完整贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)。以下命令请在仓库根目录执行：
+
+- `npm run build` — 构建 `dist/` 并生成 `skills/` 树（从源码检出直接运行前需要）
+- `npm run test:quick` — 本地快速测试（不含 install 家族）
+- `npm test` — 全量测试（CI 与发布流程执行相同门禁）
+- `npm run validate` — 校验包结构、版本、技能与 KooCLI 配对
+
 ## 文档
 
 - [架构](docs/architecture.md)
