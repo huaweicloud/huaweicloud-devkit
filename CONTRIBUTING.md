@@ -39,6 +39,8 @@ npm run test:quick    # the local inner loop: every test except the install fami
 npm run validate      # structural validation
 npm run lint          # markdownlint + ESLint
 npm run lint:dup      # jscpd duplication scan (full report; CI gates new clones only)
+npm run format        # Prettier format (writes files)
+npm run format:check  # Prettier format check (no writes)
 ```
 
 On a fresh source checkout, run `npm run build` before the local checks: it compiles `src` → `dist/` and regenerates the `skills/` tree from `src/packs/*/skills/`, which the runtime entry points and local checks read. `npm test` and `npm run test:quick` build through `pretest`/`pretest:quick`, but running `npm run validate` or `node --test` directly needs a prior `npm run build`.
