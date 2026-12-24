@@ -31,6 +31,7 @@ Please take a moment to read the contribution guidelines below before opening is
 git clone git@github.com:huaweicloud/huaweicloud-devkit.git
 cd huaweicloud-devkit
 npm install
+npm run build         # compile src → dist/ and regenerate the skills/ tree from src/packs/*/skills/
 
 # local checks
 npm test              # run all tests (the full suite — CI and the publish gate run exactly this)
@@ -39,6 +40,8 @@ npm run validate      # structural validation
 npm run lint          # markdownlint + ESLint
 npm run lint:dup      # jscpd duplication scan (full report; CI gates new clones only)
 ```
+
+On a fresh source checkout, run `npm run build` before the local checks: it compiles `src` → `dist/` and regenerates the `skills/` tree from `src/packs/*/skills/`, which the runtime entry points and local checks read. `npm test` and `npm run test:quick` build through `pretest`/`pretest:quick`, but running `npm run validate` or `node --test` directly needs a prior `npm run build`.
 
 Requires Node.js >= 22.19.
 
