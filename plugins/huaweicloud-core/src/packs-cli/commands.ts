@@ -16,6 +16,7 @@ import { type CodexPluginProbe } from '../codex-probe.ts';
 import { PACK_SLOTS, type PackSlot } from './slots.ts';
 import { packUnionReport, renderCodexPacksLine, renderSecretsPackNote } from './report.ts';
 import { cmdPacksWrite } from './write-command.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function printPacksUsage(): void {
   console.error(
@@ -58,7 +59,7 @@ export function resolvePacksCommandTarget(): PackSlot[] | null {
 // the fix hint is the `packs all` reset hatch.
 export function warnPacksUnknownIds(slot: PackSlot, raw: string, unknown: readonly string[]): void {
   console.log(
-    `  \x1b[33m[WARN]\x1b[0m Packs (${slot.label}): unknown id(s) in DEVKIT_PACKS="${raw}": ${unknown.join(', ')}`,
+    `  ${paintOut('33', `[WARN]`)} Packs (${slot.label}): unknown id(s) in DEVKIT_PACKS="${raw}": ${unknown.join(', ')}`,
   );
   console.log(
     `        The MCP server will refuse to start until the value is fixed. Clear it: npx huaweicloud-devkit packs all --target <agent>`,
@@ -75,7 +76,7 @@ export function cmdPacksStatus(): void {
   for (const slot of slots) {
     const raw = slot.read() ?? '';
     if (raw.trim() === '') {
-      console.log(`  \x1b[36m[INFO]\x1b[0m Packs (${slot.label}): default surface — DEVKIT_PACKS not set`);
+      console.log(`  ${paintOut('36', `[INFO]`)} Packs (${slot.label}): default surface — DEVKIT_PACKS not set`);
       continue;
     }
     const parsed = parseDevkitPacks(raw);
@@ -83,7 +84,7 @@ export function cmdPacksStatus(): void {
       warnPacksUnknownIds(slot, raw, parsed.unknown);
       continue;
     }
-    console.log(`  \x1b[36m[INFO]\x1b[0m Packs (${slot.label}): ${[...parsed.enabled].join(', ')}`);
+    console.log(`  ${paintOut('36', `[INFO]`)} Packs (${slot.label}): ${[...parsed.enabled].join(', ')}`);
   }
   // Discoverability note for pinned seeds missing the secrets pack — the
   // same packUnionReport() derivation doctor uses, so the two faces cannot
@@ -102,7 +103,7 @@ export function renderCodexPacksWriteNote(probe: CodexPluginProbe): void {
   const contributes = probe.ok ? probe.installed : true;
   if (!contributes) return;
   console.log(
-    `  \x1b[36m[INFO]\x1b[0m Packs (Codex CLI): codex target is managed by codex CLI; set DEVKIT_PACKS in its MCP config manually`,
+    `  ${paintOut('36', `[INFO]`)} Packs (Codex CLI): codex target is managed by codex CLI; set DEVKIT_PACKS in its MCP config manually`,
   );
 }
 

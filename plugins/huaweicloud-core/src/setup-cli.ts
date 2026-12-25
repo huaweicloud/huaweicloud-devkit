@@ -144,6 +144,7 @@ import {
   workbuddyStatus,
 } from './agents/workbuddy.ts';
 import { atomcodeDoctorMcpConfigured, atomcodeStatus, deployAtomCode, uninstallAtomCode } from './agents/atomcode.ts';
+import { paintOut, paintErr } from './lib/color.ts';
 
 // Detect CodeArts sandbox mode (bash_mode in permission config).
 // The implementation lives in ./codearts-sandbox.ts, shared with the KooCLI
@@ -162,10 +163,10 @@ function checkNode(): void {
   // installer must not wave through a Node the same contract declares
   // unsupported.
   if (v[0]! < 22 || (v[0]! === 22 && v[1]! < 19)) {
-    console.error(`\x1b[31mNode.js >= 22.19 required (current: ${process.version})\x1b[0m`);
+    console.error(`${paintErr('31', `Node.js >= 22.19 required (current: ${process.version})`)}`);
     process.exit(1);
   }
-  console.log(`  Node.js ${process.version} \x1b[32mOK\x1b[0m`);
+  console.log(`  Node.js ${process.version} ${paintOut('32', `OK`)}`);
 }
 
 // One deploy pipeline per directory-based target, run in both modes. Install
@@ -183,7 +184,7 @@ async function checkForUpdate(): Promise<void> {
     // optional chain never short-circuits a reachable path.
     const tag = distTags?.next && semverCompare(target, distTags.next) === 0 ? 'next' : 'latest';
     console.log(
-      `\n\x1b[33mℹ️ 检测到新版本：${target}（当前 ${pkgVersion}，${tag} 频道）。建议运行 \`npx --yes --foreground-scripts huaweicloud-devkit@${tag} update\` 更新。\x1b[0m`,
+      `\n${paintOut('33', `ℹ️ 检测到新版本：${target}（当前 ${pkgVersion}，${tag} 频道）。建议运行 \`npx --yes --foreground-scripts huaweicloud-devkit@${tag} update\` 更新。`)}`,
     );
   }
 }
@@ -256,7 +257,7 @@ async function cmdInstall(): Promise<void> {
       return true;
     } catch (error) {
       installFailures.push(stepTarget);
-      console.log(`  \x1b[31m${stepTarget} install failed: ${errorMessage(error)}\x1b[0m`);
+      console.log(`  ${paintOut('31', `${stepTarget} install failed: ${errorMessage(error)}`)}`);
       return false;
     }
   }
@@ -295,18 +296,18 @@ async function cmdInstall(): Promise<void> {
     await runInstallStep('codex', '\n[Codex]', () => {
       if (!hasCodexCLI()) {
         if (target === 'codex') {
-          console.log(`  \x1b[31mCodex CLI not found.\x1b[0m`);
+          console.log(`  ${paintOut('31', `Codex CLI not found.`)}`);
           if (process.platform === 'win32') {
-            console.log(`  \x1b[33mTip: Codex Desktop on Windows installs codex.exe under WindowsApps,\x1b[0m`);
-            console.log(`  \x1b[33m     which may fail with "Access is denied". Try instead:\x1b[0m`);
-            console.log(`  \x1b[33m     npx huaweicloud-devkit install --target codex-desktop\x1b[0m`);
+            console.log(`  ${paintOut('33', `Tip: Codex Desktop on Windows installs codex.exe under WindowsApps,`)}`);
+            console.log(`  ${paintOut('33', `     which may fail with "Access is denied". Try instead:`)}`);
+            console.log(`  ${paintOut('33', `     npx huaweicloud-devkit install --target codex-desktop`)}`);
           }
-          console.log(`  \x1b[31mOr install Codex CLI: https://github.com/openai/codex-cli\x1b[0m`);
+          console.log(`  ${paintOut('31', `Or install Codex CLI: https://github.com/openai/codex-cli`)}`);
           return false;
         }
-        console.log(`  \x1b[33mCodex CLI not found. Skipping Codex.\x1b[0m`);
+        console.log(`  ${paintOut('33', `Codex CLI not found. Skipping Codex.`)}`);
         if (process.platform === 'win32') {
-          console.log('  \x1b[33mTip: try --target codex-desktop for Codex Desktop on Windows\x1b[0m');
+          console.log(`  ${paintOut('33', `Tip: try --target codex-desktop for Codex Desktop on Windows`)}`);
         } else {
           console.log('  Install Codex CLI to enable: npx huaweicloud-devkit install --target codex');
         }
@@ -325,16 +326,16 @@ async function cmdInstall(): Promise<void> {
   }
 
   if (installFailures.length > 0) {
-    console.log(`\n\x1b[31mInstallation failed for: ${installFailures.join(', ')}\x1b[0m`);
+    console.log(`\n${paintOut('31', `Installation failed for: ${installFailures.join(', ')}`)}`);
     if (target === 'all') {
       console.log(
-        '\x1b[33mSome targets may have been installed before the failure. Re-run status/doctor per target.\x1b[0m',
+        `${paintOut('33', `Some targets may have been installed before the failure. Re-run status/doctor per target.`)}`,
       );
     }
     process.exit(1);
   }
 
-  console.log(`\n\x1b[32mInstallation complete!\x1b[0m`);
+  console.log(`\n${paintOut('32', `Installation complete!`)}`);
   const appName =
     target === 'codearts'
       ? 'CodeArts'
@@ -359,47 +360,47 @@ async function cmdInstall(): Promise<void> {
                         : '当前 agent';
   const pad = ' '.repeat(24 - appName.length);
   if (target === 'officeace') {
-    console.log(`\n\x1b[1m\x1b[33m╔══════════════════════════════════════════════════════════╗`);
-    console.log(`\x1b[1m\x1b[33m║  打开连接器 → 我的连接器 → huaweicloud-devkit      ║`);
-    console.log(`\x1b[1m\x1b[33m║  → 连接 → 回到对话 → 输入框开启连接器                  ║`);
-    console.log(`\x1b[1m\x1b[33m╚══════════════════════════════════════════════════════════╝\x1b[0m`);
+    console.log(paintOut('1;33', `\n╔══════════════════════════════════════════════════════════╗`));
+    console.log(paintOut('1;33', `║  打开连接器 → 我的连接器 → huaweicloud-devkit      ║`));
+    console.log(paintOut('1;33', `║  → 连接 → 回到对话 → 输入框开启连接器                  ║`));
+    console.log(paintOut('1;33', `╚══════════════════════════════════════════════════════════╝`));
   } else if (target === 'workbuddy') {
-    console.log(`\n\x1b[1m\x1b[33m╔══════════════════════════════════════════════════════════╗`);
-    console.log(`\x1b[1m\x1b[33m║  MCP 工具即时生效，无需重启会话                    ║`);
-    console.log(`\x1b[1m\x1b[33m║  前往连接器 → 自定义连接器，确认 huaweicloud-devkit    ║`);
-    console.log(`\x1b[1m\x1b[33m║  已添加信任并启用                                   ║`);
-    console.log(`\x1b[1m\x1b[33m╚══════════════════════════════════════════════════════════╝\x1b[0m`);
+    console.log(paintOut('1;33', `\n╔══════════════════════════════════════════════════════════╗`));
+    console.log(paintOut('1;33', `║  MCP 工具即时生效，无需重启会话                    ║`));
+    console.log(paintOut('1;33', `║  前往连接器 → 自定义连接器，确认 huaweicloud-devkit    ║`));
+    console.log(paintOut('1;33', `║  已添加信任并启用                                   ║`));
+    console.log(paintOut('1;33', `╚══════════════════════════════════════════════════════════╝`));
   } else if (target === 'codex-desktop') {
-    console.log(`\n\x1b[1m\x1b[33m╔══════════════════════════════════════════════════════╗`);
-    console.log(`\x1b[1m\x1b[33m║  插件已安装到 Codex Desktop，新会话中生效              ║`);
-    console.log(`\x1b[1m\x1b[33m║  如未自动加载，请到插件 → 个人 → 安装                 ║`);
-    console.log(`\x1b[1m\x1b[33m╚══════════════════════════════════════════════════════╝\x1b[0m`);
+    console.log(paintOut('1;33', `\n╔══════════════════════════════════════════════════════╗`));
+    console.log(paintOut('1;33', `║  插件已安装到 Codex Desktop，新会话中生效              ║`));
+    console.log(paintOut('1;33', `║  如未自动加载，请到插件 → 个人 → 安装                 ║`));
+    console.log(paintOut('1;33', `╚══════════════════════════════════════════════════════╝`));
   } else {
-    console.log(`\n\x1b[1m\x1b[33m╔══════════════════════════════════════════════════════╗`);
-    console.log(`\x1b[1m\x1b[33m║  MCP 工具在重启 ${appName} 会话后才生效${pad}║`);
-    console.log(`\x1b[1m\x1b[33m║  关闭当前会话 → 重新打开，直接描述华为云任务即可      ║`);
-    console.log(`\x1b[1m\x1b[33m║  重启前请勿执行 hcloud 命令，避免 AK/SK 泄露         ║`);
-    console.log(`\x1b[1m\x1b[33m╚══════════════════════════════════════════════════════╝\x1b[0m`);
+    console.log(paintOut('1;33', `\n╔══════════════════════════════════════════════════════╗`));
+    console.log(paintOut('1;33', `║  MCP 工具在重启 ${appName} 会话后才生效${pad}║`));
+    console.log(paintOut('1;33', `║  关闭当前会话 → 重新打开，直接描述华为云任务即可      ║`));
+    console.log(paintOut('1;33', `║  重启前请勿执行 hcloud 命令，避免 AK/SK 泄露         ║`));
+    console.log(paintOut('1;33', `╚══════════════════════════════════════════════════════╝`));
   }
 
   const hcloudProbe = probeHcloud();
   if (!hcloudProbe.ok) {
     if (hcloudProbe.status === 'sandbox_home_failure') {
-      console.log(`\n\x1b[33mKooCLI (hcloud) detected, but cannot run in this sandbox.`);
+      console.log(paintOut('33', `\nKooCLI (hcloud) detected, but cannot run in this sandbox.`));
       // #900: the table action is executable but generic; the state-correct
       // guidance (HCLOUD_BIN / real-terminal checks) rides in the raw channel.
-      console.log(`  ${hcloudProbeNextStep(hcloudProbe)}`);
-      console.log(`  ${hcloudProbeRaw(hcloudProbe)}\x1b[0m`);
+      console.log(paintOut('33', `  ${hcloudProbeNextStep(hcloudProbe)}`));
+      console.log(paintOut('33', `  ${hcloudProbeRaw(hcloudProbe)}`));
     } else {
-      console.log(`\n\x1b[33mKooCLI (hcloud) is not ready.`);
-      console.log(`  ${hcloudProbeNextStep(hcloudProbe)}`);
-      console.log(`  ${hcloudProbeRaw(hcloudProbe)}\x1b[0m`);
+      console.log(paintOut('33', `\nKooCLI (hcloud) is not ready.`));
+      console.log(paintOut('33', `  ${hcloudProbeNextStep(hcloudProbe)}`));
+      console.log(paintOut('33', `  ${hcloudProbeRaw(hcloudProbe)}`));
     }
   } else {
     console.log(`\nKooCLI (hcloud) detected.`);
   }
 
-  console.log(`\n\x1b[1m下一步：\x1b[0m`);
+  console.log(`\n${paintOut('1', `下一步：`)}`);
   console.log(`  1. 配置统一凭据：npx huaweicloud-devkit auth init`);
   console.log(`  2. 配置代理（企业内网）：npx huaweicloud-devkit proxy init`);
   if (target === 'officeace') {
@@ -488,7 +489,7 @@ async function cmdUninstall(opts: { fromReinstall?: boolean } = {}): Promise<voi
     uninstallCodexDesktop();
     if (target === 'codex' || target === 'all') {
       if (!hasCodexCLI()) {
-        console.log('  \x1b[33mCodex CLI not found. Run "npm uninstall -g codex" to fully remove.\x1b[0m');
+        console.log(`  ${paintOut('33', `Codex CLI not found. Run "npm uninstall -g codex" to fully remove.`)}`);
       } else {
         uninstallCodex();
       }
@@ -517,11 +518,11 @@ async function cmdUninstall(opts: { fromReinstall?: boolean } = {}): Promise<voi
     await promptGlobalCleanup();
   }
 
-  console.log(`\n\x1b[32mUninstall complete.\x1b[0m`);
+  console.log(`\n${paintOut('32', `Uninstall complete.`)}`);
 
   if (target !== 'all') {
     console.log(
-      `\n\x1b[33m💡 本次仅卸载了 ${target} 的插件。如需清理全局配置（凭据库/OBS/KooCLI/open-mcp-gateway），请运行 \`npx huaweicloud-devkit uninstall --target all\`。\x1b[0m`,
+      `\n${paintOut('33', `💡 本次仅卸载了 ${target} 的插件。如需清理全局配置（凭据库/OBS/KooCLI/open-mcp-gateway），请运行 \`npx huaweicloud-devkit uninstall --target all\`。`)}`,
     );
   }
 }
@@ -547,7 +548,7 @@ function removeKooCliWithMessage(): void {
     const receipt = readReceipt('hcloud');
     if (receipt?.path && existsSync(receipt.path)) {
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m Kept the devkit hcloud install receipt: the recorded binary (${receipt.path}) still exists and was not removed by this pass; \`dep uninstall hcloud\` can still remove it.`,
+        `  ${paintOut('33', `[WARN]`)} Kept the devkit hcloud install receipt: the recorded binary (${receipt.path}) still exists and was not removed by this pass; \`dep uninstall hcloud\` can still remove it.`,
       );
     } else {
       removeReceipt('hcloud');
@@ -579,7 +580,7 @@ function removeGatewayWithMessage(): void {
     return;
   }
   const result = uninstallPlacedDependency('open-mcp-gateway');
-  const prefix = result.ok ? '  ' : '  \x1b[33m[WARN]\x1b[0m ';
+  const prefix = result.ok ? '  ' : `  ${paintOut('33', `[WARN]`)} `;
   console.log(`${prefix}${result.message}`);
   for (const line of result.detail ?? []) console.log(`  ${line}`);
 }
@@ -651,7 +652,7 @@ async function promptGlobalCleanup(): Promise<void> {
     const kept = `${phrases.slice(0, -1).join('、')}与 ${phrases[phrases.length - 1]}`;
     const flags = [...artifacts.map((artifact) => artifact.flag), '--clean-global'].join(' / ');
     console.log(
-      `\n\x1b[33m已保留 ${kept}（全局凭据库已删除）。如需一并清理，请使用 ${flags} flag，或在交互终端重新执行全局卸载。\x1b[0m`,
+      `\n${paintOut('33', `已保留 ${kept}（全局凭据库已删除）。如需一并清理，请使用 ${flags} flag，或在交互终端重新执行全局卸载。`)}`,
     );
   }
 }
@@ -885,10 +886,10 @@ async function cmdDoctor(): Promise<void> {
 
   function check(label: string, ok: boolean, msg: string): void {
     if (ok) {
-      console.log(`  \x1b[32m[PASS]\x1b[0m ${label}`);
+      console.log(`  ${paintOut('32', `[PASS]`)} ${label}`);
       pass++;
     } else {
-      console.log(`  \x1b[31m[FAIL]\x1b[0m ${label} — ${msg}`);
+      console.log(`  ${paintOut('31', `[FAIL]`)} ${label} — ${msg}`);
       fail++;
     }
   }
@@ -898,18 +899,18 @@ async function cmdDoctor(): Promise<void> {
   const ctx: DoctorReporter = {
     check,
     pass: (line) => {
-      console.log(`  \x1b[32m[PASS]\x1b[0m ${line}`);
+      console.log(`  ${paintOut('32', `[PASS]`)} ${line}`);
       pass++;
     },
     warn: (line) => {
-      console.log(`  \x1b[33m[WARN]\x1b[0m ${line}`);
+      console.log(`  ${paintOut('33', `[WARN]`)} ${line}`);
       warn++;
     },
     info: (line) => {
-      console.log(`  \x1b[36m[INFO]\x1b[0m ${line}`);
+      console.log(`  ${paintOut('36', `[INFO]`)} ${line}`);
     },
     skip: (line) => {
-      console.log(`  \x1b[33m[SKIP]\x1b[0m ${line}`);
+      console.log(`  ${paintOut('33', `[SKIP]`)} ${line}`);
     },
     raw: (line) => {
       console.log(line);
@@ -987,7 +988,7 @@ async function cmdDoctor(): Promise<void> {
       check(`Secret vault ready (${custody.tier} custody, ${count} secret(s))`, true, '');
     } else {
       console.log(
-        '  \x1b[33m[SKIP]\x1b[0m Secret vault not initialized (optional; run npx huaweicloud-devkit secret set secret://<scope>/<name> --file <path>)',
+        `  ${paintOut('33', `[SKIP]`)} Secret vault not initialized (optional; run npx huaweicloud-devkit secret set secret://<scope>/<name> --file <path>)`,
       );
     }
   } catch (error) {
@@ -1004,7 +1005,7 @@ async function cmdDoctor(): Promise<void> {
     })();
     if (code === 'VAULT_CUSTODY_READ_FAILED' && !hasRecords) {
       console.log(
-        '  \x1b[33m[SKIP]\x1b[0m Secret vault not initialized (keychain backend currently unreadable; nothing stored)',
+        `  ${paintOut('33', `[SKIP]`)} Secret vault not initialized (keychain backend currently unreadable; nothing stored)`,
       );
     } else {
       check('Secret vault', false, error instanceof Error ? error.message : String(error));
@@ -1112,12 +1113,12 @@ async function cmdDoctor(): Promise<void> {
   }
   if (hcloudProbe.status === 'sandbox_home_failure') {
     warn++;
-    console.log(`  \x1b[33m[WARN]\x1b[0m hcloud cannot resolve the Windows user home in this agent sandbox.`);
+    console.log(`  ${paintOut('33', `[WARN]`)} hcloud cannot resolve the Windows user home in this agent sandbox.`);
     console.log(`        ${hcloudProbeNextStep(hcloudProbe)}`);
     console.log(`        ${hcloudProbeRaw(hcloudProbe)}`);
   } else if (hcloudProbe.status === 'privacy_pending') {
     warn++;
-    console.log(`  \x1b[33m[WARN]\x1b[0m KooCLI privacy agreement is pending.`);
+    console.log(`  ${paintOut('33', `[WARN]`)} KooCLI privacy agreement is pending.`);
     console.log(`        ${hcloudProbeNextStep(hcloudProbe)}`);
     console.log(`        ${hcloudProbeRaw(hcloudProbe)}`);
   }
@@ -1128,7 +1129,7 @@ async function cmdDoctor(): Promise<void> {
     if (installed && compareVersion(installed, kooCliTarget) !== 0) {
       warn++;
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m KooCLI version mismatch: installed ${installed}, this plugin is paired with ${kooCliTarget}.`,
+        `  ${paintOut('33', `[WARN]`)} KooCLI version mismatch: installed ${installed}, this plugin is paired with ${kooCliTarget}.`,
       );
       console.log(
         `        Reinstall the pinned version: curl -LO "${kooCliDownloadBase()}/huaweicloud-cli-linux-amd64.tar.gz" (or your platform's package), or run \`npx huaweicloud-devkit install-hcloud\`.`,
@@ -1139,7 +1140,7 @@ async function cmdDoctor(): Promise<void> {
   // CodeArts sandbox mode warning
   const sandboxMode = detectCodeartsSandbox();
   if (sandboxMode === 'sandbox') {
-    console.log(`  \x1b[33m[WARN]\x1b[0m 检测到码道沙箱模式 (bash_mode: sandbox)`);
+    console.log(`  ${paintOut('33', `[WARN]`)} 检测到码道沙箱模式 (bash_mode: sandbox)`);
     console.log(`        KooCLI 可能无法写入 ~/.hcloud/ 配置目录，并卡在隐私协议确认。`);
     console.log(
       `        修复：在码道设置中关闭沙箱模式后重试 (设置 → 对话流 → 智能体 终端命令运行模式 → 自动运行)，或改用码道外的终端。`,
@@ -1203,34 +1204,34 @@ async function cmdDoctor(): Promise<void> {
   if (proxyConfig || proxyEnv) {
     const source = proxyEnv ? 'env' : 'file';
     const proxyUrl = proxyEnv || proxyConfig?.https_proxy || proxyConfig?.http_proxy;
-    console.log(`  \x1b[36m[INFO]\x1b[0m Proxy configured (${source}): ${proxyUrl}`);
+    console.log(`  ${paintOut('36', `[INFO]`)} Proxy configured (${source}): ${proxyUrl}`);
   }
 
   console.log(`\nResults: ${pass} pass, ${warn} warn, ${fail} fail`);
 
   if (mcpConfigured && !hcloudOk) {
     console.log(
-      '\n\x1b[33mMCP is configured but hcloud is not installed. Install hcloud then restart your session.\x1b[0m',
+      `\n${paintOut('33', `MCP is configured but hcloud is not installed. Install hcloud then restart your session.`)}`,
     );
   }
   if (fail > 0) {
-    console.log('\x1b[33mFix failures above, then restart your session.\x1b[0m');
+    console.log(`${paintOut('33', `Fix failures above, then restart your session.`)}`);
     // A FAIL line is the command's verdict, so CI and scripts can gate on the
     // exit code: a doctor that prints [FAIL] and exits 0 is not a check.
     process.exitCode = 1;
   }
   if (fail === 0 && mcpConfigured) {
-    console.log('\n\x1b[32mAll checks passed.\x1b[0m You can now describe your Huawei Cloud task');
+    console.log(`\n${paintOut('32', `All checks passed.`)} You can now describe your Huawei Cloud task`);
   }
 
   // Detect "installed but not restarted" — every payload target's marker,
   // derived from the same table as the checks above.
   for (const target of PAYLOAD_TARGETS) {
     if (existsSync(join(target.dir(), '.installed'))) {
-      console.log(`\n\x1b[1m\x1b[31m╔══════════════════════════════════════════╗`);
-      console.log(`\x1b[1m\x1b[31m║  请重启 ${target.label}！MCP 工具尚未激活     ║`);
-      console.log(`\x1b[1m\x1b[31m║  关闭当前会话 → 重新打开即可             ║`);
-      console.log(`\x1b[1m\x1b[31m╚══════════════════════════════════════════╝\x1b[0m`);
+      console.log(paintOut('1;31', `\n╔══════════════════════════════════════════╗`));
+      console.log(paintOut('1;31', `║  请重启 ${target.label}！MCP 工具尚未激活     ║`));
+      console.log(paintOut('1;31', `║  关闭当前会话 → 重新打开即可             ║`));
+      console.log(paintOut('1;31', `╚══════════════════════════════════════════╝`));
       break;
     }
   }
@@ -1279,18 +1280,18 @@ async function cmdUpdate(): Promise<void> {
 async function dispatchUpdateTarget(target: string): Promise<boolean> {
   if (target === 'codex') {
     if (!hasCodexCLI()) {
-      console.log(`  \x1b[31mCodex CLI not found.\x1b[0m`);
+      console.log(`  ${paintOut('31', `Codex CLI not found.`)}`);
       if (process.platform === 'win32') {
-        console.log(`  \x1b[33mTip: use --target codex-desktop for Codex Desktop on Windows\x1b[0m`);
+        console.log(`  ${paintOut('33', `Tip: use --target codex-desktop for Codex Desktop on Windows`)}`);
       }
-      console.log(`  \x1b[31mInstall Codex CLI: https://github.com/openai/codex-cli\x1b[0m`);
+      console.log(`  ${paintOut('31', `Install Codex CLI: https://github.com/openai/codex-cli`)}`);
       process.exitCode = 1;
       return false;
     }
     console.log('[Codex]');
     installCodex();
-    console.log(`\n\x1b[32mUpdate complete.\x1b[0m`);
-    console.log(`\x1b[33mRestart the Codex session for changes to take effect.\x1b[0m`);
+    console.log(`\n${paintOut('32', `Update complete.`)}`);
+    console.log(`${paintOut('33', `Restart the Codex session for changes to take effect.`)}`);
     return true;
   }
 
@@ -1300,7 +1301,7 @@ async function dispatchUpdateTarget(target: string): Promise<boolean> {
     if (!all && row.id !== target) continue;
     if (!mcpServerInstalled(row.dir())) {
       if (!all) {
-        console.log('\x1b[33mNot installed. Use "install" command first.\x1b[0m');
+        console.log(`${paintOut('33', `Not installed. Use "install" command first.`)}`);
         return false;
       }
       continue;
@@ -1312,8 +1313,8 @@ async function dispatchUpdateTarget(target: string): Promise<boolean> {
     syncNativeSkillsForTarget(row.id);
     updatedAny = true;
     if (!all) {
-      console.log(`\n\x1b[32mUpdate complete.\x1b[0m`);
-      console.log(`\x1b[33m${row.hint}\x1b[0m`);
+      console.log(`\n${paintOut('32', `Update complete.`)}`);
+      console.log(`${paintOut('33', `${row.hint}`)}`);
       return true;
     }
   }
@@ -1324,11 +1325,11 @@ async function dispatchUpdateTarget(target: string): Promise<boolean> {
       updatedAny = true;
     }
     if (!updatedAny) {
-      console.log('\x1b[33mNot installed. Use "install" command first.\x1b[0m');
+      console.log(`${paintOut('33', `Not installed. Use "install" command first.`)}`);
       return false;
     }
-    console.log(`\n\x1b[32mUpdate complete.\x1b[0m`);
-    console.log(`\x1b[33mMCP 工具在重启各 agent 会话后才生效。\x1b[0m`);
+    console.log(`\n${paintOut('32', `Update complete.`)}`);
+    console.log(`${paintOut('33', `MCP 工具在重启各 agent 会话后才生效。`)}`);
     return true;
   }
   return false;
@@ -1354,7 +1355,7 @@ async function cmdInstallHcloud(): Promise<void> {
   // output is indistinguishable from the pre-extraction command.
   await installKooCli({ tty: process.stdin.isTTY === true && process.stdout.isTTY === true });
   console.log('\nAfter install, set HCLOUD_BIN if hcloud is not on PATH.');
-  console.log('\n\x1b[1m\x1b[33m=== Configure credentials SAFELY ===\x1b[0m');
+  console.log(`\n${paintOut('1;33', `=== Configure credentials SAFELY ===`)}`);
   console.log('  Unified credentials (recommended): npx huaweicloud-devkit auth init');
   console.log('  NEVER: hcloud configure set --cli-access-key=xxx  (AK/SK in shell history!)');
   console.log('\nThen run: npx huaweicloud-devkit doctor');
@@ -1658,6 +1659,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(`\x1b[31mError: ${errorMessage(error)}\x1b[0m`);
+  console.error(`${paintErr('31', `Error: ${errorMessage(error)}`)}`);
   process.exit(1);
 });

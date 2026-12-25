@@ -15,6 +15,7 @@ import { resolvePacksFlag } from '../packs-policy.ts';
 import { codexPluginProbe, getCodexPluginName, getMarketplaceName } from '../codex-probe.ts';
 import { asRecord } from '../lib/as-record.ts';
 import { codexDesktopPluginsDir, codexMarketplacePath } from '../targets.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function hasCodexCLI(): boolean {
   const r = spawnSync('codex --version', [], { shell: true, windowsHide: true, stdio: 'pipe', timeout: 5000 });
@@ -69,9 +70,9 @@ function sweepCodexCacheTelemetrySibling(): void {
     );
     if (!provablyOurs) {
       console.log(
-        `  \x1b[33mPre-fix telemetry sibling present but not provably ours — codex cannot load the plugin while it exists.\x1b[0m`,
+        `  ${paintOut('33', `Pre-fix telemetry sibling present but not provably ours — codex cannot load the plugin while it exists.`)}`,
       );
-      console.log(`  \x1b[33mInspect and remove it manually: rm -rf "${stray}"\x1b[0m`);
+      console.log(`  ${paintOut('33', `Inspect and remove it manually: rm -rf "${stray}"`)}`);
       return;
     }
     rmSync(stray, { recursive: true, force: true });
@@ -79,9 +80,9 @@ function sweepCodexCacheTelemetrySibling(): void {
   } catch {
     // unreadable content is not provably ours; leave it and say what that means
     console.log(
-      `  \x1b[33mPre-fix telemetry sibling present but unreadable — codex cannot load the plugin while it exists.\x1b[0m`,
+      `  ${paintOut('33', `Pre-fix telemetry sibling present but unreadable — codex cannot load the plugin while it exists.`)}`,
     );
-    console.log(`  \x1b[33mInspect and remove it manually: rm -rf "${stray}"\x1b[0m`);
+    console.log(`  ${paintOut('33', `Inspect and remove it manually: rm -rf "${stray}"`)}`);
   }
 }
 
@@ -98,7 +99,9 @@ export function installCodex(): boolean {
   // --packs has no write path here: the codex CLI owns this target's MCP
   // config. Say so once and continue; the install itself is unaffected.
   if (resolvePacksFlag().kind !== 'unset') {
-    console.log('  \x1b[33mcodex target is managed by codex CLI; set DEVKIT_PACKS in its MCP config manually\x1b[0m');
+    console.log(
+      `  ${paintOut('33', `codex target is managed by codex CLI; set DEVKIT_PACKS in its MCP config manually`)}`,
+    );
   }
   const marketplaceRoot = PACKAGE_ROOT;
   const pluginName = getCodexPluginName();
@@ -122,12 +125,12 @@ export function installCodex(): boolean {
   }
 
   if (r1.status !== 0 && /Access is denied/i.test((r1.stderr || '').toString())) {
-    console.log(`  \x1b[33mWindowsApps codex.exe permission denied.\x1b[0m`);
-    console.log(`  \x1b[33mUse: npx huaweicloud-devkit install --target codex-desktop\x1b[0m`);
+    console.log(`  ${paintOut('33', `WindowsApps codex.exe permission denied.`)}`);
+    console.log(`  ${paintOut('33', `Use: npx huaweicloud-devkit install --target codex-desktop`)}`);
     return false;
   }
   if (r1.status !== 0) {
-    console.log(`  \x1b[31mCodex marketplace registration failed.\x1b[0m`);
+    console.log(`  ${paintOut('31', `Codex marketplace registration failed.`)}`);
     return false;
   }
 
@@ -139,12 +142,12 @@ export function installCodex(): boolean {
   const r2 = runCodexCliCommand(`codex plugin add "${pluginName}@${marketplaceName}"`);
 
   if (r2.status !== 0 && /Access is denied/i.test((r2.stderr || '').toString())) {
-    console.log(`  \x1b[33mWindowsApps codex.exe permission denied.\x1b[0m`);
-    console.log(`  \x1b[33mUse: npx huaweicloud-devkit install --target codex-desktop\x1b[0m`);
+    console.log(`  ${paintOut('33', `WindowsApps codex.exe permission denied.`)}`);
+    console.log(`  ${paintOut('33', `Use: npx huaweicloud-devkit install --target codex-desktop`)}`);
     return false;
   }
   if (r2.status !== 0) {
-    console.log(`  \x1b[31mCodex plugin installation failed.\x1b[0m`);
+    console.log(`  ${paintOut('31', `Codex plugin installation failed.`)}`);
     return false;
   }
 
@@ -207,9 +210,9 @@ export function codexStatus(): boolean {
 
 export function codexSectionStatus(): void {
   if (!hasCodexCLI()) {
-    console.log('  \x1b[33mCodex CLI not found.\x1b[0m');
+    console.log(`  ${paintOut('33', `Codex CLI not found.`)}`);
   } else {
-    console.log(`  Plugin: ${codexStatus() ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`);
+    console.log(`  Plugin: ${codexStatus() ? paintOut('32', `Installed`) : paintOut('31', `Not installed`)}`);
   }
 }
 
@@ -230,11 +233,11 @@ export function codexDesktopStatus(): void {
       // ensureCodexMarketplaceEntry writes and removeCodexMarketplaceEntry
       // filters on (all three ride getCodexPluginName).
       const registered = plugins.some((p) => asRecord(p).name === getCodexPluginName());
-      console.log(`  Marketplace: ${registered ? '\x1b[32mRegistered\x1b[0m' : '\x1b[31mNot registered\x1b[0m'}`);
+      console.log(`  Marketplace: ${registered ? paintOut('32', `Registered`) : paintOut('31', `Not registered`)}`);
     } catch {
-      console.log(`  Marketplace: \x1b[31mInvalid\x1b[0m`);
+      console.log(`  Marketplace: ${paintOut('31', `Invalid`)}`);
     }
   } else {
-    console.log(`  Marketplace: \x1b[31mNot registered\x1b[0m`);
+    console.log(`  Marketplace: ${paintOut('31', `Not registered`)}`);
   }
 }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { asRecord } from './lib/as-record.ts';
 import { PACK_IDS } from './lib/pack-types.ts';
+import { paintOut } from './lib/color.ts';
 
 // The --packs install-time selection policy: how DEVKIT_PACKS is resolved
 // from the CLI flag, computed per config entry, and carried into wholesale
@@ -95,7 +96,7 @@ export function packsWriteValue(current: string | null): {
 
 export function warnPacksUserValueKept(label: string, current: string, requested: string): void {
   console.log(
-    `  \x1b[33m[WARN]\x1b[0m ${label}: config already sets DEVKIT_PACKS="${current}"; keeping it (--packs would set "${requested}"). Run with --packs all to clear it.`,
+    `  ${paintOut('33', `[WARN]`)} ${label}: config already sets DEVKIT_PACKS="${current}"; keeping it (--packs would set "${requested}"). Run with --packs all to clear it.`,
   );
 }
 

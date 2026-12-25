@@ -192,8 +192,20 @@ async function syncNativeSkills() {
   }
 }
 
-syncNativeSkills()
-  .then((packageHealthy) => {
+let outputPalette = { paint: (_code, text) => text };
+
+async function loadOutputPalette() {
+  try {
+    const color = await import(libUrl('color.js'));
+    outputPalette = color.createPalette({ env: process.env, isTTY: process.stdout.isTTY });
+  } catch {
+    // A dist/ missing or unreadable is a broken package that syncNativeSkills
+    // reports; keep the hint uncolored rather than emitting raw ANSI.
+  }
+}
+
+Promise.all([loadOutputPalette(), syncNativeSkills()])
+  .then(([, packageHealthy]) => {
     // A broken package already printed 'the MCP server will refuse to
     // start'; promising availability in the same breath is the one
     // contradiction this hint must never form.
@@ -209,7 +221,7 @@ syncNativeSkills()
     );
   })
   .finally(() => {
-    console.log('\n\u001b[1m\u001b[36m  首次使用请配置环境：\u001b[0m');
+    console.log(`\n${outputPalette.paint('1;36', '  首次使用请配置环境：')}`);
     console.log('  1. 安装 KooCLI：npx huaweicloud-devkit install-hcloud');
     console.log('  2. 配置凭证：  npx huaweicloud-devkit auth init');
     console.log('  3. 重启 DSH 会话后即可使用');

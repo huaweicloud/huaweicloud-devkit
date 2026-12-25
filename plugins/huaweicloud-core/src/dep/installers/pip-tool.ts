@@ -11,6 +11,7 @@ import {
 } from '../receipts.ts';
 import { lookupOnPath, platformHome } from '../../lib/dep-resolve.ts';
 import { uvBootstrapHint, type DependencyId } from '../../lib/dependency-model.ts';
+import { paintOut } from '../../lib/color.ts';
 
 // The shared pip-tool installer family: the package-manager tier chain
 // (uv → pipx → pip3 --user), the tier receipts that make uninstall
@@ -23,7 +24,7 @@ import { uvBootstrapHint, type DependencyId } from '../../lib/dependency-model.t
 // a copy. Must stay zod-free: it compiles into the unbundled
 // dist/setup-cli.js graph, where only undici exists at runtime.
 
-const WARN = '  \x1b[33m[WARN]\x1b[0m';
+const WARN = `  ${paintOut('33', `[WARN]`)}`;
 
 const INSTALL_TIMEOUT_MS = 300_000;
 

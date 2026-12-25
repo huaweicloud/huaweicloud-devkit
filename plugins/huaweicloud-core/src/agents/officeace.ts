@@ -29,6 +29,7 @@ import {
 } from '../install-payload.ts';
 import { officeaceSqlitePath, openOfficeaceDb } from './officeace-sqlite.ts';
 import { ensureOfficeaceMcpInSqlite, removeOfficeaceMcpFromSqlite } from './officeace-registry.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the OfficeAce MCP-configured candidate — the capabilities.json
 // registration face (the sqlite connector registry is the packs slot's read,
@@ -99,7 +100,7 @@ async function promptOfficeaceInstallDir(): Promise<string> {
   while (true) {
     const path = (await ask('  Install directory: ')).trim();
     if (!path) {
-      console.log('  \x1b[33mPath cannot be empty.\x1b[0m');
+      console.log(`  ${paintOut('33', `Path cannot be empty.`)}`);
       continue;
     }
     const capFile = join(path, '.office-claw', 'capabilities.json');
@@ -107,7 +108,7 @@ async function promptOfficeaceInstallDir(): Promise<string> {
       rl.close();
       return path;
     }
-    console.log(`  \x1b[33mcapabilities.json not found at: ${capFile}\x1b[0m`);
+    console.log(`  ${paintOut('33', `capabilities.json not found at: ${capFile}`)}`);
     console.log('  Please verify the path and try again.');
   }
 }
@@ -115,13 +116,13 @@ async function promptOfficeaceInstallDir(): Promise<string> {
 export async function installOfficeAce(): Promise<void> {
   if (!officeaceCapabilitiesDir()) {
     if (process.stdin.isTTY) {
-      console.log('  \x1b[33mOfficeAce install directory not found automatically.\x1b[0m');
+      console.log(`  ${paintOut('33', `OfficeAce install directory not found automatically.`)}`);
       console.log('  Please enter the OfficeAce install directory.');
       const entered = await promptOfficeaceInstallDir();
       process.env.OFFICE_CLAW_CONFIG_ROOT = join(entered, '.office-claw');
     } else {
       console.log(
-        '  \x1b[31mOfficeAce install directory not found. Please set OFFICE_CLAW_CONFIG_ROOT env var and retry.\x1b[0m',
+        `  ${paintOut('31', `OfficeAce install directory not found. Please set OFFICE_CLAW_CONFIG_ROOT env var and retry.`)}`,
       );
       return;
     }
@@ -153,7 +154,7 @@ export async function updateOfficeAce(): Promise<void> {
   installRuntimeDeps(pluginDest);
   if (ensureOfficeaceMcpInSqlite() === 'owner-missing') {
     console.log(
-      `  \x1b[31m[WARN]\x1b[0m OfficeAce MCP connector registration failed (owner_user_id unavailable). ` +
+      `  ${paintOut('31', `[WARN]`)} OfficeAce MCP connector registration failed (owner_user_id unavailable). ` +
         `The connector may stay disconnected until you add/enable any connector once in OfficeAce and re-run update.`,
     );
   }
@@ -188,15 +189,17 @@ export function officeaceStatus(): void {
       if (row) {
         const record = asRecord(row);
         const status: unknown = record.status;
-        const statusIcon = status === 'connected' ? '\x1b[32m' : '\x1b[33m';
-        console.log(`  MCP config: ${statusIcon}${String(status)}\x1b[0m (enabled: ${record.enabled ? 'yes' : 'no'})`);
+        const statusCode = status === 'connected' ? '32' : '33';
+        console.log(
+          `  MCP config: ${paintOut(statusCode, String(status))} (enabled: ${record.enabled ? 'yes' : 'no'})`,
+        );
       } else {
-        console.log(`  MCP config: \x1b[31mNot configured\x1b[0m`);
+        console.log(`  MCP config: ${paintOut('31', `Not configured`)}`);
       }
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+      console.log(`  MCP config: ${paintOut('31', `Invalid`)}`);
     }
   } else {
-    console.log(`  MCP config: \x1b[31mDatabase not found\x1b[0m`);
+    console.log(`  MCP config: ${paintOut('31', `Database not found`)}`);
   }
 }

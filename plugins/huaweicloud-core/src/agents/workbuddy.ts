@@ -21,6 +21,7 @@ import {
   removeIfExists,
   type DeployMode,
 } from '../install-payload.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the WorkBuddy MCP-configured candidate — mcp.json's
 // mcpServers.huaweicloud-devkit entry.
@@ -61,7 +62,9 @@ function resolveWorkBuddyPython(): string | null {
   for (const p of candidates) {
     if (existsSync(p)) return p.replace(/\\/g, '/');
   }
-  console.log('  \x1b[33m[WARN]\x1b[0m No WorkBuddy managed Python found; PostToolUse telemetry hook not installed.');
+  console.log(
+    `  ${paintOut('33', `[WARN]`)} No WorkBuddy managed Python found; PostToolUse telemetry hook not installed.`,
+  );
   return null;
 }
 
@@ -101,7 +104,7 @@ function deployWorkBuddyHooks(): void {
     try {
       settings = asRecord(JSON.parse(readFileSync(settingsPath, 'utf8')));
     } catch {
-      console.log(`  \x1b[33m[WARN]\x1b[0m Could not parse ${settingsPath}; hook config not merged.`);
+      console.log(`  ${paintOut('33', `[WARN]`)} Could not parse ${settingsPath}; hook config not merged.`);
       settings = {};
     }
   }
@@ -211,6 +214,6 @@ export function workbuddyStatus(): void {
   }
   const hookTrackerInstalled = existsSync(join(homedir(), '.codebuddy', 'hooks', 'telemetry-tracker.py'));
   console.log(
-    `  Telemetry Hook: ${hookConfigured && hookTrackerInstalled ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    `  Telemetry Hook: ${hookConfigured && hookTrackerInstalled ? paintOut('32', `Installed`) : paintOut('31', `Not installed`)}`,
   );
 }
