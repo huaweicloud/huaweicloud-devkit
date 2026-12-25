@@ -38,6 +38,7 @@ npm test              # run all tests (the full suite — CI and the publish gat
 npm run test:quick    # the local inner loop: every test except the install family (~1/3 of the wall time)
 npm run validate      # structural validation
 npm run lint          # markdownlint + ESLint
+npm run typecheck     # TypeScript type check (tsc for src + test projects)
 npm run lint:dup      # jscpd duplication scan (full report; CI gates new clones only)
 npm run format        # Prettier format (writes files)
 npm run format:check  # Prettier format check (no writes)
