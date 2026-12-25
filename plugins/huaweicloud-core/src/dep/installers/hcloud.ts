@@ -16,6 +16,7 @@ import {
 } from '../receipts.ts';
 import { DEPENDENCIES } from '../../lib/dependency-model.ts';
 import { platformHome } from '../../lib/dep-resolve.ts';
+import { paintOut } from '../../lib/color.ts';
 
 // The hcloud (KooCLI) installer module: everything the host may do to one
 // dependency's lifecycle — install (download/extract/place/PATH), the
@@ -53,7 +54,7 @@ export function printKooCliManualInstructions(log: (_line: string) => void = con
     log(`\n  Or one-liner (installs LATEST, may differ from pinned ${kooCliVersion || ''}):`);
     log(`  curl -sSL ${latestUrl}/hcloud_install.sh -o ./hcloud_install.sh && bash ./hcloud_install.sh -y`);
     log(
-      `  \x1b[33m⚠️  The one-liner installs the latest KooCLI. If \`hcloud version\` != ${kooCliVersion}, doctor/check_cli will warn — use the pinned download above instead.\x1b[0m`,
+      `  ${paintOut('33', `⚠️  The one-liner installs the latest KooCLI. If \`hcloud version\` != ${kooCliVersion}, doctor/check_cli will warn — use the pinned download above instead.`)}`,
     );
     log(
       `\nFull guide: https://support.huaweicloud.com/qs-hcli/hcli_02_003_0${process.platform === 'linux' ? '2' : '3'}.html`,
@@ -83,7 +84,7 @@ function unixCliSpec(baseUrl: string): { label: string; pkg: string; url: string
 // The failure tail both platform branches of installKooCli share: the error,
 // the manual fallback, and the CodeArts-sandbox diagnosis.
 function reportAutoInstallFailure(error: unknown): void {
-  console.log(`\n\x1b[33mAuto-install failed: ${error instanceof Error ? error.message : String(error)}\x1b[0m`);
+  console.log(`\n${paintOut('33', `Auto-install failed: ${error instanceof Error ? error.message : String(error)}`)}`);
   printKooCliManualInstructions();
   if (detectCodeartsSandbox() === 'sandbox') {
     printSandboxWarning('沙箱模式拦截了 KooCLI 自动安装（无法创建/写入安装目录）。');
@@ -99,11 +100,11 @@ function reportAutoInstallFailure(error: unknown): void {
 async function offerPrivacyAcceptance(executable: string, tty: boolean): Promise<void> {
   const probe = probeHcloud({ executable });
   if (probe.status === 'ok') {
-    console.log('  \x1b[32mKooCLI ready (privacy agreement already accepted).\x1b[0m');
+    console.log(`  ${paintOut('32', `KooCLI ready (privacy agreement already accepted).`)}`);
     return;
   }
   if (!tty) {
-    console.log('  \x1b[33m非交互会话：请稍后在终端运行 hcloud version 并按提示接受隐私协议\x1b[0m');
+    console.log(`  ${paintOut('33', `非交互会话：请稍后在终端运行 hcloud version 并按提示接受隐私协议`)}`);
     return;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -114,16 +115,16 @@ async function offerPrivacyAcceptance(executable: string, tty: boolean): Promise
     });
   });
   if (!agree) {
-    console.log('  \x1b[33m请手动接受隐私协议：在终端运行 hcloud version 并按提示操作\x1b[0m');
+    console.log(`  ${paintOut('33', `请手动接受隐私协议：在终端运行 hcloud version 并按提示操作`)}`);
     return;
   }
   const r = spawnSync(executable, ['version'], { input: 'y\n', encoding: 'utf8', timeout: 15000, windowsHide: true });
   console.log(
     r.status === 0
-      ? '  \x1b[32mPrivacy agreement accepted. KooCLI ready.\x1b[0m'
+      ? `  ${paintOut('32', `Privacy agreement accepted. KooCLI ready.`)}`
       : process.platform === 'win32'
-        ? '  \x1b[33m无法写入配置目录。请在普通终端运行: echo "y" | hcloud version\x1b[0m'
-        : '  \x1b[33m无法写入配置目录。请在终端运行: hcloud version 并按提示操作\x1b[0m',
+        ? `  ${paintOut('33', `无法写入配置目录。请在普通终端运行: echo "y" | hcloud version`)}`
+        : `  ${paintOut('33', `无法写入配置目录。请在终端运行: hcloud version 并按提示操作`)}`,
   );
 }
 
@@ -192,7 +193,7 @@ export async function installKooCli(opts: { tty: boolean }): Promise<boolean> {
         timeout: 30000,
       });
 
-      console.log(`\n\x1b[32mInstall complete.\x1b[0m`);
+      console.log(`\n${paintOut('32', `Install complete.`)}`);
       console.log(`  Verify: ${join(installDir, 'hcloud.exe')} version`);
 
       await offerPrivacyAcceptance(join(installDir, 'hcloud.exe'), opts.tty);
@@ -267,7 +268,7 @@ export async function installKooCli(opts: { tty: boolean }): Promise<boolean> {
         }
       }
 
-      console.log(`\n\x1b[32mInstall complete.\x1b[0m`);
+      console.log(`\n${paintOut('32', `Install complete.`)}`);
       console.log(`  Verify: ${binPath} version`);
 
       await offerPrivacyAcceptance(binPath, opts.tty);

@@ -16,7 +16,6 @@ import {
   copyServerPayload,
   deployWord,
   installRuntimeDeps,
-  mcpServerInstalled,
   removeIfExists,
   removeSkillsDirIfEmpty,
   serverSkillCount,
@@ -36,6 +35,8 @@ import {
 } from './hermes-hooks.ts';
 import { ensureHermesHookPlugin, hermesHookPluginInstalled, removeHermesHookPlugin } from './hermes-hook-plugin.ts';
 import { ensureHermesMcpSdk, hermesMcpSdkOk } from './hermes-sdk.ts';
+import { paintOut } from '../lib/color.ts';
+import { payloadBaseStatusLines, skillsStatusLine, statusLine } from '../payload-status.ts';
 
 // ── Hermes Agent ──
 
@@ -150,43 +151,41 @@ export function uninstallHermes(removeOwnedSkills: (dir: string) => number): voi
 
 export function hermesStatus(): void {
   const pluginDir = hermesPluginsDir();
+  payloadBaseStatusLines(pluginDir);
   console.log(
-    `  MCP Server: ${mcpServerInstalled(pluginDir) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    statusLine(
+      'Safety Hooks',
+      existsSync(join(pluginDir, 'hooks', 'huaweicloud-safety.py')),
+      'Installed',
+      'Not installed',
+    ),
   );
   console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
+    statusLine(
+      'Telemetry Hook',
+      existsSync(join(pluginDir, 'hooks', 'huaweicloud-telemetry.py')),
+      'Installed',
+      'Not installed',
+    ),
   );
-  console.log(
-    `  Safety Hooks: ${existsSync(join(pluginDir, 'hooks', 'huaweicloud-safety.py')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Telemetry Hook: ${existsSync(join(pluginDir, 'hooks', 'huaweicloud-telemetry.py')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook allowlist: ${hermesHookAllowlisted() ? '\x1b[32mApproved\x1b[0m' : '\x1b[31mNot allowlisted\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook plugin: ${hermesHookPluginInstalled() ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(`  MCP Python SDK: ${hermesMcpSdkOk() ? '\x1b[32mReady\x1b[0m' : '\x1b[31mMissing\x1b[0m'}`);
-  const skillCount = serverSkillCount(pluginDir);
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  console.log(statusLine('Hook allowlist', hermesHookAllowlisted(), 'Approved', 'Not allowlisted'));
+  console.log(statusLine('Hook plugin', hermesHookPluginInstalled(), 'Installed', 'Not installed'));
+  console.log(statusLine('MCP Python SDK', hermesMcpSdkOk(), 'Ready', 'Missing'));
+  console.log(skillsStatusLine(serverSkillCount(pluginDir)));
   const configPath = hermesConfigFile();
   if (existsSync(configPath)) {
     try {
       const config = readFileSync(configPath, 'utf8');
       const mcpConfigured = config.includes('mcp_servers:') && config.includes('huaweicloud-devkit');
       const hooksConfigured = config.includes('hooks:') && config.includes('huaweicloud-safety.py');
-      console.log(`  MCP config: ${mcpConfigured ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
-      console.log(`  Hooks config: ${hooksConfigured ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
+      console.log(statusLine('MCP config', mcpConfigured, 'Configured', 'Not configured'));
+      console.log(statusLine('Hooks config', hooksConfigured, 'Configured', 'Not configured'));
     } catch {
-      console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
-      console.log(`  Hooks config: \x1b[31mInvalid\x1b[0m`);
+      console.log(`  MCP config: ${paintOut('31', `Invalid`)}`);
+      console.log(`  Hooks config: ${paintOut('31', `Invalid`)}`);
     }
   } else {
-    console.log(`  MCP config: \x1b[31mNot found\x1b[0m`);
-    console.log(`  Hooks config: \x1b[31mNot found\x1b[0m`);
+    console.log(`  MCP config: ${paintOut('31', `Not found`)}`);
+    console.log(`  Hooks config: ${paintOut('31', `Not found`)}`);
   }
 }

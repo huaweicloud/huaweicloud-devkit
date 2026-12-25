@@ -10,6 +10,7 @@ import { resolveManagedProfile } from './reconcile.ts';
 import { redactSecrets } from '../safety-policy.ts';
 import { asText } from '../lib/as-text.ts';
 import { asRecord } from '../lib/as-record.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function configuredProfileName(): string {
   const name = resolveManagedProfile();
@@ -109,7 +110,7 @@ export function printAuthStatus(status: AuthStatusSummary): void {
   const s1RefError = typeof rawS1RefError === 'string' ? rawS1RefError : null;
   if (s1RefError) {
     console.log(
-      `\x1b[31mS1 vault ref error: ${s1RefError}\x1b[0m — fix the vault (npx huaweicloud-devkit secret list) or replace the refs in ~/.config/huaweicloud/credentials.json with plaintext.`,
+      `${paintOut('31', `S1 vault ref error: ${s1RefError}`)} — fix the vault (npx huaweicloud-devkit secret list) or replace the refs in ~/.config/huaweicloud/credentials.json with plaintext.`,
     );
   }
   console.log(`OBS config: ${status.obsConfigured ? 'configured' : 'missing'} (${String(status.obsConfigPath)})`);

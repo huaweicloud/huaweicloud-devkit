@@ -12,6 +12,7 @@ import { resolveDependencyCommand } from '../lib/dep-resolve.ts';
 import { provisionDependencies } from '../dep/provision.ts';
 import { custodyReport } from '../lib/secret-vault/custody.ts';
 import { packStatusReaders } from './slots.ts';
+import { paintOut } from '../lib/color.ts';
 
 // The effective pack union for provisioning, `dep status`, doctor's
 // pack-dependency section, and the uninstall requirement check: every
@@ -93,7 +94,7 @@ export function renderUnknownPackIds(report: PackUnionReport): void {
   for (const target of report.targets) {
     if (target.unknown.length === 0) continue;
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m Packs (${target.label}): unknown id(s) in DEVKIT_PACKS="${target.raw}": ${target.unknown.join(', ')} — treating the target as the full surface (fail-safe)`,
+      `  ${paintOut('33', `[WARN]`)} Packs (${target.label}): unknown id(s) in DEVKIT_PACKS="${target.raw}": ${target.unknown.join(', ')} — treating the target as the full surface (fail-safe)`,
     );
   }
 }
@@ -107,7 +108,7 @@ export function renderCodexPacksLine(contributes: boolean, probeOk: boolean): vo
   const why = probeOk
     ? 'the devkit plugin is installed for codex'
     : 'codex plugin list could not be read, assuming the full surface (fail-safe)';
-  console.log(`  \x1b[36m[INFO]\x1b[0m Packs (Codex CLI): all — ${why}`);
+  console.log(`  ${paintOut('36', `[INFO]`)} Packs (Codex CLI): all — ${why}`);
 }
 
 // The secrets-pack discoverability note, shared by doctor's pack block and
@@ -139,11 +140,11 @@ export function renderSecretsPackNote(report: PackUnionReport, limitLabels?: Rea
     if (vaultInitialized) {
       warns++;
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m Packs (${target.label}): the secret vault is initialized but the secrets pack is trimmed — the vault MCP tools (huaweicloud_secret_set/list/delete) are not disclosed on this target; secret:// refs still resolve wherever their consumers are enabled. Enable: npx huaweicloud-devkit packs enable secrets --target <agent>`,
+        `  ${paintOut('33', `[WARN]`)} Packs (${target.label}): the secret vault is initialized but the secrets pack is trimmed — the vault MCP tools (huaweicloud_secret_set/list/delete) are not disclosed on this target; secret:// refs still resolve wherever their consumers are enabled. Enable: npx huaweicloud-devkit packs enable secrets --target <agent>`,
       );
     } else {
       console.log(
-        `  \x1b[36m[INFO]\x1b[0m Packs (${target.label}): new pack available — secrets (encrypted local vault, secret:// refs, npx huaweicloud-devkit secret set ...). Disclose it: npx huaweicloud-devkit packs enable secrets --target <agent>`,
+        `  ${paintOut('36', `[INFO]`)} Packs (${target.label}): new pack available — secrets (encrypted local vault, secret:// refs, npx huaweicloud-devkit secret set ...). Disclose it: npx huaweicloud-devkit packs enable secrets --target <agent>`,
       );
     }
   }
@@ -167,7 +168,7 @@ function renderFallbackTierNote(deps: ReadonlySet<DependencyId>): void {
   });
   if (fallbackIds.length === 0) return;
   console.log(
-    `  \x1b[36m[INFO]\x1b[0m Not persistently installed: ${fallbackIds.join(', ')}. Their packs still work — the uvx fallback downloads each package on first use (the first call may take about a minute; a retry lands on the warm cache). One-line install to remove the wait: npx huaweicloud-devkit dep install ${fallbackIds.join(' ')}`,
+    `  ${paintOut('36', `[INFO]`)} Not persistently installed: ${fallbackIds.join(', ')}. Their packs still work — the uvx fallback downloads each package on first use (the first call may take about a minute; a retry lands on the warm cache). One-line install to remove the wait: npx huaweicloud-devkit dep install ${fallbackIds.join(' ')}`,
   );
 }
 
@@ -176,7 +177,7 @@ export async function provisionPackBinaries(): Promise<void> {
   for (const target of report.targets) {
     if (target.unknown.length === 0) continue;
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m Packs (${target.label}): unknown id(s) in DEVKIT_PACKS="${target.raw}": ${target.unknown.join(', ')} — provisioning the full surface (fail-safe)`,
+      `  ${paintOut('33', `[WARN]`)} Packs (${target.label}): unknown id(s) in DEVKIT_PACKS="${target.raw}": ${target.unknown.join(', ')} — provisioning the full surface (fail-safe)`,
     );
   }
   const union = report.union;

@@ -11,6 +11,7 @@ import {
 import { removeIfExists } from './payload-files.ts';
 import { nativeSkillDirs, nativeSyncDirs, type NativeSyncRow } from './payload-native-sync.ts';
 import { coreSkillNames, devkitOwnedSkillNames } from './payload-roster.ts';
+import { paintOut } from './lib/color.ts';
 
 // The native-disclosure cleanup family (the install-payload.ts internals
 // split): the pre-install reconcile over every agent-native dir, and the
@@ -40,7 +41,7 @@ export function cleanupNativeDirs(rows: readonly NativeSyncRow[], foreignScanDir
     const receipt = readNativeReceipt(dir);
     if (receipt?.kind === 'corrupt') {
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m unreadable native receipt in ${dir} — core copies kept; the next install or update for this agent rewrites it`,
+        `  ${paintOut('33', `[WARN]`)} unreadable native receipt in ${dir} — core copies kept; the next install or update for this agent rewrites it`,
       );
     }
     const remembered = receipt?.kind === 'ok' ? new Set(receipt.receipt.names) : new Set<string>();
@@ -120,13 +121,13 @@ export function removeOwnedSkillsFrom(dir: string, syncDirs: Set<string>, market
       receipt.receipt.packageRoot !== undefined && existsSync(marketplacePayloadTree(receipt.receipt.packageRoot));
     if (live) {
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m native core skills in ${dir} belong to the DSH profile's huaweicloud-devkit package` +
+        `  ${paintOut('33', `[WARN]`)} native core skills in ${dir} belong to the DSH profile's huaweicloud-devkit package` +
           `${receipt.receipt.packageRoot ? ` (${receipt.receipt.packageRoot})` : ''} — remove or upgrade the package there; nothing removed here`,
       );
       return 0;
     }
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m native core skills in ${dir} were marketplace-owned, but the recorded package maintainer is gone — removing them`,
+      `  ${paintOut('33', `[WARN]`)} native core skills in ${dir} were marketplace-owned, but the recorded package maintainer is gone — removing them`,
     );
   }
   const remembered = receipt?.kind === 'ok' && syncDirs.has(dir) ? new Set(receipt.receipt.names) : new Set<string>();
@@ -137,7 +138,7 @@ export function removeOwnedSkillsFrom(dir: string, syncDirs: Set<string>, market
         .filter((e) => e.isDirectory() && isCoreNameShape(e.name) && !owned.has(e.name))
         .map((e) => e.name);
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m unreadable native receipt in ${dir}` +
+        `  ${paintOut('33', `[WARN]`)} unreadable native receipt in ${dir}` +
           `${leftovers.length > 0 ? ` — possible devkit leftover(s) left in place: ${leftovers.join(', ')}` : ''}`,
       );
     }

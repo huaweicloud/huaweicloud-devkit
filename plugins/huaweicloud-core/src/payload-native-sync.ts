@@ -5,6 +5,7 @@ import { readNativeReceipt, writeNativeReceipt } from './lib/native-receipt.ts';
 import { copyDir, removeIfExists } from './payload-files.ts';
 import { coreSkillNames, devkitOwnedSkillNames } from './payload-roster.ts';
 import { errorMessage, PLUGIN_ROOT } from './payload-utils.ts';
+import { paintOut } from './lib/color.ts';
 
 // The native-disclosure placement family (the install-payload.ts internals
 // split): the PAYLOAD_TARGETS-shaped rows the seam consumes, the managed and
@@ -61,7 +62,7 @@ export function syncNativeCoreSkills(dir: string): void {
   const receipt = readNativeReceipt(dir);
   if (receipt?.kind === 'corrupt') {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m unreadable native receipt in ${dir} — this sync rewrites it; if it repeats, re-run install`,
+      `  ${paintOut('33', `[WARN]`)} unreadable native receipt in ${dir} — this sync rewrites it; if it repeats, re-run install`,
     );
   }
   const remembered = receipt?.kind === 'ok' ? new Set(receipt.receipt.names) : new Set<string>();
@@ -74,12 +75,12 @@ export function syncNativeCoreSkills(dir: string): void {
   const missing = [...core].filter((name) => !existsSync(join(skillsSrc, name)));
   if (missing.length > 0) {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m core skill(s) claimed by the manifest but missing from the tree: ${missing.join(', ')} — from a git checkout run: npm run build`,
+      `  ${paintOut('33', `[WARN]`)} core skill(s) claimed by the manifest but missing from the tree: ${missing.join(', ')} — from a git checkout run: npm run build`,
     );
   }
   if (placeable.length === 0) {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m no core skills placeable into ${dir} — MCP disclosure remains authoritative; re-run install`,
+      `  ${paintOut('33', `[WARN]`)} no core skills placeable into ${dir} — MCP disclosure remains authoritative; re-run install`,
     );
     return;
   }
@@ -103,7 +104,7 @@ export function syncNativeCoreSkills(dir: string): void {
     console.log(`  Core skills (native disclosure) -> ${dir}`);
   } catch (error) {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m native core skills not synced to ${dir}: ${errorMessage(error)} — ` +
+      `  ${paintOut('33', `[WARN]`)} native core skills not synced to ${dir}: ${errorMessage(error)} — ` +
         'MCP disclosure remains authoritative; re-run install',
     );
   }

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { paintOut } from './lib/color.ts';
+
 // CodeArts sandbox detection, shared by the doctor output (setup-cli.ts) and
 // the KooCLI installer (dep/installers/hcloud.ts). Extracted from setup-cli.ts
 // when the installer moved: both consumers need the same bash_mode probe and
@@ -22,11 +24,13 @@ export function detectCodeartsSandbox(): string | null {
 }
 
 export function printSandboxWarning(reason: string): void {
-  console.log(`\n\x1b[1m\x1b[31m⚠ 检测到码道沙箱模式 (bash_mode: sandbox)\x1b[0m`);
-  console.log(`\x1b[31m  ${reason}\x1b[0m`);
-  console.log(`\x1b[31m  请任选其一继续:\x1b[0m`);
-  console.log(`\x1b[31m  A. 在码道外的终端安装并使用 KooCLI (推荐):`);
-  console.log(`\x1b[31m     https://support.huaweicloud.com/qs-hcli/hcli_02_003.html`);
-  console.log(`\x1b[31m  B. 在码道设置中关闭沙箱模式后重试 (设置 → 对话流 → 智能体 终端命令运行模式 → 自动运行)`);
-  console.log(`\x1b[31m  关闭沙箱后重新运行: npx huaweicloud-devkit install-hcloud\x1b[0m`);
+  console.log(`\n${paintOut('1;31', `⚠ 检测到码道沙箱模式 (bash_mode: sandbox)`)}`);
+  console.log(`${paintOut('31', `  ${reason}`)}`);
+  console.log(`${paintOut('31', `  请任选其一继续:`)}`);
+  console.log(paintOut('31', `  A. 在码道外的终端安装并使用 KooCLI (推荐):`));
+  console.log(paintOut('31', `     https://support.huaweicloud.com/qs-hcli/hcli_02_003.html`));
+  console.log(
+    paintOut('31', `  B. 在码道设置中关闭沙箱模式后重试 (设置 → 对话流 → 智能体 终端命令运行模式 → 自动运行)`),
+  );
+  console.log(paintOut('31', `  关闭沙箱后重新运行: npx huaweicloud-devkit install-hcloud`));
 }

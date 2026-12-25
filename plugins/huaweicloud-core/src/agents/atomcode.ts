@@ -16,6 +16,7 @@ import {
   removeIfExists,
   type DeployMode,
 } from '../install-payload.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the AtomCode MCP-configured candidate — hooks.json-adjacent mcp
 // config's mcpServers.huaweicloud-devkit entry.
@@ -54,7 +55,7 @@ function deployAtomcodeHooks(): void {
     try {
       hooksConfig = asRecord(JSON.parse(readFileSync(hooksConfigPath, 'utf8')));
     } catch {
-      console.log(`  \x1b[33m[WARN]\x1b[0m Could not parse ${hooksConfigPath}; hook config not merged.`);
+      console.log(`  ${paintOut('33', `[WARN]`)} Could not parse ${hooksConfigPath}; hook config not merged.`);
       hooksConfig = {};
     }
   }
