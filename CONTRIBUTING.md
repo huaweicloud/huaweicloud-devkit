@@ -36,6 +36,7 @@ npm run build         # compile src → dist/ and regenerate the skills/ tree fr
 # local checks
 npm test              # run all tests (the full suite — CI and the publish gate run exactly this)
 npm run test:quick    # the local inner loop: every test except the install family (~1/3 of the wall time)
+npm run typecheck     # TypeScript type gate (src + test projects)
 npm run validate      # structural validation
 npm run lint          # markdownlint + ESLint
 npm run lint:dup      # jscpd duplication scan (full report; CI gates new clones only)
