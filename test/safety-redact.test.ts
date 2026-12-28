@@ -303,3 +303,43 @@ test('redactSecrets does not mis-redact compound keys such as tokenizer', () => 
   assert.equal(obj.tokenizer, 'xyz');
   assert.equal(obj.token, '<redacted>');
 });
+
+test('redactSecrets keeps secret:// refs and secret_* metadata on the object path', () => {
+  const obj = redactSecrets({
+    secret_ref: 'secret://user/hw-sk',
+    secret_name: 'prod/db',
+    secret_id: 's-1',
+    normal: 'keep',
+  }) as Record<string, string>;
+  assert.equal(obj.secret_ref, 'secret://user/hw-sk');
+  assert.equal(obj.secret_name, 'prod/db');
+  assert.equal(obj.secret_id, 's-1');
+  assert.equal(obj.normal, 'keep');
+  // The JSON string path parses into the object path, so it keeps the same
+  // exemption instead of redacting the ref/metadata as a whole value.
+  assert.equal(
+    redactSecrets('{"secret_ref":"secret://user/hw-sk","secret_name":"prod/db"}'),
+    '{"secret_ref":"secret://user/hw-sk","secret_name":"prod/db"}',
+  );
+  // Key=value string forms keep the same exemption.
+  assert.equal(redactSecrets('secret_name=prod/db'), 'secret_name=prod/db');
+  assert.equal(redactSecrets('secret_id=s-1'), 'secret_id=s-1');
+  // A bare key literally named `secret` is still a secret.
+  assert.equal((redactSecrets({ secret: 's3cr3t' }) as { secret: string }).secret, '<redacted>');
+});
+
+test('redactSecrets keeps legacy wide key-name coverage on object and string paths', () => {
+  for (const key of ['access_token_key', 'access_value_key', 'api_signing_key', 'private_signing_key']) {
+    const obj = redactSecrets({ [key]: 'cred-1' }) as Record<string, string>;
+    assert.equal(obj[key], '<redacted>', `object key ${key}`);
+    assert.equal(redactSecrets(`${key}=cred-1`), `${key}=<redacted>`, `string key ${key}`);
+  }
+});
+
+test('redactSecrets leaves non-sensitive JSON text byte-stable', () => {
+  // No sensitive key: precision, number spelling, escapes and whitespace stay
+  // exactly as supplied instead of round-tripping through JSON.parse.
+  assert.equal(redactSecrets('{"id":12345678901234567890}'), '{"id":12345678901234567890}');
+  assert.equal(redactSecrets('{ "a": 1.0 }'), '{ "a": 1.0 }');
+  assert.equal(redactSecrets('{"a":"\\u00e9"}'), '{"a":"\\u00e9"}');
+});
