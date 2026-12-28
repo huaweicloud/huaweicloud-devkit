@@ -28,6 +28,23 @@ test('codex-desktop install creates skills, MCP server, and safety policy', () =
     const pd = join(home, 'plugins', 'huaweicloud-devkit');
     assertServerPayload(pd);
     assert.equal(pluginVersion(pd), pkg.version);
+    // EXP-D5-2-1 discovery surface: the installed plugin dir carries the
+    // Codex bundle manifest + .mcp.json, and the marketplace entry resolves
+    // to a real plugin dir with a registered huaweicloud-devkit server.
+    const installedManifest = JSON.parse(readFileSync(join(pd, '.codex-plugin', 'plugin.json'), 'utf8')) as {
+      mcpServers?: string;
+    };
+    assert.equal(installedManifest.mcpServers, './.mcp.json');
+    const installedMcp = JSON.parse(readFileSync(join(pd, '.mcp.json'), 'utf8')) as {
+      mcpServers?: Record<string, { args?: string[] }>;
+    };
+    assert.ok(installedMcp.mcpServers?.['huaweicloud-devkit'], 'Installed .mcp.json registers huaweicloud-devkit');
+    const mp = JSON.parse(readFileSync(join(home, '.agents', 'plugins', 'marketplace.json'), 'utf8')) as {
+      plugins: Array<{ name: string; source: { path: string } }>;
+    };
+    const entry = mp.plugins.find((p) => p.name === 'huaweicloud-devkit');
+    assert.ok(entry, 'Marketplace registers huaweicloud-devkit');
+    assert.ok(existsSync(join(home, entry!.source.path)), 'Marketplace source path resolves');
     // The status section this target lacked for months: both surfaces it
     // owns (plugin dir payload + marketplace registration) must report in.
     const status = run('codex-desktop', home, cwd, 'status');
