@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -44,7 +44,7 @@ test('codex-desktop install creates skills, MCP server, and safety policy', () =
     };
     const entry = mp.plugins.find((p) => p.name === 'huaweicloud-devkit');
     assert.ok(entry, 'Marketplace registers huaweicloud-devkit');
-    assert.ok(existsSync(join(home, entry!.source.path)), 'Marketplace source path resolves');
+    assert.ok(existsSync(resolve(home, entry!.source.path)), 'Marketplace source path resolves');
     // The status section this target lacked for months: both surfaces it
     // owns (plugin dir payload + marketplace registration) must report in.
     const status = run('codex-desktop', home, cwd, 'status');

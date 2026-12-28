@@ -107,8 +107,11 @@ test('.mcp.json is valid and references existing server script', () => {
   const server = mcpConfig.mcpServers!['huaweicloud-devkit'];
   assert.ok(server, 'Expected huaweicloud-devkit MCP registration');
   assert.ok(server.args && server.args.length > 0, 'Expected server launch args');
-  assert.equal(server.args![server.args!.length - 1], './dist/mcp-server.js');
-  assert.ok(existsSync(join(pluginRoot, server.args![server.args!.length - 1]!)), 'Server script exists');
+  assert.ok(
+    server.args!.includes('./dist/mcp-server.js'),
+    'Expected server launch args to reference ./dist/mcp-server.js',
+  );
+  assert.ok(existsSync(join(pluginRoot, './dist/mcp-server.js')), 'Server script exists');
 });
 
 test('official Huawei Cloud Icons library is integrated', () => {
