@@ -53,6 +53,7 @@
   "blockedSecretOperations": [
     "ShowSecret",
     "ShowSecretVersion",
+    "ShowServerPassword",
     "DownloadSecret",
     "GetSecretValue",
     "DecryptData",

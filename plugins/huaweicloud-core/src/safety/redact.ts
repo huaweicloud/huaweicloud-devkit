@@ -13,6 +13,8 @@ interface CompiledRedactor {
   exactKeyPatterns: KeyPattern[];
   embeddedKeyPatterns: RegExp[];
   keyValueRe: RegExp | null;
+  spaceFlagValueRe: RegExp | null;
+  spaceFlagRe: RegExp | null;
   boundaryRe: RegExp | null;
   blobRe: RegExp | null;
   xmlRe: RegExp | null;
@@ -54,6 +56,14 @@ function compile(policy: Policy): CompiledRedactor {
 
   const keyValueAlt = ordered.filter((pattern) => !boundarySet.has(pattern)).join('|');
   const keyValueRe = keyValueAlt ? new RegExp(`((?:${keyValueAlt})${KEY_VALUE_SEPARATOR})${QUOTED_VALUE}`, 'gi') : null;
+  // Space-separated CLI flags (`--adminPass Secret123`, including dotted
+  // prefixes like `--server.1.adminPass Secret`) are only redacted for explicit
+  // `--` flags and never swallow a following flag (a `--` next token stays
+  // readable, and operation names containing a secret keyword stay intact).
+  const spaceFlagValueRe = keyValueAlt
+    ? new RegExp(`(--(?:[\\w-]+\\.)*(?:${keyValueAlt})\\s+)(?!-)(?:"[^"]*"|'[^']*'|[^\\s,;]+)`, 'gi')
+    : null;
+  const spaceFlagRe = keyValueAlt ? new RegExp(`^--(?:[\\w-]+\\.)*(?:${keyValueAlt})$`, 'i') : null;
   const boundaryAlt = boundary.join('|');
   const boundaryRe = boundaryAlt
     ? new RegExp(String.raw`\b(["']?(?:${boundaryAlt})\\*["']?\s*[:=]\s*[\\"']*\s*)${QUOTED_VALUE}`, 'gi')
@@ -63,7 +73,16 @@ function compile(policy: Policy): CompiledRedactor {
   const xmlAlt = unique(policy.xmlSecretTagPatterns).join('|');
   const xmlRe = xmlAlt ? new RegExp(String.raw`<(${xmlAlt})>[^<]*</\1>`, 'gi') : null;
 
-  const compiled: CompiledRedactor = { exactKeyPatterns, embeddedKeyPatterns, keyValueRe, boundaryRe, blobRe, xmlRe };
+  const compiled: CompiledRedactor = {
+    exactKeyPatterns,
+    embeddedKeyPatterns,
+    keyValueRe,
+    spaceFlagValueRe,
+    spaceFlagRe,
+    boundaryRe,
+    blobRe,
+    xmlRe,
+  };
   redactors.set(policy, compiled);
   return compiled;
 }
@@ -91,12 +110,13 @@ function isSecretKeyName(key: unknown, policy: Policy = DEFAULT_POLICY): boolean
 }
 
 function redactString(text: unknown, policy: Policy = DEFAULT_POLICY): string {
-  const { blobRe, keyValueRe, xmlRe, boundaryRe } = compile(policy);
+  const { blobRe, keyValueRe, spaceFlagValueRe, xmlRe, boundaryRe } = compile(policy);
   let result = String(text);
   // Opaque blob keys carry base64/scripts that may embed credentials; redact
   // the entire value to end-of-line, including auth-style header values.
   if (blobRe) result = result.replace(blobRe, '$1<redacted>');
   if (keyValueRe) result = result.replace(keyValueRe, '$1<redacted>');
+  if (spaceFlagValueRe) result = result.replace(spaceFlagValueRe, '$1<redacted>');
   // XML settings shapes use tags instead of `:`/`=` separators; the tag name
   // is backreferenced so a mismatched close tag is not half-redacted.
   if (xmlRe) result = result.replace(xmlRe, '<$1><redacted></$1>');
@@ -110,7 +130,26 @@ export function redactSecrets(value: string, policy?: Policy): string;
 export function redactSecrets(value: unknown, policy?: Policy): unknown;
 export function redactSecrets(value: unknown, policy: Policy = DEFAULT_POLICY): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item, policy));
+    const { spaceFlagRe } = compile(policy);
+    const items: unknown[] = value;
+    const out: unknown[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const next = items[i + 1];
+      if (
+        spaceFlagRe &&
+        typeof item === 'string' &&
+        spaceFlagRe.test(item) &&
+        typeof next === 'string' &&
+        !next.startsWith('-')
+      ) {
+        out.push(redactString(item), '<redacted>');
+        i += 1;
+        continue;
+      }
+      out.push(redactSecrets(item, policy));
+    }
+    return out;
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(

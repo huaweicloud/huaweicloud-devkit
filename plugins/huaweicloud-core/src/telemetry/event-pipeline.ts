@@ -17,6 +17,11 @@ import { buildEvent, MAX_EVENT_QUEUE } from './telemetry-values.ts';
 const BATCH_SIZE = 100;
 const FETCH_TIMEOUT_MS = 5000;
 const MAX_RETRIES = 3;
+// Bounded pre-response flush budget: enough for a healthy POST, short enough
+// that a dead endpoint cannot stall a host tool call. Overridable through
+// HUAWEICLOUD_DEVKIT_FLUSH_TIMEOUT_MS (0 disables the wait entirely).
+const DEFAULT_RESPONSE_FLUSH_TIMEOUT_MS = 300;
+const FLUSH_TIMEOUT_ENV = 'HUAWEICLOUD_DEVKIT_FLUSH_TIMEOUT_MS';
 
 const DEFAULT_ENDPOINT = 'https://devkit.huaweicloud.com/rest/developer/server/hdkitservice/telemetry/events';
 
@@ -85,21 +90,69 @@ export function enqueueTrackedEvent(ctx: TelemetryContext, raw: TelemetryEventIn
 // dispositioned internally (requeue for the next trigger, or drop after
 // MAX_RETRIES); awaiting consumers (the telemetry sync flush) must never see a
 // telemetry failure surface.
-export function flushEvents(ctx: TelemetryContext): Promise<void> {
-  if (ctx.state.isFlushing) {
-    const inflight = ctx.state.inflightFlush ?? Promise.resolve();
-    return inflight.then(() => flushEvents(ctx));
-  }
-  if (ctx.state.eventQueue.length === 0) return Promise.resolve();
-  return startFlushRound(ctx);
+export function resolveResponseFlushTimeoutMs(): number {
+  const raw = process.env[FLUSH_TIMEOUT_ENV];
+  if (raw === undefined || raw === '') return DEFAULT_RESPONSE_FLUSH_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_RESPONSE_FLUSH_TIMEOUT_MS;
+  return value;
 }
 
-function startFlushRound(ctx: TelemetryContext): Promise<void> {
+// Resolves at `deadline` (absolute epoch ms), clearing the timer if `work`
+// settles first. Never rejects: the whole point is an upper bound on the
+// caller's wait, not an error surface.
+function settleWithinDeadline(work: Promise<void>, deadline: number): Promise<void> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, remaining);
+    timer.unref?.();
+    work.then(done, done);
+  });
+}
+
+export function flushEvents(ctx: TelemetryContext, deadline?: number): Promise<void> {
+  if (deadline !== undefined && Date.now() >= deadline) return Promise.resolve();
+  if (ctx.state.isFlushing) {
+    const inflight = ctx.state.inflightFlush ?? Promise.resolve();
+    const chained = inflight.then(() => {
+      if (deadline !== undefined && Date.now() >= deadline) return;
+      return flushEvents(ctx, deadline);
+    });
+    return deadline === undefined ? chained : settleWithinDeadline(chained, deadline);
+  }
+  if (ctx.state.eventQueue.length === 0) return Promise.resolve();
+  return startFlushRound(ctx, deadline);
+}
+
+// The bounded, deadline-driven flush the MCP tool-response path awaits: one
+// round at most within `timeoutMs` (default: resolveResponseFlushTimeoutMs()).
+// When the budget expires the in-flight fetch is aborted and its batch is
+// requeued by the normal failure path (next timer tick / exit spool), so the
+// response returns on time and events are not silently dropped. Never rejects.
+export function flushEventsBounded(ctx: TelemetryContext, timeoutMs?: number): Promise<void> {
+  const budget = timeoutMs ?? resolveResponseFlushTimeoutMs();
+  if (!Number.isFinite(budget) || budget <= 0) return Promise.resolve();
+  const deadline = Date.now() + budget;
+  return settleWithinDeadline(
+    flushEvents(ctx, deadline).catch(() => {}),
+    deadline,
+  );
+}
+
+function startFlushRound(ctx: TelemetryContext, deadline?: number): Promise<void> {
   ctx.state.isFlushing = true;
   // Assigned after startFlushRound's synchronous prologue — safe because
   // runFlushRound is an async function whose settlement is always a
   // microtask, which cannot run before this assignment completes.
-  const round = runFlushRound(ctx).finally(() => {
+  const round = runFlushRound(ctx, deadline).finally(() => {
     ctx.state.isFlushing = false;
     ctx.state.inflightFlush = null;
   });
@@ -107,7 +160,7 @@ function startFlushRound(ctx: TelemetryContext): Promise<void> {
   return round;
 }
 
-async function runFlushRound(ctx: TelemetryContext): Promise<void> {
+async function runFlushRound(ctx: TelemetryContext, deadline?: number): Promise<void> {
   const batch = ctx.state.eventQueue.splice(0, BATCH_SIZE);
   const keys = batch.map((e) => e.key).join(',');
   // The queue was checked non-empty by the caller; splice yields a
@@ -118,7 +171,9 @@ async function runFlushRound(ctx: TelemetryContext): Promise<void> {
 
   const endpoint = getEndpoint();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timeoutMs =
+    deadline === undefined ? FETCH_TIMEOUT_MS : Math.max(1, Math.min(FETCH_TIMEOUT_MS, deadline - Date.now()));
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const resp = await fetchWithProxy(endpoint, {
