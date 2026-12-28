@@ -333,7 +333,25 @@ test('redactSecrets keeps legacy wide key-name coverage on object and string pat
     const obj = redactSecrets({ [key]: 'cred-1' }) as Record<string, string>;
     assert.equal(obj[key], '<redacted>', `object key ${key}`);
     assert.equal(redactSecrets(`${key}=cred-1`), `${key}=<redacted>`, `string key ${key}`);
+    // The JSON string path parses into the object path, so the wide
+    // vocabulary covers JSON-echoed payloads of the same keys (#1308 F1).
+    assert.equal(
+      redactSecrets(`{"${key}":"SECRETVAL","note":"keep"}`),
+      `{"${key}":"<redacted>","note":"keep"}`,
+      `JSON string key ${key}`,
+    );
   }
+});
+
+// The F2 split must not lose the string-path half of the secret doctrine:
+// bare secret= values redact, real secret key spellings redact, and the
+// exemption stays anchored to secret:// refs only.
+test('redactSecrets keeps bare secret= and secret_key redaction beside the exemption (#1308 F2)', () => {
+  assert.equal(redactSecrets('secret=PLAIN'), 'secret=<redacted>');
+  assert.equal(redactSecrets('--secret-ref=secret://user/hw-sk'), '--secret-ref=secret://user/hw-sk');
+  assert.equal(redactSecrets('secret://user/hw-sk'), 'secret://user/hw-sk');
+  assert.equal((redactSecrets({ secret_key: 'sk-xxx' }) as { secret_key: string }).secret_key, '<redacted>');
+  assert.equal((redactSecrets({ secretary: 'keep' }) as { secretary: string }).secretary, 'keep');
 });
 
 test('redactSecrets leaves non-sensitive JSON text byte-stable', () => {
