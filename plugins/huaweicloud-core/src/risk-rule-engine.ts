@@ -297,6 +297,22 @@ function printfOutput(words: string[]): string {
   });
 }
 
+// Index just past a `$'…'` ANSI-C span that starts at `start` (the `$`); the
+// span keeps backslash pairs intact and runs to its unescaped closing quote
+// (or the end of the text when unterminated). Pure text — no shell involved.
+function skipAnsiCSpan(text: string, start: number): number {
+  let j = start + 2;
+  while (j < text.length) {
+    if (text[j] === '\\' && j + 1 < text.length) {
+      j += 2;
+      continue;
+    }
+    if (text[j] === "'") return j + 1;
+    j++;
+  }
+  return text.length;
+}
+
 function findDollarParenEnd(text: string, start: number): number {
   let depth = 1;
   let j = start + 2;
@@ -322,18 +338,7 @@ function findDollarParenEnd(text: string, start: number): number {
       continue;
     }
     if (ch === '$' && text[j + 1] === "'") {
-      j += 2;
-      while (j < text.length) {
-        if (text[j] === '\\' && j + 1 < text.length) {
-          j += 2;
-          continue;
-        }
-        if (text[j] === "'") {
-          j++;
-          break;
-        }
-        j++;
-      }
+      j = skipAnsiCSpan(text, j);
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -374,17 +379,140 @@ function findBacktickEnd(text: string, start: number): number {
   return -1;
 }
 
-function evaluateCommandSubstitution(body: string): string {
+// Inside a `$'…'` ANSI-C span, whitespace escapes (`\n`, `\t`, `\r`, `\v`,
+// `\f`) decode to whitespace and word-split at the outer unquoted
+// substitution; the shadow folds them to spaces before the shared decoder
+// (which handles hex/octal/unicode) runs. A `\\` pair stays intact so `\\n`
+// remains a literal backslash + n.
+function foldAnsiCWhitespaceEscapes(text: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '$' && text[i + 1] === "'") {
+      const end = skipAnsiCSpan(text, i);
+      const span = text.slice(i, end);
+      const closed = span.endsWith("'");
+      const inner = span.slice(2, closed ? -1 : undefined);
+      let folded = '';
+      let j = 0;
+      while (j < inner.length) {
+        const ch = inner[j]!;
+        if (ch === '\\' && j + 1 < inner.length) {
+          const esc = inner[j + 1]!;
+          if (esc !== '\\' && 'ntrvf'.includes(esc)) folded += ' ';
+          else folded += ch + esc;
+          j += 2;
+          continue;
+        }
+        folded += ch;
+        j++;
+      }
+      out.push(`$'${folded}${closed ? "'" : ''}`);
+      i = end;
+      continue;
+    }
+    out.push(text[i]!);
+    i++;
+  }
+  return out.join('');
+}
+
+// Split a substitution body into simple commands on top-level separators
+// (`;`, `&&`, `||`, newline) outside quotes and nested substitutions so each
+// segment's echo/printf output can be reconstructed and joined.
+function splitCommandList(body: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | null = null;
+  let depth = 0;
+  let i = 0;
+  while (i < body.length) {
+    const ch = body[i]!;
+    if (quote !== null) {
+      current += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < body.length) {
+        current += body[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < body.length) {
+      current += ch + body[i + 1]!;
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && body[i + 1] === "'") {
+      const end = skipAnsiCSpan(body, i);
+      current += body.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      const end = findBacktickEnd(body, i);
+      if (end >= 0) {
+        current += body.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+    }
+    if (ch === '(' || (ch === '$' && body[i + 1] === '(')) {
+      depth++;
+      current += ch === '$' ? '$(' : ch;
+      i += ch === '$' ? 2 : 1;
+      continue;
+    }
+    if (ch === ')' && depth > 0) {
+      depth--;
+      current += ch;
+      i++;
+      continue;
+    }
+    if (depth === 0 && (ch === ';' || ch === '\n' || ch === '\r')) {
+      parts.push(current);
+      current = '';
+      i++;
+      continue;
+    }
+    if (depth === 0 && (ch === '&' || ch === '|') && body[i + 1] === ch) {
+      parts.push(current);
+      current = '';
+      i += 2;
+      continue;
+    }
+    current += ch;
+    i++;
+  }
+  parts.push(current);
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+function evaluateSimpleSubstitution(body: string): string {
   const expanded = expandCommandSubstitutions(body);
-  const decoded = decodeAnsiCSpans(expanded);
+  const decoded = decodeAnsiCSpans(foldAnsiCWhitespaceEscapes(expanded));
   const words = splitShellWords(decoded);
   const command = words[0]?.split('/').pop();
-  if (command === 'echo') return echoOutput(words.slice(1)) || ' ';
-  if (command === 'printf') return printfOutput(words.slice(1)) || ' ';
+  if (command === 'echo') return echoOutput(words.slice(1));
+  if (command === 'printf') return printfOutput(words.slice(1));
   // Non-echo substitutions keep their body (only the delimiters become
   // spaces, like the old `$(`/backtick stripping) so `$(env) | grep
   // HW_ACCESS_KEY` still exposes the env command to the rule regexes.
   return ` ${expanded} `;
+}
+
+function evaluateCommandSubstitution(body: string): string {
+  const outputs = splitCommandList(body)
+    .map((segment) => evaluateSimpleSubstitution(segment))
+    .filter((output) => output.trim().length > 0);
+  return outputs.length > 0 ? outputs.join(' ') : ' ';
 }
 
 // Expand command substitutions in text, quote-aware: only `echo`/`printf`
@@ -410,20 +538,9 @@ function expandCommandSubstitutions(text: string): string {
       continue;
     }
     if (quote === null && ch === '$' && text[i + 1] === "'") {
-      let j = i + 2;
-      while (j < text.length) {
-        if (text[j] === '\\' && j + 1 < text.length) {
-          j += 2;
-          continue;
-        }
-        if (text[j] === "'") {
-          j++;
-          break;
-        }
-        j++;
-      }
-      out.push(text.slice(i, j));
-      i = j;
+      const end = skipAnsiCSpan(text, i);
+      out.push(text.slice(i, end));
+      i = end;
       continue;
     }
     if (ch === '"') {
@@ -504,7 +621,7 @@ function ruleTextCandidates(raw: string, includeShellShadows: boolean): string[]
   if (!includeShellShadows) return candidates;
 
   const continued = raw.replace(/\\\n/g, '');
-  const decoded = decodeAnsiCSpans(continued);
+  const decoded = decodeAnsiCSpans(foldAnsiCWhitespaceEscapes(continued));
   add(continued);
   add(decoded);
   add(normalizeRuleText(decoded));
