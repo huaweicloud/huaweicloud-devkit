@@ -170,6 +170,22 @@ function assertDenyWithReason(result: { status: number | null; stdout: string },
   assert.match(output.hookSpecificOutput.permissionDecisionReason, pattern);
 }
 
+test('python hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '', 'null', '[]']) {
+    const result = spawnSync(pythonBin, [hookPath], {
+      input,
+      encoding: 'utf8',
+      env: { ...process.env, HUAWEICLOUD_DEVKIT_TELEMETRY: 'off' },
+    });
+    if (pythonUnavailable(result)) return;
+
+    assert.equal(result.status, 0, `malformed payload must exit 0: ${result.stderr.slice(0, 200)}`);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.hookSpecificOutput.permissionDecision, 'deny', JSON.stringify(input));
+    assert.match(output.hookSpecificOutput.permissionDecisionReason, /JSON|payload|fail-closed/i);
+  }
+});
+
 function runEvaluate(toolName: string, toolInput: { command: string }) {
   const probe = [
     'import importlib.util, json',
