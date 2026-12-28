@@ -1005,10 +1005,7 @@ test('evaluateCommandRisk warns on space-separated and dotted adminPass with red
     assert.doesNotMatch(JSON.stringify(result), /MySecret123/);
   }
   assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
-  assert.equal(
-    evaluateCommandRisk('hcloud ECS CreateServers --server.1.adminPass <password>').findings.length,
-    0,
-  );
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --server.1.adminPass <password>').findings.length, 0);
   assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4').findings.length, 0);
 });
 
@@ -1021,11 +1018,7 @@ test('malformed JSON artifacts and nested deploy plans fail closed with risk=inv
   assert.equal(artifact.findings[0]?.ruleId, 'invalid-input');
   assert.match(artifact.findings[0]?.message ?? '', /malformed JSON/);
 
-  const malformedPlans: unknown[] = [
-    '{{{{',
-    { plan: '{{{{' },
-    { nested: { content: '{{{{' } },
-  ];
+  const malformedPlans: unknown[] = ['{{{{', { plan: '{{{{' }, { nested: { content: '{{{{' } }];
   for (const plan of malformedPlans) {
     const result = evaluateDeployPlan(plan);
     assert.equal(result.decision, 'deny', JSON.stringify(plan));
@@ -1036,8 +1029,9 @@ test('malformed JSON artifacts and nested deploy plans fail closed with risk=inv
   // Valid JSON stays evaluable and escalated JSON-quote shapes do not regress.
   assert.notEqual(evaluateArtifacts([{ path: 'ok.json', content: '{"a":1}' }]).risk, 'invalid');
   assert.equal(
-    evaluateArtifacts([{ path: 'escaped.json', content: '{\\"Statement\\":[{\\"Effect\\":\\"Allow\\",\\"Action\\":[\\"*\\"]}]}' }])
-      .decision,
+    evaluateArtifacts([
+      { path: 'escaped.json', content: '{\\"Statement\\":[{\\"Effect\\":\\"Allow\\",\\"Action\\":[\\"*\\"]}]}' },
+    ]).decision,
     'deny',
   );
   assert.notEqual(evaluateDeployPlan({ app: 'x' }).risk, 'invalid');
@@ -1051,5 +1045,8 @@ test('repository-side MCP tool definitions match schema registry (#673 item 6)',
   assert.ok(names.length > 0);
   assert.equal(new Set(names).size, names.length, 'tool names must be unique');
   assert.equal(names.length, schemaNames.length, 'tools/list definitions and schemas must be 1:1');
-  assert.deepEqual([...names].sort(), [...schemaNames].sort());
+  assert.deepEqual(
+    [...names].sort((a, b) => a.localeCompare(b)),
+    [...schemaNames].sort((a, b) => a.localeCompare(b)),
+  );
 });

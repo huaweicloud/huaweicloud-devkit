@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { asText } from './lib/as-text.ts';
 import { asRecord } from './lib/as-record.ts';
 import { redactEvidenceText } from './safety/redact.ts';
+import { decodeAnsiCSpans } from './safety/shell-text.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const defaultRulesPath = join(__dirname, '..', 'safety', 'rules', 'cloud-risk-rules.json');
@@ -149,25 +150,27 @@ interface EvaluationContext {
   path?: string;
   content?: string;
   plan?: string;
-  [key: string]: string | undefined;
+  candidates: Map<string, string[]>;
+  [key: string]: string | Map<string, string[]> | undefined;
 }
 
 function evaluationContext(stage: string, input: unknown): EvaluationContext {
   const record = asRecord(input);
+  const base = { candidates: new Map<string, string[]>() };
   if (stage === 'command') {
     const command = normalizeText(record.command || record.text || '');
-    return { text: command, command };
+    return { ...base, text: command, command };
   }
   if (stage === 'artifact') {
     const path = asText(record.path || '');
     const content = normalizeText(record.content || '');
-    return { text: `${path}\n${content}`, path, content };
+    return { ...base, text: `${path}\n${content}`, path, content };
   }
   if (stage === 'deploy_plan') {
     const plan = normalizeText(record.plan || record.text || input);
-    return { text: plan, plan };
+    return { ...base, text: plan, plan };
   }
-  return { text: normalizeText(input) };
+  return { ...base, text: normalizeText(input) };
 }
 
 // Shell-transcribed commands and nested JSON artifacts arrive with escaped
@@ -183,14 +186,92 @@ function normalizeRuleText(text: string): string {
   return text.replace(/\\+(["'])/g, '$1');
 }
 
+// Shell expansion shadow: the shell executes an argv-equivalent form of the
+// text, so a deny rule matched against the literal spelling must also see the
+// normalized spelling. This is text normalization only — no shell is executed.
+// Mirrors the hook twin's decode_ansi_c_spans / strip_shell_quotes semantics.
+function collapseShellExpansions(text: string): string {
+  return text
+    .replace(/\\\n/g, '')
+    .replace(/\$\(\s*(?:echo|printf)\s+(?:-[A-Za-z]+\s+)?['"]?([^()\s'"]+)['"]?\s*\)/g, '$1')
+    .replace(/`\s*(?:echo|printf)\s+(?:-[A-Za-z]+\s+)?['"]?([^`\s'"]+)['"]?\s*`/g, '$1')
+    .replace(/\$\{IFS[^}]*\}/gi, ' ')
+    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, '$1')
+    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '')
+    .replace(/\$[A-Za-z_][A-Za-z0-9_]*/g, '')
+    .replace(/\$\(/g, ' ')
+    .replace(/`/g, ' ')
+    .replace(/[{}]/g, ' ')
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Rule-side quote stripping: folds quote-mangled tokens (`hcl"oud"` →
+// `hcloud`) while keeping a standalone quote directly before whitespace
+// (`--password=" docs`) so the catalog's placeholder/closing-quote exemptions
+// still hold under the shadow parse.
+function stripShellQuotesForRules(text: string): string {
+  const continued = text.replace(/\\\n/g, '');
+  let out = '';
+  for (let i = 0; i < continued.length; i++) {
+    const ch = continued[i]!;
+    if (ch === '"' || ch === "'") {
+      const before = continued[i - 1] ?? '';
+      const after = continued[i + 1] ?? '';
+      if ((/[A-Za-z0-9]/.test(before) || /[A-Za-z0-9]/.test(after)) && before !== '_' && after !== '_') continue;
+      out += ch;
+      continue;
+    }
+    if (ch === '\\' || ch === '$' || ch === '`') continue;
+    out += ch;
+  }
+  return out;
+}
+
+function ruleTextCandidates(raw: string, includeShellShadows: boolean): string[] {
+  const candidates: string[] = [];
+  const add = (value: string): void => {
+    if (value && !candidates.includes(value)) candidates.push(value);
+  };
+  add(raw);
+  add(normalizeRuleText(raw));
+  if (!includeShellShadows) return candidates;
+
+  const continued = raw.replace(/\\\n/g, '');
+  const decoded = decodeAnsiCSpans(continued);
+  add(continued);
+  add(decoded);
+  add(normalizeRuleText(decoded));
+
+  const stripped = stripShellQuotesForRules(decoded);
+  add(stripped);
+  add(normalizeRuleText(stripped));
+
+  const expanded = stripShellQuotesForRules(collapseShellExpansions(decoded));
+  add(expanded);
+  add(normalizeRuleText(expanded));
+  return candidates;
+}
+
+function candidatesForContext(context: EvaluationContext, field: string, raw: string): string[] {
+  const cacheKey = `${field}:${raw}`;
+  const cached = context.candidates.get(cacheKey);
+  if (cached) return cached;
+  const candidates = ruleTextCandidates(raw, context.command !== undefined);
+  context.candidates.set(cacheKey, candidates);
+  return candidates;
+}
+
 function conditionMatches(condition: RiskRuleCondition, context: EvaluationContext): boolean {
   const field = condition.field || 'text';
   const value = Object.hasOwn(context, field) ? context[field] : context.text;
-  const raw = String(value || '');
+  const raw = typeof value === 'string' ? value : '';
   const regex = new RegExp(condition.regex, 'ims');
-  if (regex.test(raw)) return true;
-  const normalized = normalizeRuleText(raw);
-  return normalized !== raw && regex.test(normalized);
+  for (const candidate of candidatesForContext(context, field, raw)) {
+    if (regex.test(candidate)) return true;
+  }
+  return false;
 }
 
 function ruleMatches(rule: RiskRule, context: EvaluationContext): boolean {
@@ -266,6 +347,34 @@ function isNonEmptyContainer(value: unknown): boolean {
   return false;
 }
 
+// JSON-looking text that cannot parse (raw or with escaped-quote folding) is
+// malformed input, not a clean artifact/plan — it must not fall through to
+// "allow". Legitimate prose/YAML/HCL that does not start with a JSON opener
+// stays untouched.
+function isMalformedJsonDocument(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  for (const candidate of [trimmed, normalizeRuleText(trimmed)]) {
+    try {
+      JSON.parse(candidate);
+      return false;
+    } catch {
+      // try the next spelling
+    }
+  }
+  return true;
+}
+
+function containsMalformedJson(value: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof value === 'string') return isMalformedJsonDocument(value);
+  if (value === null || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((item) => containsMalformedJson(item, seen));
+  return Object.values(value as Record<string, unknown>).some((item) => containsMalformedJson(item, seen));
+}
+
 // A risk check that could not inspect its input must never report "allow"
 // (fail-open) — it reports deny with an `invalid` risk and a synthetic finding
 // so the reason is visible through the tool response (#564).
@@ -299,6 +408,12 @@ export function evaluateArtifacts(artifacts: unknown, options: RiskRuleOptions =
   if (!Array.isArray(artifacts) || artifacts.length === 0) {
     return invalidRiskResult('artifact', 'artifacts must be a non-empty array.');
   }
+  for (const item of artifacts) {
+    const record = asRecord(item);
+    if (isMalformedJsonDocument(record.content) || (typeof item === 'string' && isMalformedJsonDocument(item))) {
+      return invalidRiskResult('artifact', 'artifact content contains malformed JSON.');
+    }
+  }
   return evaluate('artifact', artifacts, options);
 }
 
@@ -306,6 +421,9 @@ export function evaluateDeployPlan(plan: unknown, options: RiskRuleOptions = {})
   const valid = isNonEmptyString(plan) || (plan != null && typeof plan === 'object' && isNonEmptyContainer(plan));
   if (!valid) {
     return invalidRiskResult('deploy_plan', 'plan must be a non-empty object, array, or string.');
+  }
+  if (isMalformedJsonDocument(plan) || (plan != null && typeof plan === 'object' && containsMalformedJson(plan))) {
+    return invalidRiskResult('deploy_plan', 'plan contains malformed JSON.');
   }
   return evaluate('deploy_plan', { plan }, options);
 }

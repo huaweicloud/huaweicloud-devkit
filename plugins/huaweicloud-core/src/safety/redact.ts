@@ -24,6 +24,14 @@ function isSecretKeyName(key: unknown, policy: Policy = DEFAULT_POLICY): boolean
 const SECRET_KEY_VALUE_RE =
   /((?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?key|secret[_-]?string|secret[_-]?binary|secret[_-]?text|api[_-]?key|secret(?!:\/)|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|input[_-]?value)\\*["']?\s*[:=]\s*[\\"']*\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi;
 
+// Space-separated CLI flags (`--adminPass Secret`, `--server.1.adminPass Secret`):
+// KooCLI accepts both `--flag value` and `--flag=value`. Restrict to explicit
+// `--` flags and skip a following flag so operation names carrying a secret
+// keyword (e.g. KeystoneCreateUserToken) are not swallowed and a valueless flag
+// (`--password --region=...`) never consumes the next option as its value.
+const SPACE_SECRET_FLAG_VALUE_RE =
+  /(--(?:[A-Za-z0-9_-]+\.)*(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?key|secret[_-]?string|secret[_-]?binary|secret[_-]?text|api[_-]?key|secret(?!:\/)|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|input[_-]?value)\s+)(?!-)((?:"[^"]*"|'[^']*'|[^\s,;]+))/gi;
+
 function redactString(text: unknown): string {
   return (
     String(text)
@@ -42,6 +50,7 @@ function redactString(text: unknown): string {
         '$1<redacted>',
       )
       .replace(SECRET_KEY_VALUE_RE, '$1<redacted>')
+      .replace(SPACE_SECRET_FLAG_VALUE_RE, '$1<redacted>')
       // XML settings shapes (`<password>value</password>`, the settings.xml
       // deploy idiom) carry no `:`/`=` separator, so the key-value family
       // never saw them — the artifact evidence echoed the password verbatim
