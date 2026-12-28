@@ -1008,3 +1008,14 @@ test('node hook keeps the credential-file hard deny for attributable roster call
     assert.match(output.hookSpecificOutput.permissionDecisionReason, /credential|profile/i);
   }
 });
+
+
+test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '']) {
+    const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+    assert.equal(result.status, 0, `malformed payload must exit 0: ${result.stderr.slice(0, 200)}`);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.hookSpecificOutput.permissionDecision, 'deny', JSON.stringify(input));
+    assert.match(output.hookSpecificOutput.permissionDecisionReason, /JSON|payload|fail-closed/i);
+  }
+});

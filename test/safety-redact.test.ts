@@ -202,3 +202,34 @@ test('redactSecrets masks opaque blob keys (user_data / metadata / private_key) 
   assert.match(redacted[4], /metadata.db_password=<redacted>/);
   assert.match(redacted[5], /private_key=<redacted>/);
 });
+
+
+test('redactSecrets redacts space-separated secret flags without swallowing operation names (#651)', () => {
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --adminPass MySecret123'),
+    'hcloud ECS CreateServers --adminPass <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --admin_pass UnderSecret123'),
+    'hcloud ECS CreateServers --admin_pass <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --server.1.adminPass DottedSecret123'),
+    'hcloud ECS CreateServers --server.1.adminPass <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud IAM KeystoneCreateUserToken --adminPass Secret123'),
+    'hcloud IAM KeystoneCreateUserToken --adminPass <redacted>',
+  );
+  assert.equal(
+    redactSecrets('hcloud ECS CreateServers --password --region=cn-north-4'),
+    'hcloud ECS CreateServers --password --region=cn-north-4',
+  );
+  // Array form: the flag and value are separate argv elements.
+  assert.deepEqual(redactSecrets(['ECS', 'CreateServers', '--adminPass', 'Secret123']), [
+    'ECS',
+    'CreateServers',
+    '--adminPass',
+    '<redacted>',
+  ]);
+});

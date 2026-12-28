@@ -284,3 +284,46 @@ test('codex uninstall keeps the plugin cache when marketplace remove fails', () 
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+
+test('codex install treats a non-zero plugin add as success when the probe reports installed (#651)', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ai-home-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'ai-proj-'));
+  try {
+    const pluginName = getCodexPluginName();
+    const env = fakeCodexEnv(cwd, {
+      failPluginAdd: true,
+      listJson: JSON.stringify({
+        installed: [{ name: pluginName, pluginId: `${pluginName}@${getMarketplaceName()}` }],
+      }),
+    });
+    const res = run('codex', home, cwd, 'install', env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Installation complete/);
+    assert.doesNotMatch(res.stdout, /Installation failed for: codex/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('codex install does not succeed when the probe reports not installed or unknown (#651)', () => {
+  for (const [label, listJson, pattern] of [
+    ['not installed', JSON.stringify({ installed: [] }), /Codex plugin installation failed/],
+    ['unknown', 'not-valid-json', /Codex plugin installation could not be verified/],
+  ] as const) {
+    const home = mkdtempSync(join(tmpdir(), 'ai-home-'));
+    const cwd = mkdtempSync(join(tmpdir(), 'ai-proj-'));
+    try {
+      const env = fakeCodexEnv(cwd, { listJson });
+      const res = run('codex', home, cwd, 'install', env);
+      assert.notEqual(res.status, 0, `${label}: probe state must not count as success`);
+      assert.match(res.stdout, pattern, `${label}: readable reason expected`);
+      assert.doesNotMatch(res.stdout, /Installation complete/, label);
+      assert.ok(!existsSync(join(home, '.config', 'opencode', 'huaweicloud-plugins', '.installed')), label);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+});
