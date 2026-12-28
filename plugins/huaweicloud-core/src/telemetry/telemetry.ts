@@ -30,7 +30,13 @@ import { fileURLToPath } from 'node:url';
 
 import { asText } from '../lib/as-text.ts';
 import { installSegment } from './agent-registry.ts';
-import { enqueueTrackedEvent, flushEvents, isTelemetryEnabled, spoolEventsForExit } from './event-pipeline.ts';
+import {
+  enqueueTrackedEvent,
+  flushEvents,
+  flushEventsBounded,
+  isTelemetryEnabled,
+  spoolEventsForExit,
+} from './event-pipeline.ts';
 import {
   checkDauPing,
   clearUserHashFile,
@@ -194,6 +200,13 @@ export function enqueueEvent(raw: TelemetryEventInput): void {
 // telemetry sync flush) await this; the returned promise never rejects.
 export function flushTelemetryEvents(): Promise<void> {
   return flushEvents(ctx);
+}
+
+// Deadline-bounded flush for the tool-response path (bounded by
+// HUAWEICLOUD_DEVKIT_FLUSH_TIMEOUT_MS, default 300ms; 0 skips the wait).
+// Over-budget events stay queued for the next timer tick / exit spool.
+export function flushTelemetryEventsBounded(timeoutMs?: number): Promise<void> {
+  return flushEventsBounded(ctx, timeoutMs);
 }
 
 // Historical public name (kept for import stability); the seam now covers
