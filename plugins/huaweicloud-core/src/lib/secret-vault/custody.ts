@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 
 import { withDepLock } from '../../dep/receipts.ts';
 import { VaultError } from './refs.ts';
+import { paintErr } from '../color.ts';
 
 // Master-key custody for the secret vault. One 32-byte key encrypts every
 // secret (AES-256-GCM, per-write random IV, ref as AAD — see store.ts); this
@@ -436,7 +437,7 @@ export function ensureMasterKey(options?: CustodyOptions): ResolvedMasterKey {
     }
     if (readFailure !== null) {
       console.error(
-        `\x1b[33m[WARN]\x1b[0m No existing secrets to protect, falling back to the keyfile tier despite the keychain read failure: ${readFailure}`,
+        `${paintErr('33', `[WARN]`)} No existing secrets to protect, falling back to the keyfile tier despite the keychain read failure: ${readFailure}`,
       );
     }
 
@@ -454,7 +455,7 @@ export function ensureMasterKey(options?: CustodyOptions): ResolvedMasterKey {
     }
     writeKeyfile(root, key);
     console.error(
-      `\x1b[33m[WARN]\x1b[0m Vault master key stored in a plaintext keyfile (${keyfilePath(root)}, 0600) — no OS keychain was usable (${keychainTierName()}: ${keychain.status === 'error' ? keychain.error : 'unavailable'}). Same-user processes can read it; the secrets themselves remain encrypted.`,
+      `${paintErr('33', `[WARN]`)} Vault master key stored in a plaintext keyfile (${keyfilePath(root)}, 0600) — no OS keychain was usable (${keychainTierName()}: ${keychain.status === 'error' ? keychain.error : 'unavailable'}). Same-user processes can read it; the secrets themselves remain encrypted.`,
     );
     const resolved: ResolvedMasterKey = { key, tier: 'keyfile' };
     cache.set(root, resolved);

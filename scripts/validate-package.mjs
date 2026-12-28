@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 // predicate the boot guard, doctor, and sync-skills --check use, so this
 // gate cannot accept a tree the server would reject (or vice versa).
 import { listSkillDirs } from '../plugins/huaweicloud-core/src/lib/skill-tree.ts';
+import { paintErr } from '../plugins/huaweicloud-core/src/lib/color.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'huaweicloud-core');
@@ -197,9 +198,9 @@ const readmes = readmePaths.map((p) => ({ path: p, text: readFileSync(p, 'utf8')
 
 readmes.forEach(({ path, text }) => {
   if (!/huaweicloud-devkit-mcp/.test(text)) {
-    console.warn(`\x1b[33m[README]\x1b[0m ${path}: missing standard MCP npx config`);
+    console.warn(`${paintErr('33', '[README]')} ${path}: missing standard MCP npx config`);
   }
   if (!/Sandbox|DevStation/i.test(text)) {
-    console.warn(`\x1b[33m[README]\x1b[0m ${path}: missing sandbox/DevStation feature`);
+    console.warn(`${paintErr('33', '[README]')} ${path}: missing sandbox/DevStation feature`);
   }
 });

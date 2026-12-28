@@ -20,6 +20,7 @@ import {
   removeIfExists,
   type DeployMode,
 } from '../install-payload.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the CodeArts Work MCP-configured candidate — the mcp settings
 // file's mcp.huaweicloud-devkit entry.
@@ -46,7 +47,7 @@ function registerCodeartsWorkMcp(): void {
   const read = readJsonRecord(configPath);
   if (read.status === 'invalid') {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m Could not parse ${configPath}. Skipping MCP config write; ensure "mcp.huaweicloud-devkit" points to ${mcpPath}.`,
+      `  ${paintOut('33', `[WARN]`)} Could not parse ${configPath}. Skipping MCP config write; ensure "mcp.huaweicloud-devkit" points to ${mcpPath}.`,
     );
     return;
   }
