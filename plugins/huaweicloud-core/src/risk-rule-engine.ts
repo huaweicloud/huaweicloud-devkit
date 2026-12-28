@@ -143,6 +143,34 @@ function normalizeText(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+// Deliberately JSON-shaped input that does not parse is an unreadable plan /
+// artifact, not a benign plain-text file: fail closed instead of letting the
+// regex catalog find nothing and report allow (#651).
+function malformedJsonReason(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
+  try {
+    JSON.parse(trimmed);
+    return undefined;
+  } catch {
+    try {
+      JSON.parse(normalizeRuleText(trimmed));
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+}
+
+function artifactContent(artifact: unknown): string | undefined {
+  if (typeof artifact === 'string') return artifact;
+  if (artifact && typeof artifact === 'object' && !Array.isArray(artifact)) {
+    const content = (artifact as { content?: unknown }).content;
+    if (typeof content === 'string') return content;
+  }
+  return undefined;
+}
+
 interface EvaluationContext {
   text: string;
   command?: string;
@@ -159,6 +187,7 @@ function evaluationContext(stage: string, input: unknown): EvaluationContext {
     return { text: command, command };
   }
   if (stage === 'artifact') {
+    if (typeof input === 'string') return { text: input, path: '', content: input };
     const path = asText(record.path || '');
     const content = normalizeText(record.content || '');
     return { text: `${path}\n${content}`, path, content };
@@ -299,6 +328,12 @@ export function evaluateArtifacts(artifacts: unknown, options: RiskRuleOptions =
   if (!Array.isArray(artifacts) || artifacts.length === 0) {
     return invalidRiskResult('artifact', 'artifacts must be a non-empty array.');
   }
+  for (const artifact of artifacts) {
+    const content = artifactContent(artifact);
+    if (content === undefined) continue;
+    const reason = malformedJsonReason(content);
+    if (reason) return invalidRiskResult('artifact', `artifact content is not valid JSON: ${reason}`);
+  }
   return evaluate('artifact', artifacts, options);
 }
 
@@ -306,6 +341,10 @@ export function evaluateDeployPlan(plan: unknown, options: RiskRuleOptions = {})
   const valid = isNonEmptyString(plan) || (plan != null && typeof plan === 'object' && isNonEmptyContainer(plan));
   if (!valid) {
     return invalidRiskResult('deploy_plan', 'plan must be a non-empty object, array, or string.');
+  }
+  if (typeof plan === 'string') {
+    const reason = malformedJsonReason(plan);
+    if (reason) return invalidRiskResult('deploy_plan', `deploy plan is not valid JSON: ${reason}`);
   }
   return evaluate('deploy_plan', { plan }, options);
 }

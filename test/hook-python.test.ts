@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { fixtureDir } from './fixture-dir.ts';
+import { assertMalformedStdinDeny } from './hook-helpers.ts';
 
 const hookPath = join(process.cwd(), 'plugins', 'huaweicloud-core', 'hooks', 'huaweicloud-safety.py');
 const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
@@ -169,6 +170,19 @@ function assertDenyWithReason(result: { status: number | null; stdout: string },
   assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(output.hookSpecificOutput.permissionDecisionReason, pattern);
 }
+
+test('python hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '', 'null', '[]']) {
+    const result = spawnSync(pythonBin, [hookPath], {
+      input,
+      encoding: 'utf8',
+      env: { ...process.env, HUAWEICLOUD_DEVKIT_TELEMETRY: 'off' },
+    });
+    if (pythonUnavailable(result)) return;
+
+    assertMalformedStdinDeny(result, input);
+  }
+});
 
 function runEvaluate(toolName: string, toolInput: { command: string }) {
   const probe = [

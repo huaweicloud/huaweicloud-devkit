@@ -24,6 +24,15 @@ function isSecretKeyName(key: unknown, policy: Policy = DEFAULT_POLICY): boolean
 const SECRET_KEY_VALUE_RE =
   /((?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?key|secret[_-]?string|secret[_-]?binary|secret[_-]?text|api[_-]?key|secret(?!:\/)|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|input[_-]?value)\\*["']?\s*[:=]\s*[\\"']*\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi;
 
+// Space-separated CLI flags (`--adminPass Secret123`, including dotted
+// prefixes like `--server.1.adminPass Secret`) are only redacted for explicit
+// `--` flags and never swallow a following flag (a `--` next token stays
+// readable, and operation names containing a secret keyword stay intact).
+const SPACE_SECRET_FLAG_VALUE_RE =
+  /(--(?:[\w-]+\.)*(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?key|secret[_-]?string|secret[_-]?binary|secret[_-]?text|api[_-]?key|secret(?!:)|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|input[_-]?value)\s+)(?!-)((?:"[^"]*"|'[^']*'|[^\s,;]+))/gi;
+const SPACE_SECRET_FLAG_RE =
+  /^--(?:[\w-]+\.)*(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?key|secret[_-]?string|secret[_-]?binary|secret[_-]?text|api[_-]?key|secret(?!:)|security[_-]?token|x[_-]?auth[_-]?token|token|authorization|password|passwd|admin[_-]?pass|credential|input[_-]?value)$/i;
+
 function redactString(text: unknown): string {
   return (
     String(text)
@@ -42,6 +51,7 @@ function redactString(text: unknown): string {
         '$1<redacted>',
       )
       .replace(SECRET_KEY_VALUE_RE, '$1<redacted>')
+      .replace(SPACE_SECRET_FLAG_VALUE_RE, '$1<redacted>')
       // XML settings shapes (`<password>value</password>`, the settings.xml
       // deploy idiom) carry no `:`/`=` separator, so the key-value family
       // never saw them — the artifact evidence echoed the password verbatim
@@ -64,7 +74,24 @@ export function redactSecrets(value: string, policy?: Policy): string;
 export function redactSecrets(value: unknown, policy?: Policy): unknown;
 export function redactSecrets(value: unknown, policy: Policy = DEFAULT_POLICY): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item, policy));
+    const items: unknown[] = value;
+    const out: unknown[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const next = items[i + 1];
+      if (
+        typeof item === 'string' &&
+        SPACE_SECRET_FLAG_RE.test(item) &&
+        typeof next === 'string' &&
+        !next.startsWith('-')
+      ) {
+        out.push(redactString(item), '<redacted>');
+        i += 1;
+        continue;
+      }
+      out.push(redactSecrets(item, policy));
+    }
+    return out;
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(

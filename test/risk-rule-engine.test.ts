@@ -955,3 +955,62 @@ test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed fla
   );
   assert.match(cascade.remediation, /delete_on_termination/);
 });
+
+test('evaluateCommandRisk warns on space-separated adminPass variants and redacts evidence (#651)', () => {
+  for (const [cmd, secret] of [
+    ['hcloud ECS CreateServers --adminPass MySecret123', 'MySecret123'],
+    ['hcloud ECS CreateServers --admin_pass UnderSecret123', 'UnderSecret123'],
+    ['hcloud ECS CreateServers --server.1.adminPass DottedSecret123', 'DottedSecret123'],
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.ok(
+      result.findings.some((f) => f.ruleId === 'hwc-command-secret-in-arg'),
+      `${cmd} should hit secret-in-arg`,
+    );
+    const serialized = JSON.stringify(result);
+    assert.match(serialized, /<redacted>/, `${cmd} must redact the value`);
+    assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo the plaintext secret`);
+  }
+  // A following flag is not a secret value; a placeholder is exempt.
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4').findings.length, 0);
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
+  // Operation names containing a secret keyword must not swallow the flag.
+  const op = evaluateCommandRisk('hcloud IAM KeystoneCreateUserToken --adminPass Secret123');
+  assert.equal(op.decision, 'warn');
+  assert.match(op.findings[0]!.evidence, /KeystoneCreateUserToken/);
+  assert.match(op.findings[0]!.evidence, /--adminPass <redacted>/);
+  assert.doesNotMatch(JSON.stringify(op), /Secret123/);
+});
+
+test('evaluateCommandRisk denies ShowServerPassword plaintext secret read (#651)', () => {
+  const result = evaluateCommandRisk('hcloud ECS ShowServerPassword --server_id=test-12345');
+  assert.equal(result.decision, 'deny');
+  assert.ok(
+    result.findings.some((f) => f.ruleId === 'hwc-command-secret-value-read'),
+    'ShowServerPassword must hit the secret-value-read rule',
+  );
+});
+
+test('evaluateArtifacts and evaluateDeployPlan fail closed on malformed JSON (#651)', () => {
+  for (const artifacts of [
+    ['{not-valid-json!!!'],
+    [{ path: 'main.json', content: '{not-valid-json!!!' }],
+    [{ path: 'nested.json', content: '[{{{{' }],
+  ]) {
+    const result = evaluateArtifacts(artifacts);
+    assert.equal(result.decision, 'deny', JSON.stringify(artifacts));
+    assert.equal(result.risk, 'invalid');
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+  for (const plan of ['{{{{', '{not-valid-json!!!']) {
+    const result = evaluateDeployPlan(plan);
+    assert.equal(result.decision, 'deny', plan);
+    assert.equal(result.risk, 'invalid');
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+  // Valid JSON-shaped inputs and plain text keep their normal evaluation.
+  assert.notEqual(evaluateArtifacts([{ path: 'a.json', content: '{"Statement":[]}' }]).risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('{"service":"ECS"}').risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('deploy a static site').risk, 'invalid');
+});
