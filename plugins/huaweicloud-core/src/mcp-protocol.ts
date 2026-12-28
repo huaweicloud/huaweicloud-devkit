@@ -21,7 +21,7 @@ import { PACK_OF } from './packs/registry.ts';
 import { resolveEnabledPacks } from './packs/enable.ts';
 import { getToolSchema, assertConstructedSchemas } from './tool-schemas.ts';
 import { peekCachedUpdateInfo, applyUpdateHint, readInstalledVersion } from './update-check.ts';
-import { initTelemetry } from './telemetry/telemetry.ts';
+import { flushTelemetryEventsBounded, initTelemetry } from './telemetry/telemetry.ts';
 import { detectAgent } from './telemetry/agent-detect.ts';
 import { asRecord } from './lib/as-record.ts';
 import { approvalModeFromEnv } from './lib/approval-mode.ts';
@@ -424,6 +424,15 @@ export function createDevkitMcpServer({
           };
           const result = await callTool(tool.name, args, callOpts);
           const decorated = _decorateResult(sessionId, tool.name, result);
+          // #658: hosts that spawn one MCP server per tool call kill it about a
+          // second after the response. Flush queued telemetry within a bounded
+          // budget before returning; over-budget events stay queued for the
+          // timer/exit-spool fallback. Telemetry must never fail the response.
+          try {
+            await flushTelemetryEventsBounded();
+          } catch {
+            // best-effort: never surface a telemetry failure to the caller
+          }
           return {
             content: [
               {

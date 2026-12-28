@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -28,6 +28,23 @@ test('codex-desktop install creates skills, MCP server, and safety policy', () =
     const pd = join(home, 'plugins', 'huaweicloud-devkit');
     assertServerPayload(pd);
     assert.equal(pluginVersion(pd), pkg.version);
+    // EXP-D5-2-1 discovery surface: the installed plugin dir carries the
+    // Codex bundle manifest + .mcp.json, and the marketplace entry resolves
+    // to a real plugin dir with a registered huaweicloud-devkit server.
+    const installedManifest = JSON.parse(readFileSync(join(pd, '.codex-plugin', 'plugin.json'), 'utf8')) as {
+      mcpServers?: string;
+    };
+    assert.equal(installedManifest.mcpServers, './.mcp.json');
+    const installedMcp = JSON.parse(readFileSync(join(pd, '.mcp.json'), 'utf8')) as {
+      mcpServers?: Record<string, { args?: string[] }>;
+    };
+    assert.ok(installedMcp.mcpServers?.['huaweicloud-devkit'], 'Installed .mcp.json registers huaweicloud-devkit');
+    const mp = JSON.parse(readFileSync(join(home, '.agents', 'plugins', 'marketplace.json'), 'utf8')) as {
+      plugins: Array<{ name: string; source: { path: string } }>;
+    };
+    const entry = mp.plugins.find((p) => p.name === 'huaweicloud-devkit');
+    assert.ok(entry, 'Marketplace registers huaweicloud-devkit');
+    assert.ok(existsSync(resolve(home, entry!.source.path)), 'Marketplace source path resolves');
     // The status section this target lacked for months: both surfaces it
     // owns (plugin dir payload + marketplace registration) must report in.
     const status = run('codex-desktop', home, cwd, 'status');
@@ -282,5 +299,47 @@ test('codex uninstall keeps the plugin cache when marketplace remove fails', () 
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('codex install treats a non-zero plugin add as success when the probe reports installed (#651)', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ai-home-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'ai-proj-'));
+  try {
+    const pluginName = getCodexPluginName();
+    const env = fakeCodexEnv(cwd, {
+      failPluginAdd: true,
+      listJson: JSON.stringify({
+        installed: [{ name: pluginName, pluginId: `${pluginName}@${getMarketplaceName()}` }],
+      }),
+    });
+    const res = run('codex', home, cwd, 'install', env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Installation complete/);
+    assert.doesNotMatch(res.stdout, /Installation failed for: codex/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('codex install does not succeed when the probe reports not installed or unknown (#651)', () => {
+  for (const [label, listJson, pattern] of [
+    ['not installed', JSON.stringify({ installed: [] }), /Codex plugin installation failed/],
+    ['unknown', 'not-valid-json', /Codex plugin installation could not be verified/],
+  ] as const) {
+    const home = mkdtempSync(join(tmpdir(), 'ai-home-'));
+    const cwd = mkdtempSync(join(tmpdir(), 'ai-proj-'));
+    try {
+      const env = fakeCodexEnv(cwd, { listJson });
+      const res = run('codex', home, cwd, 'install', env);
+      assert.notEqual(res.status, 0, `${label}: probe state must not count as success`);
+      assert.match(res.stdout, pattern, `${label}: readable reason expected`);
+      assert.doesNotMatch(res.stdout, /Installation complete/, label);
+      assert.ok(!existsSync(join(home, '.config', 'opencode', 'huaweicloud-plugins', '.installed')), label);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
+    }
   }
 });

@@ -898,3 +898,119 @@ test('wildcard IAM actions are caught in Terraform, plural, and no-Effect shapes
     ),
   );
 });
+
+test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed flags without duplicate warnings (#1276)', () => {
+  const ruleIds = (command: string) => evaluateCommandRisk(command).findings.map((finding) => finding.ruleId);
+
+  const omitted = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1');
+  assert.ok(omitted.includes('hwc-ecs-delete-verify-attachments'), 'omitted flags warn to verify attachments');
+  assert.ok(!omitted.includes('hwc-destructive-delete-cascade'), 'cascade must not fire without explicit true');
+
+  const volumeFalse = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_volume=false');
+  assert.ok(
+    volumeFalse.includes('hwc-ecs-delete-verify-attachments'),
+    'delete_volume=false still needs policy verification',
+  );
+  assert.ok(!volumeFalse.includes('hwc-destructive-delete-cascade'));
+
+  const bothTrue = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=true --delete_volume=true');
+  assert.ok(bothTrue.includes('hwc-destructive-delete-cascade'), 'both-true is covered by cascade');
+  assert.ok(
+    !bothTrue.includes('hwc-ecs-delete-verify-attachments'),
+    'verify rule must exclude explicit delete_publicip/delete_volume true to avoid duplicating cascade',
+  );
+
+  const mixed = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=true --delete_volume=false');
+  assert.ok(mixed.includes('hwc-destructive-delete-cascade'), 'mixed explicit true is covered by cascade');
+  assert.ok(!mixed.includes('hwc-ecs-delete-verify-attachments'), 'mixed explicit true must not duplicate cascade');
+
+  const allFalse = ruleIds('hcloud ECS DeleteServers --servers.1.id=i-1 --delete_publicip=false --delete_volume=false');
+  assert.ok(
+    allFalse.includes('hwc-ecs-delete-verify-attachments'),
+    'all-false still needs attachment verification (EIP kept, policy-true data disk still deleted)',
+  );
+  assert.ok(!allFalse.includes('hwc-destructive-delete-cascade'));
+
+  const catalog = loadRiskRules();
+  const verifyRule = catalog.rules.find((rule) => rule.id === 'hwc-ecs-delete-verify-attachments');
+  assert.ok(verifyRule, 'hwc-ecs-delete-verify-attachments must exist');
+  assert.equal(verifyRule.severity, 'warn');
+  assert.match(verifyRule.match.all?.[0]?.regex ?? '', /DeleteServers/);
+  // The message is the model-visible safety hint: it must separate the three
+  // layers instead of claiming every false flag follows the policy.
+  assert.match(verifyRule.message, /--delete_publicip=false unbinds and keeps the EIP/);
+  assert.match(verifyRule.message, /--delete_volume=false cannot keep a data disk whose delete_on_termination is true/);
+  assert.match(verifyRule.message, /omitted flags follow the resource's delete_on_termination/);
+  assert.ok(
+    Array.isArray(verifyRule.match.none) && verifyRule.match.none.length > 0,
+    'verify rule needs none exclusion',
+  );
+
+  const cascade = catalog.rules.find((rule) => rule.id === 'hwc-destructive-delete-cascade');
+  assert.ok(cascade, 'hwc-destructive-delete-cascade must exist');
+  assert.doesNotMatch(
+    cascade.remediation,
+    /set delete_publicip\/delete_volume to false to keep them/i,
+    'cascade remediation must not claim false flags keep the resources',
+  );
+  assert.match(cascade.remediation, /delete_on_termination/);
+});
+
+test('evaluateCommandRisk warns on space-separated adminPass variants and redacts evidence (#651)', () => {
+  for (const [cmd, secret] of [
+    ['hcloud ECS CreateServers --adminPass MySecret123', 'MySecret123'],
+    ['hcloud ECS CreateServers --admin_pass UnderSecret123', 'UnderSecret123'],
+    ['hcloud ECS CreateServers --server.1.adminPass DottedSecret123', 'DottedSecret123'],
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.ok(
+      result.findings.some((f) => f.ruleId === 'hwc-command-secret-in-arg'),
+      `${cmd} should hit secret-in-arg`,
+    );
+    const serialized = JSON.stringify(result);
+    assert.match(serialized, /<redacted>/, `${cmd} must redact the value`);
+    assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo the plaintext secret`);
+  }
+  // A following flag is not a secret value; a placeholder is exempt.
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4').findings.length, 0);
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
+  // Operation names containing a secret keyword must not swallow the flag.
+  const op = evaluateCommandRisk('hcloud IAM KeystoneCreateUserToken --adminPass Secret123');
+  assert.equal(op.decision, 'warn');
+  assert.match(op.findings[0]!.evidence, /KeystoneCreateUserToken/);
+  assert.match(op.findings[0]!.evidence, /--adminPass <redacted>/);
+  assert.doesNotMatch(JSON.stringify(op), /Secret123/);
+});
+
+test('evaluateCommandRisk denies ShowServerPassword plaintext secret read (#651)', () => {
+  const result = evaluateCommandRisk('hcloud ECS ShowServerPassword --server_id=test-12345');
+  assert.equal(result.decision, 'deny');
+  assert.ok(
+    result.findings.some((f) => f.ruleId === 'hwc-command-secret-value-read'),
+    'ShowServerPassword must hit the secret-value-read rule',
+  );
+});
+
+test('evaluateArtifacts and evaluateDeployPlan fail closed on malformed JSON (#651)', () => {
+  for (const artifacts of [
+    ['{not-valid-json!!!'],
+    [{ path: 'main.json', content: '{not-valid-json!!!' }],
+    [{ path: 'nested.json', content: '[{{{{' }],
+  ]) {
+    const result = evaluateArtifacts(artifacts);
+    assert.equal(result.decision, 'deny', JSON.stringify(artifacts));
+    assert.equal(result.risk, 'invalid');
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+  for (const plan of ['{{{{', '{not-valid-json!!!']) {
+    const result = evaluateDeployPlan(plan);
+    assert.equal(result.decision, 'deny', plan);
+    assert.equal(result.risk, 'invalid');
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+  // Valid JSON-shaped inputs and plain text keep their normal evaluation.
+  assert.notEqual(evaluateArtifacts([{ path: 'a.json', content: '{"Statement":[]}' }]).risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('{"service":"ECS"}').risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('deploy a static site').risk, 'invalid');
+});

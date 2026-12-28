@@ -105,3 +105,11 @@ test('credential-file reads stay denied through quoted path spellings', () => {
   assert.equal(classifyTextCommand("cat ~/.config/huawei'cloud/secrets'/.master-key").decision, 'deny');
   assert.equal(classifyTextCommand('strings ~/.config/huawei"cloud"/secrets/x.json').decision, 'deny');
 });
+
+test('ShowServerPassword is a blocked secret operation and denies plaintext reads (#651)', () => {
+  const policy = loadPolicy();
+  assert.ok(policy.blockedSecretOperations.includes('ShowServerPassword'));
+  const result = classifyTextCommand('hcloud ECS ShowServerPassword --server_id=test-12345');
+  assert.equal(result.decision, 'deny');
+  assert.equal(result.risk, 'secret');
+});

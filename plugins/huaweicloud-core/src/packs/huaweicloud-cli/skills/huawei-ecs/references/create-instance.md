@@ -249,10 +249,19 @@ curl http://<eip-address>
 # Expected: HTTP 200 (if port 80 open and web server installed)
 ```
 
-## 9. Delete instance (with cleanup)
+## 9. Delete instance (per-resource decision)
 
-hcloud ECS DeleteServers --servers.1.id=<instance-id> --delete_publicip=true --delete_volume=true
-Warning: --delete_publicip and --delete_volume default to false. Set to true to avoid orphaned charges.
+```bash
+hcloud ECS DeleteServers --servers.1.id=<instance-id>
+```
+
+Flags are decided per resource, not appended by reflex — full semantics, pre-approval listing, and post-delete verification: `references/delete-instance.md`.
+
+- Omitting `--delete_publicip` / `--delete_volume` follows each resource's `delete_on_termination` binding/mount policy.
+- `--delete_publicip=false` unbinds and keeps the EIP; explicit `true` deletes it.
+- `--delete_volume=false` does **not** keep a data disk whose `delete_on_termination=true`; detach it first if it must survive.
+- The system disk is released with the instance by default; `delete_volume` does not control it.
+- Before approval, list EIP, system disk, and each data disk by resource ID with policy and expected fate; after deletion, verify each by ID (only explicit 404 = deleted; query failure / unfiltered paginated list = unverified).
 
 ## Constraints
 

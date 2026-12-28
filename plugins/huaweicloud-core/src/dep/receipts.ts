@@ -15,6 +15,7 @@ import { Worker } from 'node:worker_threads';
 
 import { DEPENDENCIES, type DependencyId } from '../lib/dependency-model.ts';
 import type { ResolvedDependency } from '../lib/dep-resolve.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Install receipts: the uninstall half's ground truth for "this devkit placed
 // that binary". A receipt exists only for a binary this devkit installed and
@@ -113,7 +114,7 @@ export function removeReceipt(id: DependencyId, dir: string = receiptDir()): voi
   }, dir);
 }
 
-const RECEIPTS_WARN = '  \x1b[33m[WARN]\x1b[0m';
+const RECEIPTS_WARN = `  ${paintOut('33', `[WARN]`)}`;
 
 // Receipt writes are best-effort bookkeeping after a verifiably successful
 // install: a failed write must not fail the install (the binary is real, the

@@ -13,12 +13,17 @@ test('Codex plugin manifest and marketplace are installable', () => {
   // a native skills surface (same field-absence discipline as hooks).
   assert.ok(!Object.hasOwn(manifest, 'skills'), 'Codex manifest declares no native skills surface');
   assert.equal(manifest.mcpServers, './.mcp.json');
+  assert.ok(existsSync(join(pluginRoot, manifest.mcpServers!)), 'Codex manifest mcpServers target exists');
   assert.ok(!Object.hasOwn(manifest, 'hooks'), 'Codex manifest keeps hooks out');
 
   const marketplace = readJson(join(root, '.agents', 'plugins', 'marketplace.json')) as Marketplace;
   assert.equal(marketplace.name, 'huaweicloud-devkit');
   assert.equal(marketplace.plugins[0].name, 'huaweicloud-devkit');
   assert.equal(marketplace.plugins[0].source.path, './plugins/huaweicloud-core');
+  assert.ok(
+    existsSync(join(root, marketplace.plugins[0].source.path)),
+    'Marketplace source path resolves to an existing plugin dir',
+  );
 });
 
 test('OpenClaw plugin manifest matches other agent manifests', () => {
@@ -98,7 +103,15 @@ test('all plugin manifests are valid JSON', () => {
 
 test('.mcp.json is valid and references existing server script', () => {
   const mcpConfig = readJson(join(pluginRoot, '.mcp.json')) as McpConfig;
-  assert.ok(mcpConfig.mcpServers || mcpConfig.mcp);
+  assert.ok(mcpConfig.mcpServers, 'Expected mcpServers map');
+  const server = mcpConfig.mcpServers!['huaweicloud-devkit'];
+  assert.ok(server, 'Expected huaweicloud-devkit MCP registration');
+  assert.ok(server.args && server.args.length > 0, 'Expected server launch args');
+  assert.ok(
+    server.args!.includes('./dist/mcp-server.js'),
+    'Expected server launch args to reference ./dist/mcp-server.js',
+  );
+  assert.ok(existsSync(join(pluginRoot, './dist/mcp-server.js')), 'Server script exists');
 });
 
 test('official Huawei Cloud Icons library is integrated', () => {

@@ -21,6 +21,7 @@ import { saveAgentDelta, takeAgentDelta } from './mcp-config-backup.ts';
 import { applyPacksToEntry } from './packs-policy.ts';
 import { copyDir, deployWord, PLUGIN_ROOT, type DeployMode } from './install-payload.ts';
 import { codexApprovalEnv, codexApprovalToolsBlock, CODEX_APPROVAL_MODE_ENV } from './agents/codex-config.ts';
+import { paintOut } from './lib/color.ts';
 
 // openclaw and codex-desktop both ship a .mcp.json plus the .codex-plugin
 // manifest into their plugin dir — the codex-discoverable plugin-dir shape;
@@ -76,11 +77,11 @@ export function printMcpConfigStatus(configPath: string, mapKey: 'mcpServers' | 
   const read = readJsonRecord(configPath);
   if (read.status === 'absent') return;
   if (read.status === 'invalid') {
-    console.log(`  MCP config: \x1b[31mInvalid\x1b[0m`);
+    console.log(`  MCP config: ${paintOut('31', `Invalid`)}`);
     return;
   }
   console.log(
-    `  MCP config: ${asRecord(read.value[mapKey])['huaweicloud-devkit'] ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`,
+    `  MCP config: ${asRecord(read.value[mapKey])['huaweicloud-devkit'] ? paintOut('32', `Configured`) : paintOut('31', `Not configured`)}`,
   );
 }
 
@@ -101,7 +102,7 @@ export function ensureMcpServersConfig(options: {
   const read = readJsonRecord(configPath);
   if (read.status === 'invalid') {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m Could not parse ${configPath}. Skipping MCP config write; ensure "mcpServers.huaweicloud-devkit" points to ${mcpPath}.`,
+      `  ${paintOut('33', `[WARN]`)} Could not parse ${configPath}. Skipping MCP config write; ensure "mcpServers.huaweicloud-devkit" points to ${mcpPath}.`,
     );
     return false;
   }
