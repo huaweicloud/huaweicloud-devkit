@@ -6,6 +6,14 @@ import { stripShellQuotes } from './shell-text.ts';
 // policy.json are intentionally not surfaced through the type.
 export interface Policy {
   secretKeyNamePatterns: string[];
+  // Category subsets of the key vocabulary: exact names avoid embedded
+  // substring matching (a standalone token key never matches tokenizer),
+  // blob keys redact to end-of-line, xml tags carry tag-shaped values, and
+  // boundary names require a word boundary in string key=value matching.
+  exactSecretKeyNamePatterns: string[];
+  blobSecretKeyNamePatterns: string[];
+  xmlSecretTagPatterns: string[];
+  boundarySecretKeyNamePatterns: string[];
   credentialFilePatterns: string[];
   protectedPayloadPathMarkers: string[];
   blockedConfigureSubcommands: string[];
@@ -73,6 +81,10 @@ export function loadPolicy(path: string): Policy {
   }
   return {
     secretKeyNamePatterns: toStringArray(raw.secretKeyNamePatterns, 'secretKeyNamePatterns'),
+    exactSecretKeyNamePatterns: toStringArray(raw.exactSecretKeyNamePatterns, 'exactSecretKeyNamePatterns'),
+    blobSecretKeyNamePatterns: toStringArray(raw.blobSecretKeyNamePatterns, 'blobSecretKeyNamePatterns'),
+    xmlSecretTagPatterns: toStringArray(raw.xmlSecretTagPatterns, 'xmlSecretTagPatterns'),
+    boundarySecretKeyNamePatterns: toStringArray(raw.boundarySecretKeyNamePatterns, 'boundarySecretKeyNamePatterns'),
     credentialFilePatterns: toStringArray(raw.credentialFilePatterns, 'credentialFilePatterns'),
     protectedPayloadPathMarkers,
     blockedConfigureSubcommands: toStringArray(raw.blockedConfigureSubcommands, 'blockedConfigureSubcommands'),

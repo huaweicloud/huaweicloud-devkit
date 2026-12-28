@@ -2837,11 +2837,16 @@ def is_hook_skip_call(tool_name, tool_input):
     return all(tool_input.get(key) is None for key in HOOK_SKIP_COMMAND_KEYS)
 
 
+INVALID_PAYLOAD_REASON = "the hook payload is not valid JSON; commands are denied fail-closed."
+
+
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
-        allow()
+        deny(INVALID_PAYLOAD_REASON)
+    if not isinstance(data, dict):
+        deny(INVALID_PAYLOAD_REASON)
 
     tool_name = data.get("tool_name", "")
     tool_input = data.get("tool_input", {})

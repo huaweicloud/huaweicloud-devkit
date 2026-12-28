@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { assertMalformedStdinDeny } from './hook-helpers.ts';
+
 const hookPath = join(process.cwd(), 'plugins', 'huaweicloud-core', 'hooks', 'huaweicloud-safety.mjs');
 
 interface HookPayload {
@@ -1006,5 +1008,12 @@ test('node hook keeps the credential-file hard deny for attributable roster call
     const output = JSON.parse(denied.stdout);
     assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
     assert.match(output.hookSpecificOutput.permissionDecisionReason, /credential|profile/i);
+  }
+});
+
+test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '']) {
+    const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+    assertMalformedStdinDeny(result, input);
   }
 });

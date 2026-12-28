@@ -1,29 +1,26 @@
-# Issue #673 — 方案设计（v2 剩余子项 2/4/5/6）
+# Issue #673 — 方案设计（v2 剩余缺口收敛 + 返修）
 
-## 基线复核
+## 基线与范围收敛
 
-- 基线：dev@7c3e76d0ee75。
-- 项 2（P0）：`risk-rule-engine.ts` 的 `conditionMatches` 只匹配原文与 `normalizeRuleText`（转义引号折叠），无 shell 展开阴影；`$'\x63'loud`、引号拆分、`$(echo …)`/反引号、`${…}` 与 `${IFS}` 等混淆写法可绕开文本规则。
-- 项 4（P1）：`hwc-command-secret-in-arg` 仅覆盖 `=`/`:` 分隔；`redactEvidenceText` 也仅脱敏 `=`/`:` 分隔，空格分隔的 `--adminPass Secret` / `--server.1.adminPass Secret` 无告警且证据回显明文。
-- 项 5（P1）：`evaluateArtifacts` / `evaluateDeployPlan` 仅做类型/空值守卫，畸形 JSON 文本（`{not-valid-json!!!`）与畸形嵌套 `plan`（`{{{{`）回到普通规则评估，可能 `allow`。
-- 项 6（P1）：仓库侧 `TOOL_DEFINITIONS` 与 `TOOL_SCHEMAS` 均为 67 条；宿主/框架侧 `tools/list` 计数受 `DEVKIT_PACKS` 门控，需外部宿主复测。
+- 合并最新 dev@b5b4209a 进 `feat/issue-673`，保留 dev 已合入的 #1303（adminPass 空格/点分告警脱敏、`ShowServerPassword` 拦截、畸形 JSON fail-closed、Python/Node hook）与 #791（policy 派生脱敏、JSON 对象路径）等改动。
+- 冲突解决：`src/safety/redact.ts` 取 dev 实现；`safety/rules/cloud-risk-rules.json` 保持 dev 现状；`risk-rule-engine.ts` 的畸形 JSON 分支采用 dev 的 `malformedJsonReason`/`artifactContent` 实现并删除重复 helper；`test/risk-rule-engine.test.ts` 保留 dev 的 #651 用例与 #673 项 2 用例，移除与 dev 重复的项 4/5/6 用例。
+- 最终 PR 对 dev 仅保留项 2 规则引擎改动、对应测试与 `docs/issue-673/*`。
 
-## 设计
+## 项 2 设计（`plugins/huaweicloud-core/src/risk-rule-engine.ts`）
 
-1. `risk-rule-engine.ts`
-   - 引入 `src/safety/shell-text.ts` 的 `decodeAnsiCSpans` / `stripShellQuotes`，在 command 阶段为规则匹配生成候选阴影：去行续接、ANSI-C 解码、去 shell 引号、简单 `$(echo/printf …)` 与反引号内容还原、`${VAR:-default}` 取默认值、`${VAR}`/`$VAR` 去除、`${IFS}` 展开为空白；证据与展示继续使用原文。
-   - 候选阴影按 context 字段缓存，避免多规则重复计算；`raw` 优先匹配，不改 hook 签名。
-   - `evaluateArtifacts` 对看起来是 JSON 文档（`{`/`[` 开头）但 `JSON.parse` 失败的 `content` 返回 `invalidRiskResult`（`deny` + `risk=invalid`）。
-   - `evaluateDeployPlan` 对畸形 JSON 文本及对象/数组内部嵌套的畸形 JSON 字符串返回 `invalidRiskResult`。
-   - JSON 合法性校验尝试原文与 `normalizeRuleText` 规范化后的原文，保留既有转义引号 JSON 用例语义。
-2. `safety/rules/cloud-risk-rules.json`
-   - `hwc-command-secret-in-arg` 第二条件分隔符改为 `(?:\s*[=:]\s*|\s+(?!-))`，覆盖空格分隔与点分前缀，并保留 `[^\s<]` 的占位符豁免与 `(?!-)` 的下一参数豁免。
-3. `src/safety/redact.ts`
-   - 证据脱敏新增空格分隔参数分支（仅 `--` 前缀、允许点分前缀、值不以 `-` 开头），与 `#1268`（当前未合入 dev）语义对齐。
-4. `test/risk-rule-engine.test.ts`
-   - 补项 2 混淆/明文对照用例、项 4 warn+`<redacted>`+占位符用例、项 5 畸形 JSON/嵌套 plan 用例与项 6 仓库侧定义/模式计数一致性用例。
+1. `ruleTextCandidates` / `conditionMatches`：command 阶段按 context 缓存候选阴影（原文优先，证据仍用原文）。
+   - 候选链：去行续接 → `decodeAnsiCSpans` → 去 shell 引号 → 命令替换展开（保留替换体文本）+ 空输出副本人（`keepUnknownBodies=false`）→ 规范化。
+2. `evaluateCommandSubstitution` / `expandCommandSubstitutions` / `collapseShellExpansions`：
+   - `$(…)` 与反引号内的 echo/printf 按引号感知切词并重建输出；支持多命令分隔符（`;`/`&&`/`||`/`|`/换行，括号深度内不拆分）、ANSI-C 空白转义、子壳 `( … )` 解包。
+   - 未知/非 echo/printf 命令（`true`、`:`、重定向-only、子壳等）在空输出副本中产出空串，不把命令名注入词流；保留替换体文本的候选并存，维持 `$(env) | grep HW_ACCESS_KEY` 类检出。
+3. `printfOutput`：按 bash printf 语义解析完整转换说明 `%[flags][width][.precision][sb]`（flags 含 `-+ #0'`、width/precision 支持数字与 `*`），应用精度截断与宽度填充（`-`/负宽度左对齐）；单占位符格式串循环复用直至参数耗尽，`%%` 输出 `%` 且不消耗参数。
+
+## 项 4/5/6 一致性
+
+- 项 4/5 由 dev 已合入实现与 #651 测试覆盖，本 PR 不重复实现、不回退。
+- 项 6 仓库侧 `TOOL_DEFINITIONS` / `TOOL_SCHEMAS` 静态计数一致（67 对 67）；宿主/框架侧 `tools/list` 计数依赖实际运行环境，无法在仓库内验证，标 `unverified`。
 
 ## 测试 seam
 
 - 公开接口：`evaluateCommandRisk` / `evaluateArtifacts` / `evaluateDeployPlan`；不新增内部导出。
-- 验收命令：`node --test test/risk-rule-engine.test.ts`、`npm run typecheck`、`npm run lint`、`npm run validate`。
+- 验收命令：`node --test test/risk-rule-engine.test.ts`、钩子与安全测试、`npm run typecheck`、`npm run lint:js`、`npm run lint:dup`、`npm run build`、`npm run validate`、prettier check。

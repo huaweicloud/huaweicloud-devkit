@@ -7,8 +7,6 @@ import {
   evaluateDeployPlan,
   loadRiskRules,
 } from '../plugins/huaweicloud-core/src/risk-rule-engine.ts';
-import { TOOL_DEFINITIONS } from '../plugins/huaweicloud-core/src/tool-definitions.ts';
-import { TOOL_SCHEMAS } from '../plugins/huaweicloud-core/src/tool-schemas.ts';
 
 test('loadRiskRules loads the public catalog', () => {
   const catalog = loadRiskRules();
@@ -990,13 +988,23 @@ test('evaluateCommandRisk shell expansion shadows keep deny parity (#673 item 2)
   assert.equal(evaluateCommandRisk('hcloud ECS NovaListServers --limit=1').decision, 'allow');
 });
 
-test('evaluateCommandRisk expands multi-word command substitutions like the plain command (#673 item 2)', () => {
+function assertDeleteServerEquivalents(commands: readonly string[]): void {
   const plain = 'hcloud ECS DeleteServer --id x';
   const plainResult = evaluateCommandRisk(plain);
   assert.equal(plainResult.decision, 'warn');
   assert.ok(plainResult.findings.some((finding) => finding.ruleId === 'hwc-destructive-delete-operation'));
+  for (const cmd of commands) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, plainResult.decision, cmd);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-destructive-delete-operation'),
+      `${cmd} must hit hwc-destructive-delete-operation like the plain command`,
+    );
+  }
+}
 
-  const equivalent = [
+test('evaluateCommandRisk expands multi-word command substitutions like the plain command (#673 item 2)', () => {
+  assertDeleteServerEquivalents([
     "hcloud $(echo $'E\\x43S DeleteServer') --id x",
     'hcloud $(echo ECS DeleteServer) --id x',
     "hcloud $(echo 'ECS DeleteServer') --id x",
@@ -1016,74 +1024,150 @@ test('evaluateCommandRisk expands multi-word command substitutions like the plai
     "hcloud $(echo $'ECS\\nDeleteServer') --id x",
     "hcloud $(echo $'ECS\\tDeleteServer') --id x",
     "hcloud `echo $'ECS\\nDeleteServer'` --id x",
-  ];
-  for (const cmd of equivalent) {
-    const result = evaluateCommandRisk(cmd);
-    assert.equal(result.decision, plainResult.decision, cmd);
-    assert.ok(
-      result.findings.some((finding) => finding.ruleId === 'hwc-destructive-delete-operation'),
-      `${cmd} must hit hwc-destructive-delete-operation like the plain command`,
-    );
-  }
+  ]);
 });
 
-// ===== #673 item 4: space/dotted adminPass in command stage =====
-
-test('evaluateCommandRisk warns on space-separated and dotted adminPass with redacted evidence (#673 item 4)', () => {
-  for (const cmd of [
-    'hcloud ECS CreateServers --adminPass MySecret123',
-    'hcloud ECS CreateServers --server.1.adminPass MySecret123',
+test('evaluateCommandRisk warns on space-separated adminPass variants and redacts evidence (#651)', () => {
+  for (const [cmd, secret] of [
+    ['hcloud ECS CreateServers --adminPass MySecret123', 'MySecret123'],
+    ['hcloud ECS CreateServers --admin_pass UnderSecret123', 'UnderSecret123'],
+    ['hcloud ECS CreateServers --server.1.adminPass DottedSecret123', 'DottedSecret123'],
   ]) {
     const result = evaluateCommandRisk(cmd);
-    assert.equal(result.decision, 'warn', cmd);
-    const finding = result.findings.find((f) => f.ruleId === 'hwc-command-secret-in-arg');
-    assert.ok(finding, `${cmd} must carry hwc-command-secret-in-arg`);
-    assert.match(finding.evidence, /<redacted>/);
-    assert.doesNotMatch(JSON.stringify(result), /MySecret123/);
+    assert.equal(result.decision, 'warn', `${cmd} should warn`);
+    assert.ok(
+      result.findings.some((f) => f.ruleId === 'hwc-command-secret-in-arg'),
+      `${cmd} should hit secret-in-arg`,
+    );
+    const serialized = JSON.stringify(result);
+    assert.match(serialized, /<redacted>/, `${cmd} must redact the value`);
+    assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo the plaintext secret`);
   }
-  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
-  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --server.1.adminPass <password>').findings.length, 0);
+  // A following flag is not a secret value; a placeholder is exempt.
   assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4').findings.length, 0);
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
+  // Operation names containing a secret keyword must not swallow the flag.
+  const op = evaluateCommandRisk('hcloud IAM KeystoneCreateUserToken --adminPass Secret123');
+  assert.equal(op.decision, 'warn');
+  assert.match(op.findings[0]!.evidence, /KeystoneCreateUserToken/);
+  assert.match(op.findings[0]!.evidence, /--adminPass <redacted>/);
+  assert.doesNotMatch(JSON.stringify(op), /Secret123/);
 });
 
-// ===== #673 item 5: malformed JSON artifact / nested deploy plan =====
+test('evaluateCommandRisk denies ShowServerPassword plaintext secret read (#651)', () => {
+  const result = evaluateCommandRisk('hcloud ECS ShowServerPassword --server_id=test-12345');
+  assert.equal(result.decision, 'deny');
+  assert.ok(
+    result.findings.some((f) => f.ruleId === 'hwc-command-secret-value-read'),
+    'ShowServerPassword must hit the secret-value-read rule',
+  );
+});
 
-test('malformed JSON artifacts and nested deploy plans fail closed with risk=invalid (#673 item 5)', () => {
-  const artifact = evaluateArtifacts([{ path: 'bad.json', content: '{not-valid-json!!!' }]);
-  assert.equal(artifact.decision, 'deny');
-  assert.equal(artifact.risk, 'invalid');
-  assert.equal(artifact.findings[0]?.ruleId, 'invalid-input');
-  assert.match(artifact.findings[0]?.message ?? '', /malformed JSON/);
-
-  const malformedPlans: unknown[] = ['{{{{', { plan: '{{{{' }, { nested: { content: '{{{{' } }];
-  for (const plan of malformedPlans) {
-    const result = evaluateDeployPlan(plan);
-    assert.equal(result.decision, 'deny', JSON.stringify(plan));
-    assert.equal(result.risk, 'invalid', JSON.stringify(plan));
+test('evaluateArtifacts and evaluateDeployPlan fail closed on malformed JSON (#651)', () => {
+  for (const artifacts of [
+    ['{not-valid-json!!!'],
+    [{ path: 'main.json', content: '{not-valid-json!!!' }],
+    [{ path: 'nested.json', content: '[{{{{' }],
+  ]) {
+    const result = evaluateArtifacts(artifacts);
+    assert.equal(result.decision, 'deny', JSON.stringify(artifacts));
+    assert.equal(result.risk, 'invalid');
     assert.equal(result.findings[0]?.ruleId, 'invalid-input');
   }
-
-  // Valid JSON stays evaluable and escalated JSON-quote shapes do not regress.
-  assert.notEqual(evaluateArtifacts([{ path: 'ok.json', content: '{"a":1}' }]).risk, 'invalid');
-  assert.equal(
-    evaluateArtifacts([
-      { path: 'escaped.json', content: '{\\"Statement\\":[{\\"Effect\\":\\"Allow\\",\\"Action\\":[\\"*\\"]}]}' },
-    ]).decision,
-    'deny',
-  );
-  assert.notEqual(evaluateDeployPlan({ app: 'x' }).risk, 'invalid');
+  for (const plan of ['{{{{', '{not-valid-json!!!']) {
+    const result = evaluateDeployPlan(plan);
+    assert.equal(result.decision, 'deny', plan);
+    assert.equal(result.risk, 'invalid');
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+  // Valid JSON-shaped inputs and plain text keep their normal evaluation.
+  assert.notEqual(evaluateArtifacts([{ path: 'a.json', content: '{"Statement":[]}' }]).risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('{"service":"ECS"}').risk, 'invalid');
+  assert.notEqual(evaluateDeployPlan('deploy a static site').risk, 'invalid');
 });
 
-// ===== #673 item 6: repository-side MCP tool definition count =====
+// ===== #673 item 2 (QA): no-output command substitutions & printf formats =====
 
-test('repository-side MCP tool definitions match schema registry (#673 item 6)', () => {
-  const names = TOOL_DEFINITIONS.map((tool) => tool.name);
-  const schemaNames = Object.keys(TOOL_SCHEMAS);
-  assert.ok(names.length > 0);
-  assert.equal(new Set(names).size, names.length, 'tool names must be unique');
-  assert.equal(names.length, schemaNames.length, 'tools/list definitions and schemas must be 1:1');
-  assert.deepEqual(
-    [...names].sort((a, b) => a.localeCompare(b)),
-    [...schemaNames].sort((a, b) => a.localeCompare(b)),
+test('evaluateCommandRisk treats no-output command substitutions as empty output (#673 item 2)', () => {
+  const cases: Array<{ ruleId: string; plain: string; obfuscated: string[] }> = [
+    {
+      ruleId: 'hwc-command-credential-file',
+      plain: 'cat ~/.hcloud/config',
+      obfuscated: [
+        'cat ~/.h$(true)cloud/config',
+        'cat ~/.h$( :)cloud/config',
+        'cat ~/.h$(>/dev/null)cloud/config',
+        'cat ~/.h`true`cloud/config',
+        'cat ~/.h$((true) )cloud/config',
+      ],
+    },
+    {
+      ruleId: 'hwc-network-public-admin-port',
+      plain:
+        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
+      obfuscated: [
+        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(true)/0',
+        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(:)/0',
+        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(>/dev/null)/0',
+        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0`true`/0',
+      ],
+    },
+    {
+      ruleId: 'hwc-command-encoded-shell-exec',
+      plain: 'echo aGVsbG8= | base64 -d | bash',
+      obfuscated: [
+        'echo aGVsbG8= | base$(true)64 -d | bash',
+        'echo aGVsbG8= | base$(:)64 -d | bash',
+        'echo aGVsbG8= | base$(>/dev/null)64 -d | bash',
+        'echo aGVsbG8= | base`true`64 -d | bash',
+      ],
+    },
+    {
+      ruleId: 'hwc-destructive-delete-operation',
+      plain: 'hcloud ECS DeleteServer --id x',
+      obfuscated: [
+        'hcloud ECS $(true) DeleteServer --id x',
+        'hcloud ECS$(:) DeleteServer --id x',
+        'hcloud ECS $(>/dev/null) DeleteServer --id x',
+        'hcloud ECS `true` DeleteServer --id x',
+        'hcloud ECS $( (true) ) DeleteServer --id x',
+        'hcloud ECS $(true; echo DeleteServer) --id x',
+        'hcloud $(echo ECS; true; echo DeleteServer) --id x',
+      ],
+    },
+  ];
+  for (const { ruleId, plain, obfuscated } of cases) {
+    const plainResult = evaluateCommandRisk(plain);
+    const plainRule = plainResult.findings.find((finding) => finding.ruleId === ruleId);
+    assert.ok(plainRule, `${plain} must hit ${ruleId}`);
+    for (const cmd of obfuscated) {
+      const result = evaluateCommandRisk(cmd);
+      assert.equal(result.decision, plainResult.decision, `${cmd} must match plain decision`);
+      const finding = result.findings.find((item) => item.ruleId === ruleId);
+      assert.ok(finding, `${cmd} must hit ${ruleId} like ${plain}`);
+      assert.equal(finding.severity, plainRule.severity);
+    }
+  }
+});
+
+test('evaluateCommandRisk expands printf flags, width, and precision like the plain command (#673 item 2)', () => {
+  assertDeleteServerEquivalents([
+    "hcloud $(printf '%1s ' ECS DeleteServer) --id x",
+    "hcloud $(printf '%3s ' ECS DeleteServer) --id x",
+    "hcloud $(printf '%-s ' ECS DeleteServer) --id x",
+    "hcloud $(printf '%-1s ' ECS DeleteServer) --id x",
+    "hcloud $(printf '%1s\\n' ECS DeleteServer) --id x",
+    "hcloud $(printf '%3s %3s' ECS DeleteServer) --id x",
+    "hcloud $(printf '%.3s %s' ECS DeleteServer) --id x",
+    "hcloud $(printf '%.12s %.12s' ECS DeleteServer) --id x",
+    "hcloud $(printf '%5s ' ECS DeleteServer) --id x",
+  ]);
+
+  // `%%` prints a literal percent without consuming an argument: both args
+  // must still reach their conversions or the public-port rule misses.
+  const percent = evaluateCommandRisk(
+    "hcloud VPC CreateSecurityGroupRule $(printf '%% %s %s' --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0)",
   );
+  assert.equal(percent.decision, 'deny');
+  assert.ok(percent.findings.some((finding) => finding.ruleId === 'hwc-network-public-admin-port'));
 });

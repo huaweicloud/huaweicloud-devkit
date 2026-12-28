@@ -144,6 +144,34 @@ function normalizeText(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+// Deliberately JSON-shaped input that does not parse is an unreadable plan /
+// artifact, not a benign plain-text file: fail closed instead of letting the
+// regex catalog find nothing and report allow (#651).
+function malformedJsonReason(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
+  try {
+    JSON.parse(trimmed);
+    return undefined;
+  } catch {
+    try {
+      JSON.parse(normalizeRuleText(trimmed));
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+}
+
+function artifactContent(artifact: unknown): string | undefined {
+  if (typeof artifact === 'string') return artifact;
+  if (artifact && typeof artifact === 'object' && !Array.isArray(artifact)) {
+    const content = (artifact as { content?: unknown }).content;
+    if (typeof content === 'string') return content;
+  }
+  return undefined;
+}
+
 interface EvaluationContext {
   text: string;
   command?: string;
@@ -162,6 +190,7 @@ function evaluationContext(stage: string, input: unknown): EvaluationContext {
     return { ...base, text: command, command };
   }
   if (stage === 'artifact') {
+    if (typeof input === 'string') return { ...base, text: input, path: '', content: input };
     const path = asText(record.path || '');
     const content = normalizeText(record.content || '');
     return { ...base, text: `${path}\n${content}`, path, content };
@@ -310,21 +339,73 @@ function echoOutput(words: string[]): string {
   return escape ? decodeShellEscapes(joined) : joined;
 }
 
+const PRINTF_SPEC_RE = /%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?([sb])/;
+
+function printfPad(value: string, width: number, flags: string): string {
+  if (value.length >= Math.abs(width)) return value;
+  const pad = ' '.repeat(Math.abs(width) - value.length);
+  return width < 0 || flags.includes('-') ? value + pad : pad + value;
+}
+
+function printfPass(format: string, args: string[], startIndex: number): { out: string; nextIndex: number } {
+  let argIndex = startIndex;
+  let out = '';
+  let i = 0;
+  const takeArg = (): string | undefined => (argIndex < args.length ? args[argIndex++]! : undefined);
+  while (i < format.length) {
+    if (format[i] !== '%') {
+      out += format[i];
+      i++;
+      continue;
+    }
+    if (format[i + 1] === '%') {
+      out += '%';
+      i += 2;
+      continue;
+    }
+    const spec = PRINTF_SPEC_RE.exec(format.slice(i));
+    if (!spec) {
+      out += format[i];
+      i++;
+      continue;
+    }
+    i += spec[0].length;
+    const flags = spec[1] ?? '';
+    let width = 0;
+    if (spec[2] === '*') {
+      const raw = takeArg();
+      width = raw === undefined ? 0 : Number.parseInt(raw, 10) || 0;
+    } else if (spec[2]) {
+      width = Number.parseInt(spec[2], 10);
+    }
+    let precision: number | undefined;
+    if (spec[3] === '*') {
+      const raw = takeArg();
+      const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+      precision = Number.isFinite(parsed) ? parsed : undefined;
+    } else if (spec[3]) {
+      precision = Number.parseInt(spec[3], 10);
+    }
+    const raw = takeArg() ?? '';
+    let value = spec[4] === 'b' ? decodeShellEscapes(raw) : raw;
+    if (precision !== undefined && precision >= 0) value = value.slice(0, precision);
+    out += printfPad(value, width, flags);
+  }
+  return { out, nextIndex: argIndex };
+}
+
 function printfOutput(words: string[]): string {
   const format = decodeShellEscapes(words[0] ?? '');
   const args = words.slice(1);
-  if (!/%[sb]/.test(format)) return format.replace(/%%/g, '%');
+  if (!/%[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?[sb]/.test(format)) return format.replace(/%%/g, '%');
   let argIndex = 0;
   let out = '';
   // Bash reuses the format string until every argument is consumed.
   for (;;) {
     const passStart = argIndex;
-    out += format.replace(/%%|%[sb]/g, (match) => {
-      if (match === '%%') return '%';
-      const value = args[argIndex] ?? '';
-      if (argIndex < args.length) argIndex++;
-      return match === '%b' ? decodeShellEscapes(value) : value;
-    });
+    const pass = printfPass(format, args, argIndex);
+    out += pass.out;
+    argIndex = pass.nextIndex;
     if (argIndex === passStart || argIndex >= args.length) break;
   }
   return out;
@@ -404,6 +485,7 @@ function splitCommandSegments(text: string): string[] {
   const segments: string[] = [];
   let current = '';
   let quote: "'" | '"' | null = null;
+  let parenDepth = 0;
   let i = 0;
   while (i < text.length) {
     const ch = text[i]!;
@@ -441,8 +523,24 @@ function splitCommandSegments(text: string): string[] {
       i++;
       continue;
     }
+    if (ch === '(') {
+      parenDepth++;
+      current += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')' && parenDepth > 0) {
+      parenDepth--;
+      current += ch;
+      i++;
+      continue;
+    }
     const isRedirectionAmp = ch === '&' && i > 0 && (text[i - 1] === '>' || text[i - 1] === '<');
-    if (!isRedirectionAmp && (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r')) {
+    if (
+      parenDepth === 0 &&
+      !isRedirectionAmp &&
+      (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r')
+    ) {
       segments.push(current);
       current = '';
       const doubled = (ch === '&' && text[i + 1] === '&') || (ch === '|' && text[i + 1] === '|');
@@ -456,27 +554,63 @@ function splitCommandSegments(text: string): string[] {
   return segments.map((segment) => segment.trim()).filter(Boolean);
 }
 
-function evaluateCommandSubstitution(body: string): string {
-  const expanded = expandCommandSubstitutions(body);
+// A subshell wrapper `( … )` runs its inner command list in a child shell;
+// unwrap it so the seam output stays visible to the shadow text.
+function unwrapSubshellParens(segment: string): string {
+  let trimmed = segment.trim();
+  while (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    let depth = 0;
+    let wraps = true;
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed[i] === '(') depth++;
+      else if (trimmed[i] === ')') {
+        depth--;
+        if (depth === 0 && i < trimmed.length - 1) {
+          wraps = false;
+          break;
+        }
+      }
+    }
+    if (!wraps || depth !== 0) break;
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function evaluateCommandSubstitution(body: string, keepUnknownBodies: boolean): string {
+  const expanded = expandCommandSubstitutions(body, keepUnknownBodies);
   const segments = splitCommandSegments(expanded);
-  const outputs = segments.map((segment) => {
+  const outputs: string[] = [];
+  for (const segment of segments) {
+    const inner = unwrapSubshellParens(segment);
+    if (inner !== segment && inner.length > 0) {
+      outputs.push(evaluateCommandSubstitution(inner, keepUnknownBodies));
+      continue;
+    }
     const words = splitShellWords(segment);
     const command = words[0]?.split('/').pop();
-    if (command === 'echo') return echoOutput(words.slice(1));
-    if (command === 'printf') return printfOutput(words.slice(1));
-    // Non-echo substitutions keep their body (only the delimiters become
-    // spaces, like the old `$(`/backtick stripping) so `$(env) | grep
-    // HW_ACCESS_KEY` still exposes the env command to the rule regexes.
-    return ` ${segment} `;
-  });
-  const joined = outputs.join(' ').trim();
-  return joined || ' ';
+    if (command === 'echo') {
+      outputs.push(echoOutput(words.slice(1)));
+    } else if (command === 'printf') {
+      outputs.push(printfOutput(words.slice(1)));
+    } else if (keepUnknownBodies) {
+      // Non-echo substitutions keep their body (only the delimiters become
+      // spaces) so `$(env) | grep HW_ACCESS_KEY` still exposes the env
+      // command to the rule regexes.
+      outputs.push(` ${segment} `);
+    }
+    // Shell-semantics candidate (keepUnknownBodies=false): unknown commands
+    // (`true`, `:`, redirection-only, subshells) emit nothing, so they are
+    // omitted from the word stream instead of injecting the command name.
+  }
+  return outputs.join(' ').trim();
 }
 
 // Expand command substitutions in text, quote-aware: only `echo`/`printf`
 // bodies are reconstructed (ANSI-C decoded first, then quote-aware word
-// splitting); other bodies keep their inner text with delimiters as spaces.
-function expandCommandSubstitutions(text: string): string {
+// splitting); other bodies keep their inner text with delimiters as spaces
+// (keepUnknownBodies=true) or emit nothing (shell-semantics empty output).
+function expandCommandSubstitutions(text: string, keepUnknownBodies = true): string {
   const out: string[] = [];
   let i = 0;
   let quote: '"' | null = null;
@@ -510,7 +644,7 @@ function expandCommandSubstitutions(text: string): string {
     if (ch === '$' && text[i + 1] === '(') {
       const end = findDollarParenEnd(text, i);
       if (end >= 0) {
-        out.push(evaluateCommandSubstitution(text.slice(i + 2, end)));
+        out.push(evaluateCommandSubstitution(text.slice(i + 2, end), keepUnknownBodies));
         i = end + 1;
         continue;
       }
@@ -518,7 +652,7 @@ function expandCommandSubstitutions(text: string): string {
     if (ch === '`') {
       const end = findBacktickEnd(text, i);
       if (end >= 0) {
-        out.push(evaluateCommandSubstitution(text.slice(i + 1, end)));
+        out.push(evaluateCommandSubstitution(text.slice(i + 1, end), keepUnknownBodies));
         i = end + 1;
         continue;
       }
@@ -533,8 +667,8 @@ function expandCommandSubstitutions(text: string): string {
 // text, so a deny rule matched against the literal spelling must also see the
 // normalized spelling. This is text normalization only — no shell is executed.
 // Mirrors the hook twin's decode_ansi_c_spans / strip_shell_quotes semantics.
-function collapseShellExpansions(text: string): string {
-  return expandCommandSubstitutions(text.replace(/\\\n/g, ''))
+function collapseShellExpansions(text: string, keepUnknownBodies = true): string {
+  return expandCommandSubstitutions(text.replace(/\\\n/g, ''), keepUnknownBodies)
     .replace(/\$\{IFS[^}]*\}/gi, ' ')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, '$1')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '')
@@ -591,6 +725,14 @@ function ruleTextCandidates(raw: string, includeShellShadows: boolean): string[]
   const expanded = stripShellQuotesForRules(collapseShellExpansions(continued));
   add(expanded);
   add(normalizeRuleText(expanded));
+
+  // Shell-semantics shadow where non-echo/printf substitutions emit nothing:
+  // command names (`true`, `:`, redirection-only, subshells) never enter the
+  // argv word stream. Kept beside the body-preserving shadow so env-dump
+  // detection still sees `$(env)`.
+  const emptySubs = stripShellQuotesForRules(collapseShellExpansions(continued, false));
+  add(emptySubs);
+  add(normalizeRuleText(emptySubs));
   return candidates;
 }
 
@@ -687,34 +829,6 @@ function isNonEmptyContainer(value: unknown): boolean {
   return false;
 }
 
-// JSON-looking text that cannot parse (raw or with escaped-quote folding) is
-// malformed input, not a clean artifact/plan — it must not fall through to
-// "allow". Legitimate prose/YAML/HCL that does not start with a JSON opener
-// stays untouched.
-function isMalformedJsonDocument(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
-  for (const candidate of [trimmed, normalizeRuleText(trimmed)]) {
-    try {
-      JSON.parse(candidate);
-      return false;
-    } catch {
-      // try the next spelling
-    }
-  }
-  return true;
-}
-
-function containsMalformedJson(value: unknown, seen = new Set<unknown>()): boolean {
-  if (typeof value === 'string') return isMalformedJsonDocument(value);
-  if (value === null || typeof value !== 'object') return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (Array.isArray(value)) return value.some((item) => containsMalformedJson(item, seen));
-  return Object.values(value as Record<string, unknown>).some((item) => containsMalformedJson(item, seen));
-}
-
 // A risk check that could not inspect its input must never report "allow"
 // (fail-open) — it reports deny with an `invalid` risk and a synthetic finding
 // so the reason is visible through the tool response (#564).
@@ -748,11 +862,11 @@ export function evaluateArtifacts(artifacts: unknown, options: RiskRuleOptions =
   if (!Array.isArray(artifacts) || artifacts.length === 0) {
     return invalidRiskResult('artifact', 'artifacts must be a non-empty array.');
   }
-  for (const item of artifacts) {
-    const record = asRecord(item);
-    if (isMalformedJsonDocument(record.content) || (typeof item === 'string' && isMalformedJsonDocument(item))) {
-      return invalidRiskResult('artifact', 'artifact content contains malformed JSON.');
-    }
+  for (const artifact of artifacts) {
+    const content = artifactContent(artifact);
+    if (content === undefined) continue;
+    const reason = malformedJsonReason(content);
+    if (reason) return invalidRiskResult('artifact', `artifact content is not valid JSON: ${reason}`);
   }
   return evaluate('artifact', artifacts, options);
 }
@@ -762,8 +876,9 @@ export function evaluateDeployPlan(plan: unknown, options: RiskRuleOptions = {})
   if (!valid) {
     return invalidRiskResult('deploy_plan', 'plan must be a non-empty object, array, or string.');
   }
-  if (isMalformedJsonDocument(plan) || (plan != null && typeof plan === 'object' && containsMalformedJson(plan))) {
-    return invalidRiskResult('deploy_plan', 'plan contains malformed JSON.');
+  if (typeof plan === 'string') {
+    const reason = malformedJsonReason(plan);
+    if (reason) return invalidRiskResult('deploy_plan', `deploy plan is not valid JSON: ${reason}`);
   }
   return evaluate('deploy_plan', { plan }, options);
 }

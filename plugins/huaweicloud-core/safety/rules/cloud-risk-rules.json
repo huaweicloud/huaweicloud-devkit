@@ -53,7 +53,7 @@
         "any": [
           {
             "field": "text",
-            "regex": "(ShowSecretVersion|(?<![A-Za-z0-9._/-])ShowSecret(?![A-Za-z0-9._/-])|DownloadSecret|GetSecretValue|(?<![A-Za-z0-9._/-])DecryptData(?![A-Za-z0-9._/-])|DecryptDatakey|DownloadAccessPointPrivateKey|DeriveSharedSecret|CreateRsaDatakeyPair|CreateEcDatakeyPair)"
+            "regex": "(ShowSecretVersion|(?<![A-Za-z0-9._/-])ShowSecret(?![A-Za-z0-9._/-])|ShowServerPassword|DownloadSecret|GetSecretValue|(?<![A-Za-z0-9._/-])DecryptData(?![A-Za-z0-9._/-])|DecryptDatakey|DownloadAccessPointPrivateKey|DeriveSharedSecret|CreateRsaDatakeyPair|CreateEcDatakeyPair)"
           },
           {
             "field": "text",
