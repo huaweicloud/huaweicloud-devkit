@@ -23,6 +23,11 @@ const POLICY_LOAD_FAILED_REASON =
 const CLASSIFY_FAILED_REASON =
   'the safety classifier failed to run (corrupt safety rules?); commands are denied fail-closed. Reinstall the huaweicloud-devkit plugin.';
 
+// Malformed stdin JSON used to return silently, which a PreToolUse harness
+// reads as allow. An unparseable payload cannot be classified, so it denies
+// fail-closed instead (#651).
+const INVALID_PAYLOAD_REASON = 'the hook payload is not valid JSON; commands are denied fail-closed.';
+
 function commandText(toolInput) {
   if (typeof toolInput === 'string') return toolInput;
   if (toolInput && typeof toolInput === 'object') {
@@ -272,6 +277,11 @@ function main() {
   try {
     data = JSON.parse(input);
   } catch {
+    deny(INVALID_PAYLOAD_REASON);
+    return;
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    deny(INVALID_PAYLOAD_REASON);
     return;
   }
 
