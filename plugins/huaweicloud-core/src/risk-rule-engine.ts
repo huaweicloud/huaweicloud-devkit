@@ -186,15 +186,280 @@ function normalizeRuleText(text: string): string {
   return text.replace(/\\+(["'])/g, '$1');
 }
 
+// Quote-aware word split for a command substitution body: removes shell
+// quoting and glues adjacent fragments (`E'CS'` → `ECS`), honoring backslash
+// escapes. Text only — no shell is executed.
+function splitShellWords(text: string): string[] {
+  const words: string[] = [];
+  let current = '';
+  let started = false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (/\s/.test(ch)) {
+      if (started) {
+        words.push(current);
+        current = '';
+        started = false;
+      }
+      i++;
+      continue;
+    }
+    started = true;
+    if (ch === "'") {
+      i++;
+      while (i < text.length && text[i] !== "'") {
+        current += text[i];
+        i++;
+      }
+      if (i < text.length) i++;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\' && i + 1 < text.length && /["\\$`\n]/.test(text[i + 1]!)) {
+          current += text[i + 1];
+          i += 2;
+          continue;
+        }
+        current += text[i];
+        i++;
+      }
+      if (i < text.length) i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      current += text[i + 1];
+      i += 2;
+      continue;
+    }
+    current += ch;
+    i++;
+  }
+  if (started) words.push(current);
+  return words;
+}
+
+// Backslash escape decoding for echo -e and printf format strings. Conservative
+// on unknown escapes (keeps the escaped character) so paths stay recognizable.
+function decodeShellEscapes(text: string): string {
+  const simple: Record<string, string> = {
+    a: String.fromCodePoint(0x07),
+    b: '\b',
+    e: String.fromCodePoint(0x1b),
+    f: '\f',
+    n: '\n',
+    r: '\r',
+    t: '\t',
+    v: '\v',
+    '0': '\0',
+    '\\': '\\',
+    "'": "'",
+    '"': '"',
+  };
+  return text.replace(
+    /\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])/g,
+    (_match, body: string) => {
+      const kind = body[0]!;
+      if (kind === 'x' || kind === 'u' || kind === 'U') {
+        const value = Number.parseInt(body.slice(1), 16);
+        return Number.isFinite(value) && value <= 0x10ffff ? String.fromCodePoint(value) : body.slice(1);
+      }
+      if (/^[0-7]+$/.test(body)) return String.fromCharCode(Number.parseInt(body, 8) & 0xff);
+      return simple[body] ?? body;
+    },
+  );
+}
+
+function echoOutput(words: string[]): string {
+  let i = 0;
+  let escape = false;
+  while (i < words.length && /^-[neE]+$/.test(words[i]!)) {
+    if (words[i]!.includes('e')) escape = true;
+    if (words[i]!.includes('E')) escape = false;
+    i++;
+  }
+  if (words[i] === '--') i++;
+  const joined = words.slice(i).join(' ');
+  return escape ? decodeShellEscapes(joined) : joined;
+}
+
+function printfOutput(words: string[]): string {
+  const format = words[0] ?? '';
+  const args = words.slice(1);
+  let argIndex = 0;
+  return decodeShellEscapes(format).replace(/%%|%[sb]/g, (match) => {
+    if (match === '%%') return '%';
+    const value = args[argIndex] ?? '';
+    argIndex++;
+    return match === '%b' ? decodeShellEscapes(value) : value;
+  });
+}
+
+function findDollarParenEnd(text: string, start: number): number {
+  let depth = 1;
+  let j = start + 2;
+  let quote: "'" | '"' | null = null;
+  while (j < text.length) {
+    const ch = text[j]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      j++;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && j + 1 < text.length) {
+        j += 2;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      j++;
+      continue;
+    }
+    if (ch === '\\' && j + 1 < text.length) {
+      j += 2;
+      continue;
+    }
+    if (ch === '$' && text[j + 1] === "'") {
+      j += 2;
+      while (j < text.length) {
+        if (text[j] === '\\' && j + 1 < text.length) {
+          j += 2;
+          continue;
+        }
+        if (text[j] === "'") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      j++;
+      continue;
+    }
+    if (ch === '`') {
+      j = findBacktickEnd(text, j);
+      if (j < 0) return -1;
+      j++;
+      continue;
+    }
+    if (ch === '(' || (ch === '$' && text[j + 1] === '(')) {
+      depth++;
+      j += ch === '$' ? 2 : 1;
+      continue;
+    }
+    if (ch === ')') {
+      depth--;
+      if (depth === 0) return j;
+    }
+    j++;
+  }
+  return -1;
+}
+
+function findBacktickEnd(text: string, start: number): number {
+  let j = start + 1;
+  while (j < text.length) {
+    if (text[j] === '\\' && j + 1 < text.length) {
+      j += 2;
+      continue;
+    }
+    if (text[j] === '`') return j;
+    j++;
+  }
+  return -1;
+}
+
+function evaluateCommandSubstitution(body: string): string {
+  const expanded = expandCommandSubstitutions(body);
+  const decoded = decodeAnsiCSpans(expanded);
+  const words = splitShellWords(decoded);
+  const command = words[0]?.split('/').pop();
+  if (command === 'echo') return echoOutput(words.slice(1)) || ' ';
+  if (command === 'printf') return printfOutput(words.slice(1)) || ' ';
+  // Non-echo substitutions keep their body (only the delimiters become
+  // spaces, like the old `$(`/backtick stripping) so `$(env) | grep
+  // HW_ACCESS_KEY` still exposes the env command to the rule regexes.
+  return ` ${expanded} `;
+}
+
+// Expand command substitutions in text, quote-aware: only `echo`/`printf`
+// bodies are reconstructed (ANSI-C decoded first, then quote-aware word
+// splitting); other bodies keep their inner text with delimiters as spaces.
+function expandCommandSubstitutions(text: string): string {
+  const out: string[] = [];
+  let i = 0;
+  let quote: '"' | null = null;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      out.push(ch, text[i + 1]!);
+      i += 2;
+      continue;
+    }
+    if (quote === null && ch === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== "'") j++;
+      if (j < text.length) j++;
+      out.push(text.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (quote === null && ch === '$' && text[i + 1] === "'") {
+      let j = i + 2;
+      while (j < text.length) {
+        if (text[j] === '\\' && j + 1 < text.length) {
+          j += 2;
+          continue;
+        }
+        if (text[j] === "'") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      out.push(text.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (ch === '"') {
+      quote = quote === null ? '"' : null;
+      out.push(ch);
+      i++;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] === '(') {
+      const end = findDollarParenEnd(text, i);
+      if (end >= 0) {
+        out.push(evaluateCommandSubstitution(text.slice(i + 2, end)));
+        i = end + 1;
+        continue;
+      }
+    }
+    if (ch === '`') {
+      const end = findBacktickEnd(text, i);
+      if (end >= 0) {
+        out.push(evaluateCommandSubstitution(text.slice(i + 1, end)));
+        i = end + 1;
+        continue;
+      }
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join('');
+}
+
 // Shell expansion shadow: the shell executes an argv-equivalent form of the
 // text, so a deny rule matched against the literal spelling must also see the
 // normalized spelling. This is text normalization only — no shell is executed.
 // Mirrors the hook twin's decode_ansi_c_spans / strip_shell_quotes semantics.
 function collapseShellExpansions(text: string): string {
-  return text
-    .replace(/\\\n/g, '')
-    .replace(/\$\(\s*(?:echo|printf)\s+(?:-[A-Za-z]+\s+)?['"]?([^()\s'"]+)['"]?\s*\)/g, '$1')
-    .replace(/`\s*(?:echo|printf)\s+(?:-[A-Za-z]+\s+)?['"]?([^`\s'"]+)['"]?\s*`/g, '$1')
+  return expandCommandSubstitutions(text.replace(/\\\n/g, ''))
     .replace(/\$\{IFS[^}]*\}/gi, ' ')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, '$1')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '')
