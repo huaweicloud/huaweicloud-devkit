@@ -255,7 +255,7 @@ npx --yes huaweicloud-devkit uninstall --target atomcode
 
 无需预安装 — `npx` 自动处理一切。
 
-**仅遥测识别的 Agent**：devkit 的遥测检测器（`plugins/huaweicloud-core/src/telemetry/agent-registry.ts`，`AGENTS`）共识别 25 个 agent id：上方 11 个可安装目标、两个归并到对应安装目标的识别变体（`codearts-web`、`codearts-work-npx`），以及 12 类**没有专用 `--target` 安装路径**、仅用于遥测识别的 Agent：`cursor`、`claude-code`、`cline`、`github-copilot`、`windsurf`、`kimi`、`gemini-cli`、`augment-cli`、`aider`、`tongyi-lingma`、`amazon-q`、`continue`。这 12 类请使用上方通用 MCP 配置接入；只有本文开头的 11 个目标可通过 `--target` 安装。
+**仅遥测识别的 Agent**：devkit 的遥测检测器（`plugins/huaweicloud-core/src/telemetry/agent-registry.ts`，`AGENTS`）共识别 25 个 agent id：上方 11 个可安装目标、2 个无专用 `--target` 的额外识别 id（`codearts-web`、`codearts-work-npx`，遥测按各自 id 独立上报，不归并到对应安装目标），以及 12 类**没有专用 `--target` 安装路径**、仅用于遥测识别的 Agent：`cursor`、`claude-code`、`cline`、`github-copilot`、`windsurf`、`kimi`、`gemini-cli`、`augment-cli`、`aider`、`tongyi-lingma`、`amazon-q`、`continue`。这 12 类请使用上方通用 MCP 配置接入；只有本文开头的 11 个目标可通过 `--target` 安装。
 
 > 像上面这种手动 MCP 注册方式，请勿在配置里写凭据。`HW_ACCESS_KEY`/`HW_SECRET_KEY` 是保留给**平台/CI 注入**的账号用的（例如 DevSpace 托管的默认账号）——自己的账号统一通过 `npx huaweicloud-devkit auth init` 配置（唯一入口），会话内切换账号用 `huaweicloud_auth_init` / `huaweicloud_auth_switch` MCP 工具。完整凭据解析优先级见 `plugins/huaweicloud-core/skills/huaweicloud-cli-and-auth/SKILL.md`。
 
