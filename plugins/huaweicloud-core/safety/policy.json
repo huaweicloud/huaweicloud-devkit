@@ -1,21 +1,37 @@
 {
   "version": "0.1.0",
   "secretKeyNamePatterns": [
-    "access[_-]?key",
+    "access[_-]?key(?:[_-]?(?:id|secret))?",
     "secret[_-]?key",
+    "secret[_-]?(?:string|binary|text)",
+    "api[_-]?key",
     "security[_-]?token",
     "x[_-]?auth[_-]?token",
     "authorization",
     "password",
     "passwd",
+    "pwd",
+    "admin[_-]?pass",
     "token",
     "credential",
     "private[_-]?key",
     "user[_-]?data",
     "metadata",
+    "input[_-]?value",
     "ak",
-    "sk"
+    "sk",
+    "secret(?!://)"
   ],
+  "exactSecretKeyNamePatterns": ["token", "pwd"],
+  "blobSecretKeyNamePatterns": [
+    "user[_-]?data",
+    "metadata",
+    "private[_-]?key",
+    "authorization",
+    "x[_-]?auth[_-]?token"
+  ],
+  "xmlSecretTagPatterns": ["password", "passwd", "pwd"],
+  "boundarySecretKeyNamePatterns": ["ak", "sk"],
   "credentialFilePatterns": [
     "\\.hcloud",
     "\\.huaweicloud",

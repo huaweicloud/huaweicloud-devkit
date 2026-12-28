@@ -285,10 +285,7 @@ test('redactSecrets covers v2 key variants (pwd / adminPass / input_value) on ob
 });
 
 test('redactSecrets keeps auth-header multi-word redaction, AK/SK boundaries, and secret:// refs', () => {
-  assert.equal(
-    redactSecrets('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'),
-    'Authorization: <redacted>',
-  );
+  assert.equal(redactSecrets('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'), 'Authorization: <redacted>');
   const quotedAk = redactSecrets('pydinct error near {"AK":"AKIAXXXX","SK":"seCrEt"} trailing');
   assert.doesNotMatch(quotedAk, /AKIAXXXX|seCrEt/);
   assert.match(quotedAk, /trailing/);
