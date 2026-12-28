@@ -990,6 +990,31 @@ test('evaluateCommandRisk shell expansion shadows keep deny parity (#673 item 2)
   assert.equal(evaluateCommandRisk('hcloud ECS NovaListServers --limit=1').decision, 'allow');
 });
 
+test('evaluateCommandRisk expands multi-word command substitutions like the plain command (#673 item 2)', () => {
+  const plain = 'hcloud ECS DeleteServer --id x';
+  const plainResult = evaluateCommandRisk(plain);
+  assert.equal(plainResult.decision, 'warn');
+  assert.ok(plainResult.findings.some((finding) => finding.ruleId === 'hwc-destructive-delete-operation'));
+
+  const equivalent = [
+    "hcloud $(echo $'E\\x43S DeleteServer') --id x",
+    'hcloud $(echo ECS DeleteServer) --id x',
+    "hcloud $(echo 'ECS DeleteServer') --id x",
+    "hcloud $(printf 'ECS DeleteServer') --id x",
+    "hcloud $(printf '%s %s' ECS DeleteServer) --id x",
+    'hcloud `echo ECS DeleteServer` --id x',
+    "hcloud `echo $'E\\x43S DeleteServer'` --id x",
+  ];
+  for (const cmd of equivalent) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, plainResult.decision, cmd);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-destructive-delete-operation'),
+      `${cmd} must hit hwc-destructive-delete-operation like the plain command`,
+    );
+  }
+});
+
 // ===== #673 item 4: space/dotted adminPass in command stage =====
 
 test('evaluateCommandRisk warns on space-separated and dotted adminPass with redacted evidence (#673 item 4)', () => {
