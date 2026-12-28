@@ -1004,6 +1004,13 @@ test('evaluateCommandRisk expands multi-word command substitutions like the plai
     "hcloud $(printf '%s %s' ECS DeleteServer) --id x",
     'hcloud `echo ECS DeleteServer` --id x',
     "hcloud `echo $'E\\x43S DeleteServer'` --id x",
+    'hcloud $(echo ECS; echo DeleteServer) --id x',
+    'hcloud $(echo ECS && echo DeleteServer) --id x',
+    'hcloud $(echo ECS || echo DeleteServer) --id x',
+    'hcloud $(echo ECS\necho DeleteServer) --id x',
+    "hcloud $(echo $'ECS\\nDeleteServer') --id x",
+    "hcloud $(echo $'ECS\\tDeleteServer') --id x",
+    "hcloud `echo $'ECS\\nDeleteServer'` --id x",
   ];
   for (const cmd of equivalent) {
     const result = evaluateCommandRisk(cmd);
