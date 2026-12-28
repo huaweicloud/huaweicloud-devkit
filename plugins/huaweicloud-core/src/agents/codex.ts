@@ -141,6 +141,14 @@ export function installCodex(): boolean {
   console.log(`  Installing plugin: ${pluginName}@${marketplaceName}`);
   const r2 = runCodexCliCommand(`codex plugin add "${pluginName}@${marketplaceName}"`);
 
+  // The add's exit code is not the final word: a Windows uninstall→install
+  // cycle can report a non-zero add while the plugin is in fact recorded
+  // (`codex plugin list --json`), and a zero add can leave the plugin absent.
+  // The probe is the authoritative final state; unknown is not success (#651).
+  const probe = codexPluginProbe();
+  if (probe.ok && probe.installed) {
+    return true;
+  }
   if (r2.status !== 0 && /Access is denied/i.test((r2.stderr || '').toString())) {
     console.log(`  ${paintOut('33', `WindowsApps codex.exe permission denied.`)}`);
     console.log(`  ${paintOut('33', `Use: npx huaweicloud-devkit install --target codex-desktop`)}`);
@@ -150,6 +158,16 @@ export function installCodex(): boolean {
     console.log(`  ${paintOut('31', `Codex plugin installation failed.`)}`);
     return false;
   }
+  if (probe.ok) {
+    console.log(
+      `  ${paintOut('31', `Codex plugin installation failed: codex plugin list --json does not report ${pluginName} as installed.`)}`,
+    );
+    return false;
+  }
+  console.log(
+    `  ${paintOut('31', `Codex plugin installation could not be verified: codex plugin list --json failed or returned an unrecognized shape.`)}`,
+  );
+  return false;
 
   // The client yield (PR-5) needs no step here: the per-tool approve blocks
   // ship inside the plugin payload's own .mcp.json (the repo's

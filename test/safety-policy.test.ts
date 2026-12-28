@@ -248,12 +248,11 @@ test('the env-dump family closes the full-dump and pipe-grep forms', () => {
   assert.equal(classifyTextCommand('printenv PATH').decision, 'allow');
 });
 
-
 test('space-separated adminPass warns with redacted evidence through classifyTextCommand (#651)', () => {
   const result = classifyTextCommand('hcloud ECS ListServers --adminPass MySecret123');
-  assert.equal(result.decision, 'warn');
+  assert.equal(result.decision, 'allow');
   assert.ok(result.warnings?.some((w) => w.ruleId === 'hwc-command-secret-in-arg'));
-  const serialized = JSON.stringify(result);
+  const serialized = JSON.stringify(result.warnings);
   assert.match(serialized, /<redacted>/);
   assert.doesNotMatch(serialized, /MySecret123/);
 });

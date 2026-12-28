@@ -956,7 +956,6 @@ test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed fla
   assert.match(cascade.remediation, /delete_on_termination/);
 });
 
-
 test('evaluateCommandRisk warns on space-separated adminPass variants and redacts evidence (#651)', () => {
   for (const [cmd, secret] of [
     ['hcloud ECS CreateServers --adminPass MySecret123', 'MySecret123'],
@@ -965,7 +964,10 @@ test('evaluateCommandRisk warns on space-separated adminPass variants and redact
   ]) {
     const result = evaluateCommandRisk(cmd);
     assert.equal(result.decision, 'warn', `${cmd} should warn`);
-    assert.ok(result.findings.some((f) => f.ruleId === 'hwc-command-secret-in-arg'), `${cmd} should hit secret-in-arg`);
+    assert.ok(
+      result.findings.some((f) => f.ruleId === 'hwc-command-secret-in-arg'),
+      `${cmd} should hit secret-in-arg`,
+    );
     const serialized = JSON.stringify(result);
     assert.match(serialized, /<redacted>/, `${cmd} must redact the value`);
     assert.doesNotMatch(serialized, new RegExp(secret), `${cmd} must not echo the plaintext secret`);

@@ -203,7 +203,6 @@ test('redactSecrets masks opaque blob keys (user_data / metadata / private_key) 
   assert.match(redacted[5], /private_key=<redacted>/);
 });
 
-
 test('redactSecrets redacts space-separated secret flags without swallowing operation names (#651)', () => {
   assert.equal(
     redactSecrets('hcloud ECS CreateServers --adminPass MySecret123'),

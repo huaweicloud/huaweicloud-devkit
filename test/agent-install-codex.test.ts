@@ -285,7 +285,6 @@ test('codex uninstall keeps the plugin cache when marketplace remove fails', () 
   }
 });
 
-
 test('codex install treats a non-zero plugin add as success when the probe reports installed (#651)', () => {
   const home = mkdtempSync(join(tmpdir(), 'ai-home-'));
   const cwd = mkdtempSync(join(tmpdir(), 'ai-proj-'));

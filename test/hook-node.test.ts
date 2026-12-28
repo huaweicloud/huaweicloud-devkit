@@ -1009,7 +1009,6 @@ test('node hook keeps the credential-file hard deny for attributable roster call
   }
 });
 
-
 test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
   for (const input of ['{not-valid-json!!!', '{{{{', '']) {
     const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });

@@ -106,7 +106,6 @@ test('credential-file reads stay denied through quoted path spellings', () => {
   assert.equal(classifyTextCommand('strings ~/.config/huawei"cloud"/secrets/x.json').decision, 'deny');
 });
 
-
 test('ShowServerPassword is a blocked secret operation and denies plaintext reads (#651)', () => {
   const policy = loadPolicy();
   assert.ok(policy.blockedSecretOperations.includes('ShowServerPassword'));
