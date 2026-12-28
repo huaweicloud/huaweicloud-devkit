@@ -12,7 +12,6 @@ import {
   loadPolicy,
   redactSecrets,
 } from '../plugins/huaweicloud-core/src/safety-policy.ts';
-import { redactEvidenceText } from '../plugins/huaweicloud-core/src/safety/redact.ts';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -204,7 +203,8 @@ test('redactSecrets masks opaque blob keys (user_data / metadata / private_key) 
   assert.match(redacted[5], /private_key=<redacted>/);
 });
 
-test('redactSecrets JSON string path reuses object redaction and falls back to regex', () => {
+test('redactSecrets JSON string path reuses object redaction and falls back to regex', async () => {
+  const { redactEvidenceText } = await import('../plugins/huaweicloud-core/src/safety/redact.ts');
   // JSON.parse decodes unicode-escaped keys before key-name matching.
   assert.equal(
     redactSecrets('{"pass\\u0077ord":"Secret123","note":"keep"}'),
