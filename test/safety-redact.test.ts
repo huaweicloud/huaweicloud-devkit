@@ -12,6 +12,7 @@ import {
   loadPolicy,
   redactSecrets,
 } from '../plugins/huaweicloud-core/src/safety-policy.ts';
+import { redactEvidenceText } from '../plugins/huaweicloud-core/src/safety/redact.ts';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -201,4 +202,107 @@ test('redactSecrets masks opaque blob keys (user_data / metadata / private_key) 
   assert.match(redacted[3], /user_data=<redacted>/);
   assert.match(redacted[4], /metadata.db_password=<redacted>/);
   assert.match(redacted[5], /private_key=<redacted>/);
+});
+
+test('redactSecrets JSON string path reuses object redaction and falls back to regex', () => {
+  // JSON.parse decodes unicode-escaped keys before key-name matching.
+  assert.equal(
+    redactSecrets('{"pass\\u0077ord":"Secret123","note":"keep"}'),
+    '{"password":"<redacted>","note":"keep"}',
+  );
+  // Arrays and nested objects go through the recursive object path and
+  // serialize back to compact JSON.
+  assert.equal(
+    redactSecrets('[{"password":"p1","nested":{"token":"t1","normal":"v"}}]'),
+    '[{"password":"<redacted>","nested":{"token":"<redacted>","normal":"v"}}]',
+  );
+  // Invalid JSON falls back to the regex path.
+  const broken = redactSecrets('{ "password": "Secret123", not-json }');
+  assert.doesNotMatch(broken, /Secret123/);
+  assert.match(broken, /<redacted>/);
+  // The evidence entry shares the same JSON-aware string path.
+  assert.equal(redactEvidenceText('{"pass\\u0077ord":"Secret123"}'), '{"password":"<redacted>"}');
+});
+
+test('redactSecrets derives its key vocabulary from the supplied policy', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hwc-policy-'));
+  try {
+    writeFileSync(
+      join(dir, 'policy.json'),
+      JSON.stringify({
+        secretKeyNamePatterns: ['widget'],
+        exactSecretKeyNamePatterns: [],
+        blobSecretKeyNamePatterns: [],
+        xmlSecretTagPatterns: [],
+        boundarySecretKeyNamePatterns: [],
+      }),
+    );
+    const policy = loadPolicy(join(dir, 'policy.json'));
+    // A policy pattern no hardcoded regex knows still redacts both formats.
+    assert.equal(redactSecrets('widget: value-1', policy), 'widget: <redacted>');
+    assert.equal(redactSecrets('--widget=value-2', policy), '--widget=<redacted>');
+    const obj = redactSecrets({ widget: 'value-3', normal: 'keep' }, policy) as {
+      widget: string;
+      normal: string;
+    };
+    assert.equal(obj.widget, '<redacted>');
+    assert.equal(obj.normal, 'keep');
+    // Unrelated keys stay untouched.
+    assert.equal(redactSecrets('note: keep', policy), 'note: keep');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('policy extension fields default to empty arrays for older policy files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hwc-policy-'));
+  try {
+    writeFileSync(join(dir, 'policy.json'), '{"secretKeyNamePatterns": ["token"]}');
+    const partial = loadPolicy(join(dir, 'policy.json')) as unknown as Record<string, unknown>;
+    assert.deepEqual(partial.exactSecretKeyNamePatterns, []);
+    assert.deepEqual(partial.blobSecretKeyNamePatterns, []);
+    assert.deepEqual(partial.xmlSecretTagPatterns, []);
+    assert.deepEqual(partial.boundarySecretKeyNamePatterns, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('redactSecrets covers v2 key variants (pwd / adminPass / input_value) on object and XML paths', () => {
+  const obj = redactSecrets({ pwd: 'pw', adminPass: 'ap', input_value: 'iv', normal: 'keep' }) as {
+    pwd: string;
+    adminPass: string;
+    input_value: string;
+    normal: string;
+  };
+  assert.equal(obj.pwd, '<redacted>');
+  assert.equal(obj.adminPass, '<redacted>');
+  assert.equal(obj.input_value, '<redacted>');
+  assert.equal(obj.normal, 'keep');
+  assert.equal(redactSecrets('<pwd>abc123</pwd>'), '<pwd><redacted></pwd>');
+  assert.equal(redactSecrets('<password>abc123</password>'), '<password><redacted></password>');
+  assert.equal(redactSecrets('<password>abc123</passwd>'), '<password>abc123</passwd>');
+});
+
+test('redactSecrets keeps auth-header multi-word redaction, AK/SK boundaries, and secret:// refs', () => {
+  assert.equal(
+    redactSecrets('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'),
+    'Authorization: <redacted>',
+  );
+  const quotedAk = redactSecrets('pydinct error near {"AK":"AKIAXXXX","SK":"seCrEt"} trailing');
+  assert.doesNotMatch(quotedAk, /AKIAXXXX|seCrEt/);
+  assert.match(quotedAk, /trailing/);
+  for (const prose of ['task: migrate the database', 'risk: high severity', 'disk: 100GB']) {
+    assert.equal(redactSecrets(prose), prose, `${prose} must survive verbatim`);
+  }
+  assert.equal(redactSecrets('--secret-ref=secret://user/hw-sk'), '--secret-ref=secret://user/hw-sk');
+  assert.equal(redactSecrets('secret://user/hw-sk'), 'secret://user/hw-sk');
+  assert.equal(redactSecrets('{"ref":"secret://user/hw-sk"}'), '{"ref":"secret://user/hw-sk"}');
+});
+
+test('redactSecrets does not mis-redact compound keys such as tokenizer', () => {
+  assert.equal(redactSecrets('tokenize=abc\ntokenizer=xyz'), 'tokenize=abc\ntokenizer=xyz');
+  const obj = redactSecrets({ tokenizer: 'xyz', token: 't1' }) as { tokenizer: string; token: string };
+  assert.equal(obj.tokenizer, 'xyz');
+  assert.equal(obj.token, '<redacted>');
 });
