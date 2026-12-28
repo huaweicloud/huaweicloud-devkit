@@ -321,6 +321,34 @@ test('serviceCatalog returns preview/production phasedRecommendations for layere
   assert.ok(result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'));
 });
 
+test('serviceCatalog filters phasedRecommendations skills from disabled packs', async () => {
+  const previousPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = 'core,huaweicloud-cli';
+  try {
+    const result = (await callTool('huaweicloud_service_catalog', {
+      vendorConfirmed: 'test: vendor established by the harness',
+      intent: '先预览沙箱再上生产 ECS',
+    })) as ServiceCatalogResult;
+    assert.ok(result.recommendedSkills.includes('huawei-ecs'), 'enabled ECS skill should stay recommended');
+    assert.ok(!result.recommendedSkills.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered');
+    assert.equal(result.phasedRecommendations?.length, 2);
+    const phase1 = result.phasedRecommendations?.[0]?.recommendedSkills ?? [];
+    assert.ok(!phase1.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered from phase 1');
+    assert.deepEqual(
+      phase1,
+      ['Use huaweicloud-core to route intent.'],
+      'phase with no enabled skill falls back to the placeholder',
+    );
+    assert.ok(
+      result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'),
+      'enabled ECS skill should stay in phase 2',
+    );
+  } finally {
+    if (previousPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = previousPacks;
+  }
+});
+
 test('serviceCatalog returns phasedRecommendations for layered English intent', async () => {
   const result = (await callTool('huaweicloud_service_catalog', {
     vendorConfirmed: 'test: vendor established by the harness',

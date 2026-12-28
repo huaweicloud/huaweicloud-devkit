@@ -305,10 +305,11 @@ export function serviceCatalog(intent: string = '') {
   // not send the agent to a loader that will refuse (same filter searchDocs
   // applies to its index).
   const enabled = resolveEnabledPacks();
-  const gated = recommendedSkills.filter((skill) => {
+  const isSkillEnabled = (skill: string) => {
     const owner = SKILL_OWNER.get(skill);
     return !owner || enabled.has(owner);
-  });
+  };
+  const gated = recommendedSkills.filter((skill) => isSkillEnabled(skill));
   let recommendedServices = [...new Set(matched.flatMap((r) => r.services))].slice(0, 5);
 
   // Deployment intent must land on a compute/hosting recommendation, never a
@@ -399,11 +400,9 @@ export function serviceCatalog(intent: string = '') {
       siteBuildZh(it) ||
       /\b(?:deploy|deployment|deploying|host|hosting|hosted|publish|publishing|preview)\b/i.test(it));
   if (deploymentIntent) {
-    const enabledOwner = (skill: string) => {
-      const owner = SKILL_OWNER.get(skill);
-      return !owner || enabled.has(owner);
-    };
-    const fallbacks = ['huawei-sandbox', 'huawei-ecs'].filter((skill) => !gated.includes(skill) && enabledOwner(skill));
+    const fallbacks = ['huawei-sandbox', 'huawei-ecs'].filter(
+      (skill) => !gated.includes(skill) && isSkillEnabled(skill),
+    );
     gated.unshift(...fallbacks);
     // The sandbox leads a deployment intent (the pre-existing doctrine the
     // reorder block carried): whatever order the unshift produced, hoist it.
@@ -440,15 +439,16 @@ export function serviceCatalog(intent: string = '') {
     const phaseTexts = [phasedMatch[1] ?? '', phasedMatch[2] ?? ''];
     const phaseMatched = phaseTexts.map((text) => matchRoutes(text));
     if (phaseMatched.some((routes) => routes.length > 0)) {
-      phasedRecommendations = phaseMatched.map((routes, index) => ({
-        phase: index + 1,
-        label: index === 0 ? 'preview' : 'production',
-        intent: (phaseTexts[index] ?? '').trim(),
-        recommendedSkills: routes.length
-          ? [...new Set(routes.flatMap((r) => r.skills))]
-          : ['Use huaweicloud-core to route intent.'],
-        recommendedServices: [...new Set(routes.flatMap((r) => r.services))],
-      }));
+      phasedRecommendations = phaseMatched.map((routes, index) => {
+        const phaseSkills = [...new Set(routes.flatMap((r) => r.skills))].filter((skill) => isSkillEnabled(skill));
+        return {
+          phase: index + 1,
+          label: index === 0 ? 'preview' : 'production',
+          intent: (phaseTexts[index] ?? '').trim(),
+          recommendedSkills: phaseSkills.length ? phaseSkills : ['Use huaweicloud-core to route intent.'],
+          recommendedServices: [...new Set(routes.flatMap((r) => r.services))],
+        };
+      });
     }
   }
 
