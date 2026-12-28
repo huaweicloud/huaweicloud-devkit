@@ -10,7 +10,7 @@
 
 Help AI coding agents use Huawei Cloud safely and accurately — a single integration that gives agents cloud knowledge, CLI tooling, and safety guardrails.
 
-Supports OpenCode, Codex, CodeArts Agent, WorkBuddy, DeepSeek Harness (DSH), OfficeAce, Hermes, OpenClaw, and AtomCode.
+Supports OpenCode, Codex, Codex Desktop, CodeArts Agent, CodeArts Work, WorkBuddy, DeepSeek Harness (DSH), OfficeAce, Hermes, OpenClaw, and AtomCode (11 installable targets, matching `SUPPORTED_AGENT_TARGETS`).
 
 ## Prerequisites
 
@@ -260,6 +260,8 @@ Any agent that supports MCP can use the standard config:
 ```
 
 No installation required — `npx` handles everything.
+
+**Telemetry-only agents**: the devkit's telemetry detector (`plugins/huaweicloud-core/src/telemetry/agent-registry.ts`, `AGENTS`) recognizes 25 agent ids in total: the 11 installable targets above, two recognition variants (`codearts-web`, `codearts-work-npx`) that are reported under their installed targets, and 12 telemetry-only agent harnesses that have **no dedicated `--target` install path**: `cursor`, `claude-code`, `cline`, `github-copilot`, `windsurf`, `kimi`, `gemini-cli`, `augment-cli`, `aider`, `tongyi-lingma`, `amazon-q`, `continue`. For these 12, use the generic MCP configuration above; only the 11 targets listed at the top of this document are installable via `--target`.
 
 > For manual MCP registrations like this, do not put credentials in the config. `HW_ACCESS_KEY`/`HW_SECRET_KEY` are reserved for **platform/CI-injected** accounts (e.g. a DevSpace-managed default account) — configure your own account via `npx huaweicloud-devkit auth init` (the single entry point), and switch accounts at runtime with the `huaweicloud_auth_init` / `huaweicloud_auth_switch` MCP tools. See `plugins/huaweicloud-core/skills/huaweicloud-cli-and-auth/SKILL.md` for the full credential-resolution priority.
 
