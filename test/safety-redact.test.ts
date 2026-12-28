@@ -362,6 +362,20 @@ test('redactSecrets leaves non-sensitive JSON text byte-stable', () => {
   assert.equal(redactSecrets('{"a":"\\u00e9"}'), '{"a":"\\u00e9"}');
 });
 
+test('redactSecrets covers access_key_id / accessKeyId / access-key-id across all paths (#1308 F1)', () => {
+  for (const key of ['access_key_id', 'accessKeyId', 'access-key-id']) {
+    assert.equal(redactSecrets(`${key}=SECRETVAL`), `${key}=<redacted>`, `string key ${key}`);
+    assert.equal(redactSecrets(`${key}: SECRETVAL`), `${key}: <redacted>`, `colon key ${key}`);
+    assert.equal(
+      redactSecrets(`{"${key}":"SECRETVAL","note":"keep"}`),
+      `{"${key}":"<redacted>","note":"keep"}`,
+      `JSON string key ${key}`,
+    );
+    const obj = redactSecrets({ [key]: 'SECRETVAL' }) as Record<string, string>;
+    assert.equal(obj[key], '<redacted>', `object key ${key}`);
+  }
+});
+
 test('redactSecrets redacts space-separated secret flags without swallowing operation names (#651)', () => {
   assert.equal(
     redactSecrets('hcloud ECS CreateServers --adminPass MySecret123'),

@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "secretKeyNamePatterns": [
-    "access[^\\s,;:=\"'\\\\/]*key",
+    "access[^\\s,;:=\"'\\\\/]*key(?:[^\\s,;:=\"'\\\\/]*(?:id|secret))?",
     "secret[^\\s,;:=\"'\\\\/]*key",
     "secret[^\\s,;:=\"'\\\\/]*string",
     "secret[^\\s,;:=\"'\\\\/]*binary",
