@@ -126,8 +126,11 @@ export function redactSecrets(value: unknown, policy: Policy = DEFAULT_POLICY): 
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (parsed !== null && typeof parsed === 'object') {
-          const serialized = JSON.stringify(redactSecrets(parsed, policy));
-          if (typeof serialized === 'string') return serialized;
+          const redacted = redactSecrets(parsed, policy);
+          // Only take the serialized round-trip when a key actually changed:
+          // for non-sensitive JSON it would otherwise reformat the text and
+          // lose precision on large integers.
+          if (JSON.stringify(redacted) !== JSON.stringify(parsed)) return JSON.stringify(redacted);
         }
       } catch {
         // Not valid JSON — fall back to the regex redaction path.
