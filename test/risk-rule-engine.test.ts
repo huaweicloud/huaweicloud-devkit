@@ -7,6 +7,8 @@ import {
   evaluateDeployPlan,
   loadRiskRules,
 } from '../plugins/huaweicloud-core/src/risk-rule-engine.ts';
+import { TOOL_DEFINITIONS } from '../plugins/huaweicloud-core/src/tool-definitions.ts';
+import { TOOL_SCHEMAS } from '../plugins/huaweicloud-core/src/tool-schemas.ts';
 
 test('loadRiskRules loads the public catalog', () => {
   const catalog = loadRiskRules();
@@ -954,4 +956,100 @@ test('ECS DeleteServers risk rules cover omitted, false, both-true and mixed fla
     'cascade remediation must not claim false flags keep the resources',
   );
   assert.match(cascade.remediation, /delete_on_termination/);
+});
+
+// ===== #673 item 2: shell expansion shadows must not bypass deny rules =====
+
+test('evaluateCommandRisk shell expansion shadows keep deny parity (#673 item 2)', () => {
+  const plain = [
+    'hcloud VPC CreateSecurityGroupRule --security_group_rule.protocol=tcp --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
+    'hcloud ECS DeleteServers --servers.1.id=i-1 --force',
+  ];
+  for (const cmd of plain) {
+    assert.equal(evaluateCommandRisk(cmd).decision, 'deny', cmd);
+  }
+
+  const obfuscated = [
+    "h$'\\x63'loud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0",
+    'hcl"oud" VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
+    '$(echo hcloud) VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
+    '`echo hcloud` VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
+    'h${EMPTY}cloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=${CIDR:-0.0.0.0/0}',
+    '$(env) | grep HW_ACCESS_KEY',
+    'hcloud ECS DeleteServers --servers.1.id=i-1 --force',
+  ];
+  for (const cmd of obfuscated.slice(0, -1)) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'deny', cmd);
+  }
+  for (const cmd of obfuscated) {
+    assert.equal(evaluateCommandRisk(cmd).decision, 'deny', cmd);
+  }
+
+  // Plain non-obfuscated read commands still allow.
+  assert.equal(evaluateCommandRisk('hcloud ECS NovaListServers --limit=1').decision, 'allow');
+});
+
+// ===== #673 item 4: space/dotted adminPass in command stage =====
+
+test('evaluateCommandRisk warns on space-separated and dotted adminPass with redacted evidence (#673 item 4)', () => {
+  for (const cmd of [
+    'hcloud ECS CreateServers --adminPass MySecret123',
+    'hcloud ECS CreateServers --server.1.adminPass MySecret123',
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'warn', cmd);
+    const finding = result.findings.find((f) => f.ruleId === 'hwc-command-secret-in-arg');
+    assert.ok(finding, `${cmd} must carry hwc-command-secret-in-arg`);
+    assert.match(finding.evidence, /<redacted>/);
+    assert.doesNotMatch(JSON.stringify(result), /MySecret123/);
+  }
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --adminPass <password>').findings.length, 0);
+  assert.equal(
+    evaluateCommandRisk('hcloud ECS CreateServers --server.1.adminPass <password>').findings.length,
+    0,
+  );
+  assert.equal(evaluateCommandRisk('hcloud ECS CreateServers --password --region=cn-north-4').findings.length, 0);
+});
+
+// ===== #673 item 5: malformed JSON artifact / nested deploy plan =====
+
+test('malformed JSON artifacts and nested deploy plans fail closed with risk=invalid (#673 item 5)', () => {
+  const artifact = evaluateArtifacts([{ path: 'bad.json', content: '{not-valid-json!!!' }]);
+  assert.equal(artifact.decision, 'deny');
+  assert.equal(artifact.risk, 'invalid');
+  assert.equal(artifact.findings[0]?.ruleId, 'invalid-input');
+  assert.match(artifact.findings[0]?.message ?? '', /malformed JSON/);
+
+  const malformedPlans: unknown[] = [
+    '{{{{',
+    { plan: '{{{{' },
+    { nested: { content: '{{{{' } },
+  ];
+  for (const plan of malformedPlans) {
+    const result = evaluateDeployPlan(plan);
+    assert.equal(result.decision, 'deny', JSON.stringify(plan));
+    assert.equal(result.risk, 'invalid', JSON.stringify(plan));
+    assert.equal(result.findings[0]?.ruleId, 'invalid-input');
+  }
+
+  // Valid JSON stays evaluable and escalated JSON-quote shapes do not regress.
+  assert.notEqual(evaluateArtifacts([{ path: 'ok.json', content: '{"a":1}' }]).risk, 'invalid');
+  assert.equal(
+    evaluateArtifacts([{ path: 'escaped.json', content: '{\\"Statement\\":[{\\"Effect\\":\\"Allow\\",\\"Action\\":[\\"*\\"]}]}' }])
+      .decision,
+    'deny',
+  );
+  assert.notEqual(evaluateDeployPlan({ app: 'x' }).risk, 'invalid');
+});
+
+// ===== #673 item 6: repository-side MCP tool definition count =====
+
+test('repository-side MCP tool definitions match schema registry (#673 item 6)', () => {
+  const names = TOOL_DEFINITIONS.map((tool) => tool.name);
+  const schemaNames = Object.keys(TOOL_SCHEMAS);
+  assert.ok(names.length > 0);
+  assert.equal(new Set(names).size, names.length, 'tool names must be unique');
+  assert.equal(names.length, schemaNames.length, 'tools/list definitions and schemas must be 1:1');
+  assert.deepEqual([...names].sort(), [...schemaNames].sort());
 });
