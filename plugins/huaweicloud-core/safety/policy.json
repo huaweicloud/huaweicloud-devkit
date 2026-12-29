@@ -99,6 +99,7 @@
     "BatchDelete",
     "Update",
     "Modify",
+    "Change",
     "Resize",
     "Reboot",
     "Stop",

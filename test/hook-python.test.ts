@@ -264,6 +264,33 @@ test('python hook write-gate blocks prefixed destructive ops (NovaDelete*/Reset*
   }
 });
 
+test('python hook write-gate blocks Change* operations and keeps reads allowed (#671)', () => {
+  for (const cmd of [
+    'hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x',
+    'hcloud ECS ChangeServerChargeMode --server_id=x',
+    'hcloud VPC ChangeVpc --vpc_id=x',
+  ]) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0, cmd);
+    const reason = JSON.parse(result.stdout);
+    assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
+    assert.match(reason, /write|plan|approv/i, cmd);
+  }
+  for (const cmd of [
+    'hcloud ECS ListServers',
+    'hcloud ECS ShowServer --server_id=x',
+    'hcloud VPC DescribeVpcs',
+    'hcloud ECS NovaListServers',
+    'hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT',
+  ]) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0, cmd);
+    assert.equal(JSON.parse(result.stdout), null, `${cmd} should stay allowed`);
+  }
+});
+
 test('python hook write-gate still allows read-only Nova ops', () => {
   const result = runEvaluate('terminal', { command: 'hcloud ECS NovaListServers --limit=1' });
   if (pythonUnavailable(result)) return;

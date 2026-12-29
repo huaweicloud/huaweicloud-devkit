@@ -66,6 +66,16 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['echo run auth init yourself', 'allow'],
   // Write gate: separators, command positions, obfuscation.
   ['hcloud ECS CreateServers --server.name=x', 'deny'],
+  // #671: Change* operations are writes on both layers; read controls
+  // (including a List* operation carrying the Change substring) stay allow.
+  ['hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x', 'deny'],
+  ['hcloud ECS ChangeServerChargeMode --server_id=x', 'deny'],
+  ['hcloud VPC ChangeVpc --vpc_id=x', 'deny'],
+  ['hcloud ECS ListServers', 'allow'],
+  ['hcloud ECS ShowServer --server_id=x', 'allow'],
+  ['hcloud VPC DescribeVpcs', 'allow'],
+  ['hcloud ECS NovaListServers', 'allow'],
+  ['hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT', 'allow'],
   ['hcloud ECS ListServers\nhcloud ECS CreateServers --server.name=x', 'deny'],
   ['echo hello\nhcloud ECS CreateServers --server.name=x', 'deny'],
   ['hcloud ECS ListServers & hcloud ECS DeleteServers', 'deny'],
