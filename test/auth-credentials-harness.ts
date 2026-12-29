@@ -97,7 +97,7 @@ export function withTempHome(fn: (home: string) => void | Promise<void>): void |
   delete process.env.HCLOUD_BIN_ARGS_JSON;
   delete process.env.HCLOUD_FAKE_LOG;
   const cleanup = () => {
-    for (const key of Object.keys(previous)) {
+    for (const key of Object.keys(previous) as Array<keyof typeof previous>) {
       const value = previous[key];
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
