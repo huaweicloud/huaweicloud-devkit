@@ -5,7 +5,12 @@
 
 import { resolveAndApplyProjectId } from './project-id.ts';
 import { readKooCliProfiles, runHcloudProfileDelete } from './reconcile.ts';
-import { readGlobalCredentials, writeGlobalCredentials, writeObsConfig } from './credentials.ts';
+import {
+  backupGlobalCredentials,
+  readGlobalCredentials,
+  writeGlobalCredentials,
+  writeObsConfig,
+} from './credentials.ts';
 import { findHcloudBin } from '../hcloud-probe.ts';
 import { readLineQuestion, readSecret } from '../lib/cli-io.ts';
 import { resolveSecretValue } from '../lib/secret-vault/store.ts';
@@ -80,6 +85,9 @@ export async function cmdAuthInit(): Promise<void> {
   const akValue = resolveSecretValue(ak) ?? ak;
   const skValue = resolveSecretValue(sk) ?? sk;
   const rawStored = readGlobalCredentials();
+  // #572 B-03: back up the existing S1 before overwriting it, matching the
+  // auth_switch persist contract. A first-run init (no vault yet) is a no-op.
+  backupGlobalCredentials();
   writeGlobalCredentials({
     ak: preserveRefForm(akValue, rawStored?.ak),
     sk: preserveRefForm(skValue, rawStored?.sk),

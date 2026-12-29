@@ -13,6 +13,7 @@ import {
 import { fingerprint } from '../../auth/reconcile.ts';
 import {
   persistCredentials,
+  rejectPersistedSecurityToken,
   clearImportFile,
   pendingConfirms,
   consumedConfirms,
@@ -98,15 +99,6 @@ async function handleAuthSwitch(args: ToolArgs = {}, opts: CallToolOptions = {})
     throw new Error('ak and sk are required (or provide creds-import.json for mode=import).');
   }
 
-  if (action === 'persist' && !String(region || '').trim()) {
-    return {
-      status: 'error',
-      scope: 'invalid_region',
-      error:
-        'region is required to persist credentials. Pass --region, or include "region" in creds-import.json (mode=import).',
-    };
-  }
-
   if (action === 'temporary') {
     setRuntimeCredentials(ak, sk, securityToken || undefined, region);
     refreshUserHashAfterAuthChange();
@@ -119,6 +111,24 @@ async function handleAuthSwitch(args: ToolArgs = {}, opts: CallToolOptions = {})
   }
 
   // action === 'persist'
+  // R3 (D-2): reject STS persistence before region validation, the conflict
+  // probe, backup and needs_confirmation — a doomed persist must not refresh
+  // .bak or mint a confirm token. Imported credentials keep the non-replayable
+  // rejection cleanup (clearImportFile) the post-conflict path performed.
+  if (String(securityToken || '')) {
+    if (importedFromFile) clearImportFile();
+    return rejectPersistedSecurityToken();
+  }
+
+  if (!String(region || '').trim()) {
+    return {
+      status: 'error',
+      scope: 'invalid_region',
+      error:
+        'region is required to persist credentials. Pass --region, or include "region" in creds-import.json (mode=import).',
+    };
+  }
+
   // Strict resolved read through the shared seam: the conflict check and
   // displayed fingerprints must compare plaintext against plaintext when S1
   // holds secret:// refs, and an unresolvable ref fails loud instead of
