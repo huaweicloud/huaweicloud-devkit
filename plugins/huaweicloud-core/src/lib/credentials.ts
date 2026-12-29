@@ -121,13 +121,19 @@ export function preserveRefForm(plaintext: string, rawStored: unknown): string {
   return plaintext;
 }
 
+// R3 rejection contract shared by the persist handler's early check and
+// persistCredentials itself: temporary STS credentials can never be persisted.
+export function rejectPersistedSecurityToken() {
+  return {
+    status: 'error',
+    error: 'Temporary STS credentials cannot be persisted (R3). Use action=temporary.',
+    scope: 'rejected',
+  };
+}
+
 export function persistCredentials(ak: string, sk: string, securityToken: string, region: string) {
   if (String(securityToken || '')) {
-    return {
-      status: 'error',
-      error: 'Temporary STS credentials cannot be persisted (R3). Use action=temporary.',
-      scope: 'rejected',
-    };
+    return rejectPersistedSecurityToken();
   }
   // Incoming values may themselves be secret:// refs (auth_switch mode=
   // memory with refs, or a creds-import.json carrying them). Resolve them
