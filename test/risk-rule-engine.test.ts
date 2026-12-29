@@ -1086,67 +1086,68 @@ test('evaluateArtifacts and evaluateDeployPlan fail closed on malformed JSON (#6
   assert.notEqual(evaluateDeployPlan('deploy a static site').risk, 'invalid');
 });
 
-// ===== #673 item 2 (QA): no-output command substitutions & printf formats =====
+// ===== #673 item 2 (QA): fail-closed unparsed shells + parseable subset parity =====
 
-test('evaluateCommandRisk treats no-output command substitutions as empty output (#673 item 2)', () => {
-  const cases: Array<{ ruleId: string; plain: string; obfuscated: string[] }> = [
-    {
-      ruleId: 'hwc-command-credential-file',
-      plain: 'cat ~/.hcloud/config',
-      obfuscated: [
-        'cat ~/.h$(true)cloud/config',
-        'cat ~/.h$( :)cloud/config',
-        'cat ~/.h$(>/dev/null)cloud/config',
-        'cat ~/.h`true`cloud/config',
-        'cat ~/.h$((true) )cloud/config',
-      ],
-    },
-    {
-      ruleId: 'hwc-network-public-admin-port',
-      plain:
-        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0/0',
-      obfuscated: [
-        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(true)/0',
-        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(:)/0',
-        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(>/dev/null)/0',
-        'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0`true`/0',
-      ],
-    },
-    {
-      ruleId: 'hwc-command-encoded-shell-exec',
-      plain: 'echo aGVsbG8= | base64 -d | bash',
-      obfuscated: [
-        'echo aGVsbG8= | base$(true)64 -d | bash',
-        'echo aGVsbG8= | base$(:)64 -d | bash',
-        'echo aGVsbG8= | base$(>/dev/null)64 -d | bash',
-        'echo aGVsbG8= | base`true`64 -d | bash',
-      ],
-    },
-    {
-      ruleId: 'hwc-destructive-delete-operation',
-      plain: 'hcloud ECS DeleteServer --id x',
-      obfuscated: [
-        'hcloud ECS $(true) DeleteServer --id x',
-        'hcloud ECS$(:) DeleteServer --id x',
-        'hcloud ECS $(>/dev/null) DeleteServer --id x',
-        'hcloud ECS `true` DeleteServer --id x',
-        'hcloud ECS $( (true) ) DeleteServer --id x',
-        'hcloud ECS $(true; echo DeleteServer) --id x',
-        'hcloud $(echo ECS; true; echo DeleteServer) --id x',
-      ],
-    },
+test('evaluateCommandRisk preserves command substitution whitespace boundaries like the plain command (#673 item 2)', () => {
+  const plainEncoded = evaluateCommandRisk('echo aGVsbG8= | base64 -d | bash');
+  assert.equal(plainEncoded.decision, 'deny');
+  for (const cmd of [
+    "echo aGVsbG8= | base64$(echo ' -d') | bash",
+    "echo aGVsbG8= | base64$(printf ' -d') | bash",
+    "echo aGVsbG8= | base64$(printf '%b' ' -d') | bash",
+    "echo aGVsbG8= | base64$(echo $' -d') | bash",
+    "echo aGVsbG8= | base64$(echo ' -d ') | bash",
+  ]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, plainEncoded.decision, cmd);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-command-encoded-shell-exec'),
+      `${cmd} must hit hwc-command-encoded-shell-exec like the plain command`,
+    );
+  }
+
+  assertDeleteServerEquivalents([
+    "hcloud ECS$(echo ' DeleteServer') --id x",
+    "hcloud $(printf 'ECS ')DeleteServer --id x",
+    "hcloud $(printf '%s ' ECS)DeleteServer --id x",
+    "hcloud $(printf 'ECS %s\\n' DeleteServer) --id x",
+    "hcloud $(echo ECS)$(echo ' DeleteServer') --id x",
+    "hcloud $(printf '%s\\n' 'ECS ')$(echo DeleteServer) --id x",
+  ]);
+});
+
+test('evaluateCommandRisk denies unparsed shell substitutions fail-closed (#673 item 2)', () => {
+  const cases: Array<[label: string, command: string]> = [
+    ['unknown command', 'hcloud ECS $(true) DeleteServer --id x'],
+    ['colon builtin', 'hcloud ECS $(:) DeleteServer --id x'],
+    ['assignment prefix', 'hcloud ECS $(VAR=1 echo DeleteServer) --id x'],
+    ['command wrapper', 'hcloud ECS $(command echo DeleteServer) --id x'],
+    ['builtin wrapper', 'hcloud ECS $(builtin echo DeleteServer) --id x'],
+    ['env wrapper', 'hcloud ECS $(env echo DeleteServer) --id x'],
+    ['redirection argument', 'hcloud ECS $(echo DeleteServer 2>/dev/null) --id x'],
+    ['redirection-only body', 'hcloud ECS $(>/dev/null) DeleteServer --id x'],
+    ['subshell body', 'hcloud ECS $( (echo DeleteServer) ) --id x'],
+    ['pipe inside substitution', 'hcloud ECS $(echo DeleteServer | cat) --id x'],
+    ['dynamic variable inside substitution', 'hcloud ECS $(echo $OP) --id x'],
+    ['backtick unknown command', 'hcloud ECS `true` DeleteServer --id x'],
+    ['unsupported printf %c conversion', 'hcloud ECS $(printf "%c" D)eleteServer --id x'],
+    ['unsupported printf %c credential path', "cat ~/.h$(printf '%c' c)loud/config"],
+    ['unanchored printf conversion mix', "hcloud ECS $(printf 'ECS%c %s' X DeleteServer) --id x"],
+    ['unknown command credential path', 'cat ~/.h$(true)cloud/config'],
+    ['unknown command encoded shell', 'echo aGVsbG8= | base$(true)64 -d | bash'],
+    [
+      'unknown command public port',
+      'hcloud VPC CreateSecurityGroupRule --security_group_rule.port_range_min=22 --security_group_rule.remote_ip_prefix=0.0.0.0$(true)/0',
+    ],
+    ['wrapper-elevated credential path', 'cat ~/.h$(command echo cloud)/config'],
   ];
-  for (const { ruleId, plain, obfuscated } of cases) {
-    const plainResult = evaluateCommandRisk(plain);
-    const plainRule = plainResult.findings.find((finding) => finding.ruleId === ruleId);
-    assert.ok(plainRule, `${plain} must hit ${ruleId}`);
-    for (const cmd of obfuscated) {
-      const result = evaluateCommandRisk(cmd);
-      assert.equal(result.decision, plainResult.decision, `${cmd} must match plain decision`);
-      const finding = result.findings.find((item) => item.ruleId === ruleId);
-      assert.ok(finding, `${cmd} must hit ${ruleId} like ${plain}`);
-      assert.equal(finding.severity, plainRule.severity);
-    }
+  for (const [label, cmd] of cases) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'deny', `${label}: ${cmd} must deny fail-closed`);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
+      `${label}: ${cmd} must carry hwc-command-obfuscated-shell-unparsed`,
+    );
   }
 });
 

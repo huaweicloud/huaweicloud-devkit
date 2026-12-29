@@ -10,10 +10,15 @@
 
 1. `ruleTextCandidates` / `conditionMatches`：command 阶段按 context 缓存候选阴影（原文优先，证据仍用原文）。
    - 候选链：去行续接 → `decodeAnsiCSpans` → 去 shell 引号 → 命令替换展开（保留替换体文本）+ 空输出副本人（`keepUnknownBodies=false`）→ 规范化。
-2. `evaluateCommandSubstitution` / `expandCommandSubstitutions` / `collapseShellExpansions`：
-   - `$(…)` 与反引号内的 echo/printf 按引号感知切词并重建输出；支持多命令分隔符（`;`/`&&`/`||`/`|`/换行，括号深度内不拆分）、ANSI-C 空白转义、子壳 `( … )` 解包。
-   - 未知/非 echo/printf 命令（`true`、`:`、重定向-only、子壳等）在空输出副本中产出空串，不把命令名注入词流；保留替换体文本的候选并存，维持 `$(env) | grep HW_ACCESS_KEY` 类检出。
-3. `printfOutput`：按 bash printf 语义解析完整转换说明 `%[flags][width][.precision][sb]`（flags 含 `-+ #0'`、width/precision 支持数字与 `*`），应用精度截断与宽度填充（`-`/负宽度左对齐）；单占位符格式串循环复用直至参数耗尽，`%%` 输出 `%` 且不消耗参数。
+2. 可解析子集（等价明文判定）：
+   - `$(…)` 与反引号内仅简单静态 `echo`/`printf` 命令按引号感知切词并重建输出；支持多命令分隔符（`;`/`&&`/`||`/换行）、ANSI-C 空白转义/引号词边界、`printf` `%s`/`%b` 的 flags/width/precision（含 `*`）与格式复用（`%%` 不消耗参数）。
+   - 命令替换输出仅按 shell 语义去除尾随换行（`replace(/\n+$/, '')`），保留前导/尾随空格作为词边界，修复原 `trim()` 把相邻 token 粘连导致的绕过。
+3. 未解析形态 fail-closed：
+   - `segmentNeedsFailClosed` / `splitCommandSegments` 识别重定向（`<`/`>`）、子壳（`(`/`)`）、命令替换内管道/后台（`|`/`&`）、动态参数/变量展开（`$…`）等语法；
+   - `evaluateCommandSubstitution` 对首词非 `echo`/`printf` 的命令（未知命令、`VAR=1` 赋值前缀、`command`/`builtin`/`env` 包装）与嵌套反引号标记不可重建原因，不再尝试“空输出/保留体”猜测；
+   - `printfPass` 改为锚定匹配 `^%[flags][width][.precision][sb]`，不支持或无法锚定解析的转换（`%c`、位置参数、孤立 `%`）立即标记 `unsupportedPrintf` 并中止，不再跳字面文本去错配后续 `%s`；
+   - `evaluateCommandRisk` 在存在解析问题时：若 `unsupportedPrintf`、或任一候选已命中规则、或原始命令命中风险上下文（云 CLI/凭据路径/编码 shell/破坏性操作等 `SHELL_RISK_CONTEXT_RE`），直接返回 `deny` 并前置 synthetic finding `hwc-command-obfuscated-shell-unparsed`（附原因与 remediation）；纯常规非云展开不触碰既有 hook residual 允许契约（保持 hook-parity 电池通过）。
+4. 证据与展示：仍使用原始命令文本，synthetic finding 的 evidence 经既有脱敏 `excerpt`。
 
 ## 项 4/5/6 一致性
 

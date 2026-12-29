@@ -339,7 +339,16 @@ function echoOutput(words: string[]): string {
   return escape ? decodeShellEscapes(joined) : joined;
 }
 
-const PRINTF_SPEC_RE = /%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?([sb])/;
+const PRINTF_SPEC_RE = /^%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?([sb])/;
+
+interface ShellParseState {
+  issue?: string;
+  unsupportedPrintf?: boolean;
+}
+
+function noteShellParseIssue(state: ShellParseState | undefined, reason: string): void {
+  if (state && !state.issue) state.issue = reason;
+}
 
 function printfPad(value: string, width: number, flags: string): string {
   if (value.length >= Math.abs(width)) return value;
@@ -347,7 +356,12 @@ function printfPad(value: string, width: number, flags: string): string {
   return width < 0 || flags.includes('-') ? value + pad : pad + value;
 }
 
-function printfPass(format: string, args: string[], startIndex: number): { out: string; nextIndex: number } {
+function printfPass(
+  format: string,
+  args: string[],
+  startIndex: number,
+  state?: ShellParseState,
+): { out: string; nextIndex: number } {
   let argIndex = startIndex;
   let out = '';
   let i = 0;
@@ -365,9 +379,12 @@ function printfPass(format: string, args: string[], startIndex: number): { out: 
     }
     const spec = PRINTF_SPEC_RE.exec(format.slice(i));
     if (!spec) {
-      out += format[i];
-      i++;
-      continue;
+      // Unsupported or unanchored conversion (e.g. %c, positional specs, a
+      // trailing %). Refuse to guess the output instead of skipping literal
+      // text and matching a later conversion (#673 item 2 fail-closed).
+      if (state) state.unsupportedPrintf = true;
+      noteShellParseIssue(state, `unsupported printf conversion at offset ${i}`);
+      return { out, nextIndex: argIndex };
     }
     i += spec[0].length;
     const flags = spec[1] ?? '';
@@ -394,19 +411,19 @@ function printfPass(format: string, args: string[], startIndex: number): { out: 
   return { out, nextIndex: argIndex };
 }
 
-function printfOutput(words: string[]): string {
+function printfOutput(words: string[], state?: ShellParseState): string {
   const format = decodeShellEscapes(words[0] ?? '');
   const args = words.slice(1);
-  if (!/%[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?[sb]/.test(format)) return format.replace(/%%/g, '%');
   let argIndex = 0;
   let out = '';
   // Bash reuses the format string until every argument is consumed.
   for (;;) {
     const passStart = argIndex;
-    const pass = printfPass(format, args, argIndex);
+    const pass = printfPass(format, args, argIndex, state);
     out += pass.out;
     argIndex = pass.nextIndex;
-    if (argIndex === passStart || argIndex >= args.length) break;
+    if (passStart !== argIndex && argIndex >= args.length) break;
+    if (argIndex === passStart || state?.unsupportedPrintf) break;
   }
   return out;
 }
@@ -481,7 +498,7 @@ function findBacktickEnd(text: string, start: number): number {
 // (`;`, `&&`, `||`, `&`, `|`, newline) so each command's output can be
 // reconstructed and concatenated. Quote spans, ANSI-C spans and backslash
 // escapes stay intact.
-function splitCommandSegments(text: string): string[] {
+function splitCommandSegments(text: string, state?: ShellParseState): string[] {
   const segments: string[] = [];
   let current = '';
   let quote: "'" | '"' | null = null;
@@ -536,6 +553,12 @@ function splitCommandSegments(text: string): string[] {
       continue;
     }
     const isRedirectionAmp = ch === '&' && i > 0 && (text[i - 1] === '>' || text[i - 1] === '<');
+    if (ch === '|' && text[i + 1] !== '|') {
+      noteShellParseIssue(state, 'shell pipe inside command substitution cannot be reconstructed');
+    }
+    if (ch === '&' && !isRedirectionAmp && text[i + 1] !== '&') {
+      noteShellParseIssue(state, 'background shell operator inside command substitution cannot be reconstructed');
+    }
     if (
       parenDepth === 0 &&
       !isRedirectionAmp &&
@@ -554,63 +577,92 @@ function splitCommandSegments(text: string): string[] {
   return segments.map((segment) => segment.trim()).filter(Boolean);
 }
 
-// A subshell wrapper `( … )` runs its inner command list in a child shell;
-// unwrap it so the seam output stays visible to the shadow text.
-function unwrapSubshellParens(segment: string): string {
-  let trimmed = segment.trim();
-  while (trimmed.startsWith('(') && trimmed.endsWith(')')) {
-    let depth = 0;
-    let wraps = true;
-    for (let i = 0; i < trimmed.length; i++) {
-      if (trimmed[i] === '(') depth++;
-      else if (trimmed[i] === ')') {
-        depth--;
-        if (depth === 0 && i < trimmed.length - 1) {
-          wraps = false;
-          break;
-        }
-      }
-    }
-    if (!wraps || depth !== 0) break;
-    trimmed = trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
-function evaluateCommandSubstitution(body: string, keepUnknownBodies: boolean): string {
-  const expanded = expandCommandSubstitutions(body, keepUnknownBodies);
-  const segments = splitCommandSegments(expanded);
-  const outputs: string[] = [];
-  for (const segment of segments) {
-    const inner = unwrapSubshellParens(segment);
-    if (inner !== segment && inner.length > 0) {
-      outputs.push(evaluateCommandSubstitution(inner, keepUnknownBodies));
+// Reject a command-substitution segment whose unquoted text carries shell
+// syntax outside the reliably parsed subset (redirection, subshell, dynamic
+// expansion). Returning true marks the whole substitution unparsed so the
+// caller can fail closed instead of guessing an output (#673 item 2).
+function segmentNeedsFailClosed(segment: string, state?: ShellParseState): boolean {
+  let quote: "'" | '"' | null = null;
+  let i = 0;
+  while (i < segment.length) {
+    const ch = segment[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i++;
       continue;
     }
+    if (ch === '\\' && i + 1 < segment.length) {
+      i += 2;
+      continue;
+    }
+    if (quote === '"' && ch === '"') {
+      quote = null;
+      i++;
+      continue;
+    }
+    if (quote === null && ch === '$' && segment[i + 1] === "'") {
+      i = findAnsiCQuoteEnd(segment, i);
+      continue;
+    }
+    if (quote === null && (ch === "'" || ch === '"')) {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (quote === null && (ch === '(' || ch === ')' || ch === '<' || ch === '>')) {
+      noteShellParseIssue(state, `shell syntax "${ch}" inside command substitution cannot be reconstructed`);
+      return true;
+    }
+    if (ch === '`') {
+      noteShellParseIssue(state, 'nested backtick expansion inside command substitution cannot be reconstructed');
+      return true;
+    }
+    if ((quote === null || quote === '"') && ch === '$' && /[-A-Za-z0-9_{(@*#?$!]/.test(segment[i + 1] ?? '')) {
+      noteShellParseIssue(state, 'parameter expansion inside command substitution cannot be reconstructed');
+      return true;
+    }
+    i++;
+  }
+  return false;
+}
+
+function evaluateCommandSubstitution(body: string, keepUnknownBodies: boolean, state?: ShellParseState): string {
+  const expanded = expandCommandSubstitutions(body, keepUnknownBodies, state);
+  const segments = splitCommandSegments(expanded, state);
+  const outputs: string[] = [];
+  for (const segment of segments) {
+    if (segmentNeedsFailClosed(segment, state)) continue;
     const words = splitShellWords(segment);
     const command = words[0]?.split('/').pop();
     if (command === 'echo') {
       outputs.push(echoOutput(words.slice(1)));
     } else if (command === 'printf') {
-      outputs.push(printfOutput(words.slice(1)));
+      outputs.push(printfOutput(words.slice(1), state));
     } else if (keepUnknownBodies) {
       // Non-echo substitutions keep their body (only the delimiters become
       // spaces) so `$(env) | grep HW_ACCESS_KEY` still exposes the env
       // command to the rule regexes.
       outputs.push(` ${segment} `);
     }
-    // Shell-semantics candidate (keepUnknownBodies=false): unknown commands
-    // (`true`, `:`, redirection-only, subshells) emit nothing, so they are
-    // omitted from the word stream instead of injecting the command name.
+    if (command !== 'echo' && command !== 'printf') {
+      const reason = /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')
+        ? 'variable assignment prefix inside command substitution cannot be reconstructed'
+        : `command "${words[0] ?? ''}" inside command substitution cannot be reconstructed`;
+      noteShellParseIssue(state, reason);
+    }
   }
-  return outputs.join(' ').trim();
+  // Shell command substitution strips trailing NEWLINES only; leading and
+  // trailing spaces are token boundaries and must survive so adjacent words
+  // stay separated like the plain command (#673 item 2 QA finding).
+  return outputs.join(' ').replace(/\n+$/, '');
 }
 
 // Expand command substitutions in text, quote-aware: only `echo`/`printf`
-// bodies are reconstructed (ANSI-C decoded first, then quote-aware word
-// splitting); other bodies keep their inner text with delimiters as spaces
-// (keepUnknownBodies=true) or emit nothing (shell-semantics empty output).
-function expandCommandSubstitutions(text: string, keepUnknownBodies = true): string {
+// bodies with static arguments are reconstructed (ANSI-C decoded first, then
+// quote-aware word splitting); other bodies keep their inner text with
+// delimiters as spaces (keepUnknownBodies=true) or emit nothing
+// (shell-semantics empty output).
+function expandCommandSubstitutions(text: string, keepUnknownBodies = true, state?: ShellParseState): string {
   const out: string[] = [];
   let i = 0;
   let quote: '"' | null = null;
@@ -644,18 +696,24 @@ function expandCommandSubstitutions(text: string, keepUnknownBodies = true): str
     if (ch === '$' && text[i + 1] === '(') {
       const end = findDollarParenEnd(text, i);
       if (end >= 0) {
-        out.push(evaluateCommandSubstitution(text.slice(i + 2, end), keepUnknownBodies));
+        out.push(evaluateCommandSubstitution(text.slice(i + 2, end), keepUnknownBodies, state));
         i = end + 1;
         continue;
       }
+      noteShellParseIssue(state, 'unterminated command substitution');
+      out.push(text.slice(i));
+      break;
     }
     if (ch === '`') {
       const end = findBacktickEnd(text, i);
       if (end >= 0) {
-        out.push(evaluateCommandSubstitution(text.slice(i + 1, end), keepUnknownBodies));
+        out.push(evaluateCommandSubstitution(text.slice(i + 1, end), keepUnknownBodies, state));
         i = end + 1;
         continue;
       }
+      noteShellParseIssue(state, 'unterminated backtick substitution');
+      out.push(text.slice(i));
+      break;
     }
     out.push(ch);
     i++;
@@ -667,8 +725,8 @@ function expandCommandSubstitutions(text: string, keepUnknownBodies = true): str
 // text, so a deny rule matched against the literal spelling must also see the
 // normalized spelling. This is text normalization only — no shell is executed.
 // Mirrors the hook twin's decode_ansi_c_spans / strip_shell_quotes semantics.
-function collapseShellExpansions(text: string, keepUnknownBodies = true): string {
-  return expandCommandSubstitutions(text.replace(/\\\n/g, ''), keepUnknownBodies)
+function collapseShellExpansions(text: string, keepUnknownBodies = true, state?: ShellParseState): string {
+  return expandCommandSubstitutions(text.replace(/\\\n/g, ''), keepUnknownBodies, state)
     .replace(/\$\{IFS[^}]*\}/gi, ' ')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, '$1')
     .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '')
@@ -851,11 +909,48 @@ function invalidRiskResult(stage: string, reason: string): RiskEvaluation {
   };
 }
 
+// A command carrying a shell substitution/expansion outside the reliably
+// parsed subset (unknown command, assignment prefix, wrapper, redirection,
+// subshell, pipe, unsupported printf conversion, dynamic variable) cannot be
+// reconstructed safely. When the command is in the risk scope (cloud CLI,
+// credential paths, encoded shell, destructive ops) or a rule already
+// matched a shadow candidate, fail closed with an explicit deny rather than
+// risking an allow bypass (#673 item 2). Routine non-cloud expansions stay on
+// the hook classifier's documented residual path so hook-parity does not flip
+// unrelated benign commands.
+const SHELL_RISK_CONTEXT_RE =
+  /(?:^|[^a-z0-9.-])(?:hcloud(?:\.exe)?|huaweicloud-devkit|setup-cli\.(?:js|mjs|ts|cjs)|setup\.cjs)(?![a-z0-9.-])|\bsecret:\/\/|(?:^|[^a-z0-9])\.(?:hcloud|huaweicloud)(?![a-z0-9])|(?:^|[^a-z0-9_])(?:HW_(?:ACCESS_KEY|SECRET_KEY|SECURITY_TOKEN)|HUAWEICLOUD_|HCLOUD_)|(?:^|\s|\|)(?:cat|type|Get-Content|gc|less|more)\s+[^\n]*(?:config|credentials|\.hcloud|\.huaweicloud)|(?:^|[^a-z0-9])(?:base64|openssl)(?![a-z0-9])|\|\s*(?:bash|sh|zsh|python3?|node)\b|\b(?:DeleteServer|DeleteServers|ResetServer|ResetServers|RebootServer|RebootServers|Destroy|InvokeFunction|ExecuteDeployTask|DeployApplication)\b/i;
+
+function unparsedShellResult(command: string, reason: string, evaluation?: RiskEvaluation): RiskEvaluation {
+  const synthetic: RiskFinding = {
+    ruleId: 'hwc-command-obfuscated-shell-unparsed',
+    title: 'Unparsed shell expansion in command',
+    category: 'execution',
+    severity: 'deny',
+    message: `The command uses a shell expansion that cannot be reliably reconstructed (${reason}); it is denied fail-closed instead of being allowed.`,
+    remediation:
+      'Rewrite the command without command substitution, wrappers, redirections, subshells, dynamic variables, or unsupported printf conversions so the classifier can verify the literal argv.',
+    source: 'command',
+    evidence: excerpt(command),
+  };
+  const findings = [synthetic, ...(evaluation?.findings ?? [])].sort(
+    (a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity],
+  );
+  return { decision: 'deny', risk: 'execution', findings };
+}
+
 export function evaluateCommandRisk(command: unknown, options: RiskRuleOptions = {}): RiskEvaluation {
   if (!isNonEmptyString(command)) {
     return invalidRiskResult('command', 'command must be a non-empty string.');
   }
-  return evaluate('command', { command }, options);
+  const parseState: ShellParseState = {};
+  expandCommandSubstitutions(command.replace(/\\\n/g, ''), false, parseState);
+  const evaluation = evaluate('command', { command }, options);
+  if (!parseState.issue) return evaluation;
+  const riskRelevant =
+    parseState.unsupportedPrintf === true || evaluation.findings.length > 0 || SHELL_RISK_CONTEXT_RE.test(command);
+  if (!riskRelevant) return evaluation;
+  return unparsedShellResult(command, parseState.issue, evaluation);
 }
 
 export function evaluateArtifacts(artifacts: unknown, options: RiskRuleOptions = {}): RiskEvaluation {
