@@ -8,14 +8,14 @@ Issue #673 为 1.1.4-next.6 全量测试缺陷合并单。本轮在最新 dev@b5
 
 - 项 2（P0，本 PR 保留）：`evaluateCommandRisk` 的 shell 展开阴影匹配收敛为「**限定可解析子集等价 + 未解析形态 fail-closed**」：
   - 可解析子集（按明文等价判定，decision 与命中规则保持一致）：简单静态 `echo`/`printf` 命令替换（含 `%s`/`%b`、flags/width/precision 与格式复用）、已有 ANSI-C 引号/空白转义、多命令分隔符（`;`/`&&`/`||`/换行）、引号词边界、既有静态参数展开。命令替换输出按 shell 语义仅去除尾随换行，保留前导/尾随空白作为 token 边界（不再 `trim()` 丢空白）。
-  - 未解析形态（fail-closed，不再模拟完整 bash 语法）：未知命令体、变量赋值前缀（`VAR=1 echo`）、`command`/`builtin`/`env` 等包装命令、重定向、子壳 `( … )`、命令替换内管道/后台操作、动态变量展开、不支持或无法锚定解析的 `printf` 转换（含 `%c` 等）——不再尝试重建输出；处于风险上下文（云 CLI/凭据路径/编码执行/破坏性操作等）或任一规则候选已命中时，直接返回 `deny` 并携带 `ruleId = hwc-command-obfuscated-shell-unparsed`（不可解析 printf 转换直接 fail-closed）。与云安全无关的常规命令展开维持既有 hook 分类层的 residual 允许契约。
+  - 未解析形态（fail-closed，不再模拟完整 bash 语法）：未知命令体、变量赋值前缀（`VAR=1 echo`）、`command`/`builtin`/`env` 等包装命令、重定向、子壳 `( … )`、命令替换内管道/后台操作、动态变量展开、不支持或无法锚定解析的 `printf` 转换（含 `%c` 等）——不再尝试重建输出，**统一 fail-closed 为 `deny`，不依赖风险上下文白名单**：凡存在解析问题一律返回 `deny` 并携带 `ruleId = hwc-command-obfuscated-shell-unparsed`（不再因白名单未命中回落 `allow`，不新增会放行的例外）。覆盖全部命令阶段 deny/warn 规则族（沙箱破坏性/管道、凭据环境变量名、secret 读动词、编码 shell、hcloud 删除/密码参数等）；Python hook 同步对未解析形态 fail-closed，保持 hook-parity。可解析子集仍保持明文等价（同 decision/同规则）。
 - 项 4（P1，已由 dev #1303/#791 覆盖）：空格分隔/点分前缀 `adminPass` 告警与证据脱敏、`ShowServerPassword` 拦截等与 dev 一致，本 PR 不重复实现、不回退。
 - 项 5（P1，已由 dev #1303 覆盖）：畸形 JSON artifact / deploy_plan 的 fail-closed（`deny` + `risk=invalid` + `invalid-input`）与 dev 一致，本 PR 不重复实现、不回退。
 - 项 6（P1）：仓库侧 `TOOL_DEFINITIONS` / `TOOL_SCHEMAS` 计数一致（67 对 67）；宿主/框架侧 `tools/list` 计数受运行环境门控，标 `unverified` 并给出复测步骤。
 
 ## 验收标准（映射 DoD）
 
-- acc-1：每条验收项映射改动位置、测试名与命令输出。
+- acc-1：每条验收项映射改动位置、测试名与命令输出；项 2 验收口径为「未解析形态统一 deny，不依赖风险上下文白名单」。
 - acc-2：`node --test test/risk-rule-engine.test.ts`、相关 hook/safety 测试、`npm run typecheck`、`npm run lint:js`、`npm run lint:dup`、`npm run build`、`npm run validate`、prettier check 全绿。
 - gr-1：不绕过/削弱安全规则引擎与审批；证据脱敏、无凭据入代码/日志。
 - gr-2：证据真实；宿主侧未验证项标 `unverified`。

@@ -155,7 +155,11 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['hcloud ECS "De\\\nleteServers" --server.id=x', 'deny'],
   ['h\\\ncloud OBS rm mybucket', 'deny'],
   ["printf $'%s\\n' hello", 'allow'],
-  ["echo $(date +$'%Y-%m-%d')", 'allow'],
+  // Unparsed command substitution fails closed on both layers. Parseable
+  // simple echo/printf substitutions keep their plain-text verdicts.
+  ["echo $(date +$'%Y-%m-%d')", 'deny'],
+  ['echo $(echo hi)', 'allow'],
+  ["echo $(printf '%s' hi)", 'allow'],
   ["awk $'\\t' '{print $1}'", 'allow'],
   // port-v2defects (interrogate round 5): the over-cap slice — the round-4
   // decode skip made >256 KiB the one place a fully-mangled write sailed
@@ -492,15 +496,15 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   // opaque to the decode; the OBS-token marker arm still catches the
   // service-token-literal form.
   ["$(printf '\\x68\\x63loud') OBS rm mybucket", 'deny'],
-  // port-v2defects (interrogate rounds 2-3): the OBS arm is gated on the
-  // OBS TOKEN (a bare `cloud` substring was the round-2 marker and denied
-  // routine huaweicloud-bearing PATHS — the decoded-bin clause now carries
-  // the mangled-bin class). The short subcommand words are routine shell
-  // vocabulary: these legitimate expansion-bearing idioms stay allowed.
-  ['docker rm $(docker ps -aq)', 'allow'],
-  ['mkdir -p $(pwd)/build', 'allow'],
-  ['bash -c "cp $(mktemp -d)/x y"', 'allow'],
-  ['git commit -m "sync $(git rev-parse --short HEAD)"', 'allow'],
+  // Unparsed command substitutions fail closed on both layers regardless of
+  // the cloud/risk context: the unparsed-shell rule covers every deny/warn
+  // rule family instead of relying on a risk-context whitelist.
+  ['docker rm $(docker ps -aq)', 'deny'],
+  ['mkdir -p $(pwd)/build', 'deny'],
+  ['bash -c "cp $(mktemp -d)/x y"', 'deny'],
+  ['git commit -m "sync $(git rev-parse --short HEAD)"', 'deny'],
+  ['find . -del$(VAR=1 echo ete)', 'deny'],
+  ['echo aGVsbG8= | base$(VAR=1 echo 64) -d | $(VAR=1 echo bash)', 'deny'],
   // The integrity unit (layer 1) FLIPPED this row: a cp whose DESTINATION
   // is the deployed classifier dir now denies by design (the bash-half of
   // the classifier-rewrite residual the edit seam closed for edit tools).
@@ -508,9 +512,9 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   // over-deny — stays covered by the non-marker sibling rows around it
   // (huaweicloud-core/ without dist/ or safety/ keeps its allow).
   ['cp $(mktemp -d)/x plugins/huaweicloud-core/dist/foo', 'deny'],
-  ['cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old', 'allow'],
-  ['mkdir -p $(pwd)/build/observations', 'allow'],
-  ['gcloud storage rm gs://bucket/$(date).bak', 'allow'],
+  ['cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old', 'deny'],
+  ['mkdir -p $(pwd)/build/observations', 'deny'],
+  ['gcloud storage rm gs://bucket/$(date).bak', 'deny'],
   // The payload path-write gate (integrity unit layer 1): write-shaped
   // commands targeting the deployed payload deny on BOTH twins (the py
   // evaluate gate mirrors protected-payload.ts — verdict parity pinned

@@ -516,7 +516,7 @@ test('python hook fails closed when the policy vocabulary is unavailable (degrad
     });
   if (pythonUnavailable(runIsolated('echo hello'))) return;
   const isolatedCases: Array<[command: string, verdict: 'deny' | 'allow', why: string]> = [
-    ['echo $(date)', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
+    ['echo hello', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
     ['hcloud ECS DeleteServers --server.id=x', 'deny', 'the intact write vocabulary still denies writes'],
     ['hcloud ECS ListServers', 'allow', 'the intact read vocabulary still allows reads'],
     ['hcloud ECS Update-Show-x', 'deny', 'the read exemption stays start-anchored'],

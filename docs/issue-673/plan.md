@@ -17,7 +17,7 @@
    - `segmentNeedsFailClosed` / `splitCommandSegments` 识别重定向（`<`/`>`）、子壳（`(`/`)`）、命令替换内管道/后台（`|`/`&`）、动态参数/变量展开（`$…`）等语法；
    - `evaluateCommandSubstitution` 对首词非 `echo`/`printf` 的命令（未知命令、`VAR=1` 赋值前缀、`command`/`builtin`/`env` 包装）与嵌套反引号标记不可重建原因，不再尝试“空输出/保留体”猜测；
    - `printfPass` 改为锚定匹配 `^%[flags][width][.precision][sb]`，不支持或无法锚定解析的转换（`%c`、位置参数、孤立 `%`）立即标记 `unsupportedPrintf` 并中止，不再跳字面文本去错配后续 `%s`；
-   - `evaluateCommandRisk` 在存在解析问题时：若 `unsupportedPrintf`、或任一候选已命中规则、或原始命令命中风险上下文（云 CLI/凭据路径/编码 shell/破坏性操作等 `SHELL_RISK_CONTEXT_RE`），直接返回 `deny` 并前置 synthetic finding `hwc-command-obfuscated-shell-unparsed`（附原因与 remediation）；纯常规非云展开不触碰既有 hook residual 允许契约（保持 hook-parity 电池通过）。
+   - `evaluateCommandRisk` 在存在解析问题时：**统一 fail-closed 为 `deny`，不依赖风险上下文白名单**——直接返回 `deny` 并前置 synthetic finding `hwc-command-obfuscated-shell-unparsed`（附原因与 remediation），不再按风险上下文/候选命中与否回落 allow；Python hook 双端同步对未解析形态 fail-closed（hook-parity 一致）。可解析子集仍保持明文等价（同 decision/同规则）。
 4. 证据与展示：仍使用原始命令文本，synthetic finding 的 evidence 经既有脱敏 `excerpt`。
 
 ## 项 4/5/6 一致性

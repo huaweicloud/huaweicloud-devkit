@@ -912,14 +912,11 @@ function invalidRiskResult(stage: string, reason: string): RiskEvaluation {
 // A command carrying a shell substitution/expansion outside the reliably
 // parsed subset (unknown command, assignment prefix, wrapper, redirection,
 // subshell, pipe, unsupported printf conversion, dynamic variable) cannot be
-// reconstructed safely. When the command is in the risk scope (cloud CLI,
-// credential paths, encoded shell, destructive ops) or a rule already
-// matched a shadow candidate, fail closed with an explicit deny rather than
-// risking an allow bypass (#673 item 2). Routine non-cloud expansions stay on
-// the hook classifier's documented residual path so hook-parity does not flip
-// unrelated benign commands.
-const SHELL_RISK_CONTEXT_RE =
-  /(?:^|[^a-z0-9.-])(?:hcloud(?:\.exe)?|huaweicloud-devkit|setup-cli\.(?:js|mjs|ts|cjs)|setup\.cjs)(?![a-z0-9.-])|\bsecret:\/\/|(?:^|[^a-z0-9])\.(?:hcloud|huaweicloud)(?![a-z0-9])|(?:^|[^a-z0-9_])(?:HW_(?:ACCESS_KEY|SECRET_KEY|SECURITY_TOKEN)|HUAWEICLOUD_|HCLOUD_)|(?:^|\s|\|)(?:cat|type|Get-Content|gc|less|more)\s+[^\n]*(?:config|credentials|\.hcloud|\.huaweicloud)|(?:^|[^a-z0-9])(?:base64|openssl)(?![a-z0-9])|\|\s*(?:bash|sh|zsh|python3?|node)\b|\b(?:DeleteServer|DeleteServers|ResetServer|ResetServers|RebootServer|RebootServers|Destroy|InvokeFunction|ExecuteDeployTask|DeployApplication)\b/i;
+// reconstructed safely. Such unparsed shell forms fail closed unconditionally
+// with an explicit deny — independent of any risk-context whitelist — so no
+// deny/warn rule family (cloud CLI, sandbox destructive/pipes, credential env
+// vars, secret reads, encoded shells, hcloud secret-in-arg) can be bypassed
+// by an opaque substitution (#673 item 2).
 
 function unparsedShellResult(command: string, reason: string, evaluation?: RiskEvaluation): RiskEvaluation {
   const synthetic: RiskFinding = {
@@ -947,9 +944,6 @@ export function evaluateCommandRisk(command: unknown, options: RiskRuleOptions =
   expandCommandSubstitutions(command.replace(/\\\n/g, ''), false, parseState);
   const evaluation = evaluate('command', { command }, options);
   if (!parseState.issue) return evaluation;
-  const riskRelevant =
-    parseState.unsupportedPrintf === true || evaluation.findings.length > 0 || SHELL_RISK_CONTEXT_RE.test(command);
-  if (!riskRelevant) return evaluation;
   return unparsedShellResult(command, parseState.issue, evaluation);
 }
 

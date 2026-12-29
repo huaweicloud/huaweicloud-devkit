@@ -436,6 +436,476 @@ def decode_ansi_c_spans(text):
     return "".join(out)
 
 
+SHELL_PRINTF_SPEC_RE = re.compile(r"^%([-+ #0']*)(\*|[0-9]+)?(?:\.(\*|[0-9]+))?([sb])")
+SHELL_DECODE_ESCAPE_RE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])")
+SHELL_PARAM_START_CHARS = set("-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_{(@*#?$!")
+
+
+def shell_decode_escapes(text):
+    """Conservative backslash decoding for echo -e / printf format words.
+    Mirrors decodeShellEscapes in risk-rule-engine.ts so the shell-expansion
+    fail-closed check agrees with the TS engine."""
+    simple = {
+        "a": chr(0x07),
+        "b": "\b",
+        "e": chr(0x1B),
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "0": "\0",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+
+    def repl(match) -> str:
+        body: str = match.group(1) or ""
+        kind = body[0]
+        if kind in ("x", "u", "U"):
+            try:
+                value = int(body[1:], 16)
+            except ValueError:
+                return body[1:]
+            return chr(value) if value <= 0x10FFFF else body[1:]
+        if all("0" <= ch <= "7" for ch in body):
+            return chr(int(body, 8) & 0xFF)
+        return simple.get(body, body)
+
+    return SHELL_DECODE_ESCAPE_RE.sub(repl, text)
+
+
+def shell_find_ansi_c_quote_end(text, start):
+    j = start + 2
+    n = len(text)
+    while j < n:
+        if text[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if text[j] == "'":
+            return j + 1
+        j += 1
+    return n
+
+
+def shell_find_backtick_end(text, start):
+    j = start + 1
+    n = len(text)
+    while j < n:
+        if text[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if text[j] == "`":
+            return j
+        j += 1
+    return -1
+
+
+def shell_find_dollar_paren_end(text, start):
+    depth = 1
+    j = start + 2
+    n = len(text)
+    quote = None
+    while j < n:
+        ch = text[j]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            j += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if ch == '"':
+                quote = None
+            j += 1
+            continue
+        if ch == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if ch == "$" and j + 1 < n and text[j + 1] == "'":
+            j = shell_find_ansi_c_quote_end(text, j)
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            j += 1
+            continue
+        if ch == "`":
+            j = shell_find_backtick_end(text, j)
+            if j < 0:
+                return -1
+            j += 1
+            continue
+        if ch == "(" or (ch == "$" and j + 1 < n and text[j + 1] == "("):
+            depth += 1
+            j += 2 if ch == "$" else 1
+            continue
+        if ch == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+
+
+def shell_split_words(text):
+    """Quote-aware word split for a command substitution body (mirrors
+    splitShellWords in risk-rule-engine.ts)."""
+    words = []
+    current = ""
+    started = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if JS_WHITESPACE_RE.match(ch):
+            if started:
+                words.append(current)
+                current = ""
+                started = False
+            i += 1
+            continue
+        started = True
+        if ch == "$" and i + 1 < n and text[i + 1] == "'":
+            end = shell_find_ansi_c_quote_end(text, i)
+            closed = end > i + 2 and text[end - 1] == "'"
+            body = text[i + 2 : end - 1 if closed else end]
+            current += shell_decode_escapes(body)
+            i = end
+            continue
+        if ch == "'":
+            i += 1
+            while i < n and text[i] != "'":
+                current += text[i]
+                i += 1
+            if i < n:
+                i += 1
+            continue
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
+                    current += text[i + 1]
+                    i += 2
+                    continue
+                current += text[i]
+                i += 1
+            if i < n:
+                i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            current += text[i + 1]
+            i += 2
+            continue
+        current += ch
+        i += 1
+    if started:
+        words.append(current)
+    return words
+
+
+def shell_echo_output(words):
+    i = 0
+    escape = False
+    while i < len(words) and re.match(r"^-[neE]+$", words[i]):
+        if "e" in words[i]:
+            escape = True
+        if "E" in words[i]:
+            escape = False
+        i += 1
+    if i < len(words) and words[i] == "--":
+        i += 1
+    joined = " ".join(words[i:])
+    return shell_decode_escapes(joined) if escape else joined
+
+
+def shell_printf_pass(fmt, args, start_index, state):
+    arg_index = start_index
+    out = []
+    i = 0
+
+    def take_arg():
+        nonlocal arg_index
+        if arg_index < len(args):
+            value = args[arg_index]
+            arg_index += 1
+            return value
+        return None
+
+    while i < len(fmt):
+        if fmt[i] != "%":
+            out.append(fmt[i])
+            i += 1
+            continue
+        if i + 1 < len(fmt) and fmt[i + 1] == "%":
+            out.append("%")
+            i += 2
+            continue
+        spec = SHELL_PRINTF_SPEC_RE.match(fmt[i:])
+        if not spec:
+            state["unsupportedPrintf"] = True
+            if not state.get("issue"):
+                state["issue"] = f"unsupported printf conversion at offset {i}"
+            return "".join(out), arg_index
+        i += spec.end()
+        flags = spec.group(1) or ""
+        width_token = spec.group(2)
+        width = 0
+        if width_token == "*":
+            raw = take_arg()
+            try:
+                width = int(raw, 10) if raw is not None else 0
+            except ValueError:
+                width = 0
+        elif width_token:
+            width = int(width_token)
+        precision = None
+        precision_token = spec.group(3)
+        if precision_token == "*":
+            raw = take_arg()
+            try:
+                precision = int(raw, 10) if raw is not None else None
+            except ValueError:
+                precision = None
+        elif precision_token:
+            precision = int(precision_token)
+        value = take_arg() or ""
+        if spec.group(4) == "b":
+            value = shell_decode_escapes(value)
+        if precision is not None and precision >= 0:
+            value = value[:precision]
+        if len(value) < abs(width):
+            pad = " " * (abs(width) - len(value))
+            value = value + pad if (width < 0 or "-" in flags) else pad + value
+        out.append(value)
+    return "".join(out), arg_index
+
+
+def shell_printf_output(words, state):
+    fmt = shell_decode_escapes(words[0]) if words else ""
+    args = words[1:]
+    arg_index = 0
+    out = []
+    while True:
+        pass_start = arg_index
+        text, arg_index = shell_printf_pass(fmt, args, arg_index, state)
+        out.append(text)
+        if pass_start != arg_index and arg_index >= len(args):
+            break
+        if arg_index == pass_start or state.get("unsupportedPrintf"):
+            break
+    return "".join(out)
+
+
+def shell_split_command_segments(text, state):
+    segments = []
+    current = []
+    quote = None
+    paren_depth = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            current.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            current.append(ch)
+            if ch == "\\" and i + 1 < n:
+                current.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            current.append(ch + text[i + 1])
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "'":
+            end = shell_find_ansi_c_quote_end(text, i)
+            current.append(text[i:end])
+            i = end
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            current.append(ch)
+            i += 1
+            continue
+        if ch == "(":
+            paren_depth += 1
+            current.append(ch)
+            i += 1
+            continue
+        if ch == ")" and paren_depth > 0:
+            paren_depth -= 1
+            current.append(ch)
+            i += 1
+            continue
+        is_redirection_amp = ch == "&" and i > 0 and text[i - 1] in (">", "<")
+        if ch == "|" and not (i + 1 < n and text[i + 1] == "|"):
+            if not state.get("issue"):
+                state["issue"] = "shell pipe inside command substitution cannot be reconstructed"
+        if ch == "&" and not is_redirection_amp and not (i + 1 < n and text[i + 1] == "&"):
+            if not state.get("issue"):
+                state["issue"] = "background shell operator inside command substitution cannot be reconstructed"
+        if paren_depth == 0 and not is_redirection_amp and ch in ";&|\n\r":
+            segments.append("".join(current))
+            current = []
+            doubled = (ch in "&|") and i + 1 < n and text[i + 1] == ch
+            i += 2 if doubled else 1
+            continue
+        current.append(ch)
+        i += 1
+    segments.append("".join(current))
+    return [segment for segment in (part.strip() for part in segments) if segment]
+
+
+def shell_segment_needs_fail_closed(segment, state):
+    quote = None
+    i = 0
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if quote == '"' and ch == '"':
+            quote = None
+            i += 1
+            continue
+        if quote is None and ch == "$" and i + 1 < n and segment[i + 1] == "'":
+            i = shell_find_ansi_c_quote_end(segment, i)
+            continue
+        if quote is None and ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if quote is None and ch in "()<>":
+            if not state.get("issue"):
+                state["issue"] = f'shell syntax "{ch}" inside command substitution cannot be reconstructed'
+            return True
+        if ch == "`":
+            if not state.get("issue"):
+                state["issue"] = "nested backtick expansion inside command substitution cannot be reconstructed"
+            return True
+        if (quote is None or quote == '"') and ch == "$" and i + 1 < n and segment[i + 1] in SHELL_PARAM_START_CHARS:
+            if not state.get("issue"):
+                state["issue"] = "parameter expansion inside command substitution cannot be reconstructed"
+            return True
+        i += 1
+    return False
+
+
+def shell_expand_command_substitutions(text, keep_unknown_bodies, state, depth=0):
+    if depth > 64:
+        if not state.get("issue"):
+            state["issue"] = "nested command substitution depth exceeds the parsed subset"
+        return text
+    out = []
+    i = 0
+    n = len(text)
+    quote = None
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(ch)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if quote is None and ch == "'":
+            j = i + 1
+            while j < n and text[j] != "'":
+                j += 1
+            if j < n:
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if quote is None and ch == "$" and i + 1 < n and text[i + 1] == "'":
+            j = shell_find_ansi_c_quote_end(text, i)
+            out.append(text[i:j])
+            i = j
+            continue
+        if ch == '"':
+            quote = '"' if quote is None else None
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "(":
+            end = shell_find_dollar_paren_end(text, i)
+            if end >= 0:
+                out.append(
+                    shell_evaluate_command_substitution(text[i + 2 : end], keep_unknown_bodies, state, depth + 1)
+                )
+                i = end + 1
+                continue
+            if not state.get("issue"):
+                state["issue"] = "unterminated command substitution"
+            out.append(text[i:])
+            break
+        if ch == "`":
+            end = shell_find_backtick_end(text, i)
+            if end >= 0:
+                out.append(shell_evaluate_command_substitution(text[i + 1 : end], keep_unknown_bodies, state, depth + 1))
+                i = end + 1
+                continue
+            if not state.get("issue"):
+                state["issue"] = "unterminated backtick substitution"
+            out.append(text[i:])
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def shell_evaluate_command_substitution(body, keep_unknown_bodies, state, depth=0):
+    expanded = shell_expand_command_substitutions(body, keep_unknown_bodies, state, depth)
+    segments = shell_split_command_segments(expanded, state)
+    outputs = []
+    for segment in segments:
+        if shell_segment_needs_fail_closed(segment, state):
+            continue
+        words = shell_split_words(segment)
+        command = words[0].split("/")[-1] if words else None
+        if command == "echo":
+            outputs.append(shell_echo_output(words[1:]))
+        elif command == "printf":
+            outputs.append(shell_printf_output(words[1:], state))
+        elif keep_unknown_bodies:
+            outputs.append(f" {segment} ")
+        if command not in ("echo", "printf"):
+            if not state.get("issue"):
+                if words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+                    state["issue"] = "variable assignment prefix inside command substitution cannot be reconstructed"
+                else:
+                    state["issue"] = (
+                        f'command "{words[0] if words else ""}" inside command substitution cannot be reconstructed'
+                    )
+    joined = " ".join(outputs)
+    return re.sub(r"\n+$", "", joined)
+
+
+def shell_unparsed_substitution_issue(text):
+    """Return a reason when the command uses a shell substitution/expansion
+    outside the reliably parsed subset (mirrors the TS risk-rule-engine parse
+    state). An unparsed shell form denies fail-closed on both hook layers."""
+    state = {}
+    shell_expand_command_substitutions(text, False, state)
+    return state.get("issue")
+
+
 def deny(reason, hermes=False):
     sys.stdout.write(
         json.dumps(
@@ -2811,6 +3281,13 @@ def evaluate(tool_name, tool_input):
         reason = hcloud_write_blocked(text)
         if reason:
             return reason
+
+    unparsed_issue = shell_unparsed_substitution_issue(text_cont)
+    if unparsed_issue:
+        return (
+            "the command uses a shell expansion that cannot be reliably reconstructed "
+            f"({unparsed_issue}); it is denied fail-closed instead of being allowed."
+        )
 
     return None
 
