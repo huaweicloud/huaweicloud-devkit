@@ -278,7 +278,7 @@
           },
           {
             "field": "text",
-            "regex": "(public|PUBLIC|(?<!\\d)0\\.0\\.0\\.0\\s*/\\s*0|auth[\\\"']?\\s*[=:]\\s*[\\\"']?(NONE|none|false)|security_authentication[\\\"']?\\s*[=:]\\s*[\\\"']?(NONE|none))"
+            "regex": "(public(?![_-]?access[\\\"']?\\s*[=:]\\s*[\\\"']?(false|no|off|0)(?![a-zA-Z0-9_]))|(?<!\\d)0\\.0\\.0\\.0\\s*/\\s*0|auth[\\\"']?\\s*[=:]\\s*[\\\"']?(NONE|none|false)|security_authentication[\\\"']?\\s*[=:]\\s*[\\\"']?(NONE|none))"
           }
         ]
       },
