@@ -79,6 +79,12 @@ export interface RiskDecision {
 export interface RiskRuleOptions {
   path?: string;
   catalog?: RiskCatalog;
+  // The unparsed-shell fail-closed gate is a COMMAND-EXECUTION-SURFACE
+  // control (#673 item 2): the PreToolUse hooks pass false for non-command
+  // tool payloads (Write/Edit content, JSON text) so prose never denies.
+  // Default true — a direct evaluateCommandRisk caller is classifying a
+  // command that a shell may execute.
+  failClosedUnparsedShell?: boolean;
 }
 
 // Unknown severities normalize to 'info' (rank 1). The shipped JSON only emits
@@ -911,12 +917,33 @@ function invalidRiskResult(stage: string, reason: string): RiskEvaluation {
 
 // A command carrying a shell substitution/expansion outside the reliably
 // parsed subset (unknown command, assignment prefix, wrapper, redirection,
-// subshell, pipe, unsupported printf conversion, dynamic variable) cannot be
-// reconstructed safely. Such unparsed shell forms fail closed unconditionally
-// with an explicit deny — independent of any risk-context whitelist — so no
-// deny/warn rule family (cloud CLI, sandbox destructive/pipes, credential env
-// vars, secret reads, encoded shells, hcloud secret-in-arg) can be bypassed
-// by an opaque substitution (#673 item 2).
+// subshell, pipe, unsupported printf conversion, dynamic variable inside a
+// substitution) cannot be reconstructed safely. Such unparsed shell forms
+// fail closed unconditionally with an explicit deny — independent of any
+// risk-context whitelist — so no deny/warn rule family (cloud CLI, sandbox
+// destructive/pipes, credential env vars, secret reads, encoded shells,
+// hcloud secret-in-arg) can be bypassed by an opaque substitution (#673
+// item 2).
+//
+// Maintainer-confirmed product policy (#673 item 2): the command execution
+// surface is fail-closed for ALL unparsed shell forms, with NO harmless
+// command exemption. Do not add an allowlist for read-only/likely-benign
+// substitutions. User impact: ordinary commands that rely on command
+// substitution — e.g. `git commit -m "$(cat msg.txt)"`, `echo $(date)`,
+// `mkdir -p $(pwd)/build`, `cd $(git rev-parse --show-toplevel)`,
+// `cat $(ls)`, `docker rm $(docker ps -aq)` — are denied and must be
+// rewritten without command substitution (literal argv). Faithful
+// reconstruction stays limited to the parseable subset (static echo/printf
+// substitutions), which keeps plain-text equivalence.
+//
+// Scope notes (kept consistent with docs/issue-673):
+// - Top-level shell parameter expansion OUTSIDE a command substitution
+//   (`$VAR`, `${X:-default}`) is NOT part of this gate; it stays governed by
+//   the existing shadow/rule matching.
+// - Non-command tool payloads (Write/Edit content, JSON text) are not a
+//   command execution surface and never reach this gate: hooks pass
+//   failClosedUnparsedShell=false through ClassifyOptions.commandSurface.
+//
 
 function unparsedShellResult(command: string, reason: string, evaluation?: RiskEvaluation): RiskEvaluation {
   const synthetic: RiskFinding = {
@@ -943,7 +970,7 @@ export function evaluateCommandRisk(command: unknown, options: RiskRuleOptions =
   const parseState: ShellParseState = {};
   expandCommandSubstitutions(command.replace(/\\\n/g, ''), false, parseState);
   const evaluation = evaluate('command', { command }, options);
-  if (!parseState.issue) return evaluation;
+  if (!parseState.issue || options.failClosedUnparsedShell === false) return evaluation;
   return unparsedShellResult(command, parseState.issue, evaluation);
 }
 

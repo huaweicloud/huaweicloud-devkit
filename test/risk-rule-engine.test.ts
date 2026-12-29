@@ -7,6 +7,7 @@ import {
   evaluateDeployPlan,
   loadRiskRules,
 } from '../plugins/huaweicloud-core/src/risk-rule-engine.ts';
+import { classifyTextCommand } from '../plugins/huaweicloud-core/src/safety-policy.ts';
 
 test('loadRiskRules loads the public catalog', () => {
   const catalog = loadRiskRules();
@@ -1216,4 +1217,49 @@ test('evaluateCommandRisk expands printf flags, width, and precision like the pl
   );
   assert.equal(percent.decision, 'deny');
   assert.ok(percent.findings.some((finding) => finding.ruleId === 'hwc-network-public-admin-port'));
+});
+
+// ===== #673 item 2: maintainer-confirmed full fail-closed policy + surface scope =====
+
+test('evaluateCommandRisk denies common benign command substitutions (maintainer-confirmed full fail-closed, #673 item 2)', () => {
+  // Maintainer-confirmed product policy: the command execution surface is
+  // fail-closed for ALL unparsed shell forms, with NO harmless-command
+  // exemption. Ordinary developer one-liners that rely on command
+  // substitution are expected to be denied — user impact: rewrite without
+  // command substitution (literal argv). Pinned so a future "harmless
+  // allowlist" change cannot silently re-open the bypass families.
+  const denied = [
+    'git commit -m "$(cat msg.txt)"',
+    'git log --oneline $(git rev-parse --short HEAD)..HEAD',
+    'echo "today is $(date)"',
+    'mkdir -p $(pwd)/build',
+    'cd $(git rev-parse --show-toplevel)',
+    'cat $(ls)',
+    'for f in $(ls); do echo "$f"; done',
+    'docker rm $(docker ps -aq)',
+  ];
+  for (const cmd of denied) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'deny', `${cmd} must deny fail-closed`);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
+      `${cmd} must carry hwc-command-obfuscated-shell-unparsed`,
+    );
+  }
+  // A literal command without substitution is unaffected.
+  assert.equal(evaluateCommandRisk('git rev-parse --short HEAD').decision, 'allow');
+});
+
+test('classifyTextCommand applies the unparsed-shell gate only on the command execution surface (#673 item 2)', () => {
+  // Non-command tool payloads (Write/Edit content, JSON text) are prose/data
+  // a shell never executes: the unparsed-shell fail-closed gate must not fire
+  // (baseline allow preserved). The same text classified as a command
+  // (default) still denies fail-closed.
+  const writePayload = JSON.stringify({
+    file_path: 'docs/note.md',
+    content: 'echo $(date), $(pwd), arithmetic $((1 + 2))',
+  });
+  assert.equal(classifyTextCommand(writePayload, { commandSurface: false }).decision, 'allow');
+  assert.equal(classifyTextCommand(writePayload).decision, 'deny');
+  assert.equal(classifyTextCommand('echo $(date)', { commandSurface: true }).decision, 'deny');
 });

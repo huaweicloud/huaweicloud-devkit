@@ -128,10 +128,13 @@ def load_policy():
             # short words are routine shell vocabulary, so that arm fires
             # only when the shadow also carries a cloud marker (any *cloud
             # spelling — the mangled bin leaves `x68cloud` — or the OBS
-            # service token), keeping `docker rm $(docker ps -aq)` and
-            # `mkdir -p $(pwd)/build` legitimate. The vocabulary's own
-            # failure mode lives at the gate: an unavailable derivation
-            # fails the clause CLOSED.
+            # service token). Note: `docker rm $(docker ps -aq)` and
+            # `mkdir -p $(pwd)/build` are NOT exempt overall — they deny on
+            # the separate unparsed-shell fail-closed gate (#673 item 2,
+            # maintainer-confirmed); this arm itself stays marker-gated so a
+            # bare `cloud` substring cannot deny routine paths. The
+            # vocabulary's own failure mode lives at the gate: an
+            # unavailable derivation fails the clause CLOSED.
             WRITE_VOCAB_RE = re.compile(r"(^|[^a-z])(?:" + "|".join(write_prefixes) + ")", re.I)
         read_prefixes = policy.get("readOperationPrefixes", [])
         if not isinstance(read_prefixes, list):
@@ -900,7 +903,18 @@ def shell_evaluate_command_substitution(body, keep_unknown_bodies, state, depth=
 def shell_unparsed_substitution_issue(text):
     """Return a reason when the command uses a shell substitution/expansion
     outside the reliably parsed subset (mirrors the TS risk-rule-engine parse
-    state). An unparsed shell form denies fail-closed on both hook layers."""
+    state). An unparsed shell form denies fail-closed on both hook layers.
+
+    Maintainer-confirmed product policy (#673 item 2): the command execution
+    surface is fail-closed for ALL unparsed shell forms, with NO harmless
+    command exemption. User impact: ordinary commands that rely on command
+    substitution — e.g. `git commit -m "$(cat msg.txt)"`, `echo $(date)`,
+    `mkdir -p $(pwd)/build`, `docker rm $(docker ps -aq)` — are denied and
+    must be rewritten without command substitution (literal argv). Top-level
+    shell parameter expansion OUTSIDE a command substitution (`$VAR`,
+    `${X:-default}`) is not part of this gate. Non-command tool payloads
+    (Write/Edit content, JSON text) are not a command execution surface and
+    never reach this gate (evaluate() gates on is_command_surface)."""
     state = {}
     shell_expand_command_substitutions(text, False, state)
     return state.get("issue")
@@ -983,6 +997,29 @@ def command_text(tool_input):
             return "\n".join(values)
         return json.dumps(tool_input)
     return json.dumps(tool_input)
+
+
+# #673 item 2: the unparsed-shell fail-closed gate (maintainer-confirmed
+# product policy for the command execution surface) applies ONLY where a
+# shell can actually execute the payload — Bash/terminal/shell tool payloads
+# and MCP payloads that carry a command/cmd/script/args/arguments field.
+# Write/Edit payloads carry file content (prose, code, shell scripts); they
+# are not a command execution surface, so the gate must not deny their
+# content (baseline allow preserved). Mirrors isCommandSurface in the .mjs
+# hook twin.
+SHELL_TOOL_NAMES = ("bash", "terminal", "shell", "local_shell")
+COMMAND_INPUT_KEYS = ("command", "cmd", "script", "args", "arguments")
+
+
+def is_command_surface(tool_name, tool_input):
+    if isinstance(tool_input, str):
+        return True
+    if isinstance(tool_input, dict):
+        for key in COMMAND_INPUT_KEYS:
+            value = tool_input.get(key)
+            if isinstance(value, list) or value is not None:
+                return True
+    return isinstance(tool_name, str) and tool_name.lower() in SHELL_TOOL_NAMES
 
 
 def load_cloud_risk_rules():
@@ -3231,9 +3268,12 @@ def evaluate(tool_name, tool_input):
     # the vocabulary is the policy.json writeOperationPrefixes list derived
     # by load_policy from the same read as WRITE_OPERATION_RE — one list,
     # both gates — plus the marker-gated OBS_VOCAB_RE arm: the OBS subcommand
-    # words fire only when a shadow also carries the OBS service token, so
+    # words fire only when a shadow also carries the OBS service token. Note:
     # routine expansion-bearing shell idioms (`docker rm $(docker ps -aq)`,
-    # `mkdir -p $(pwd)/build`) stay legitimate. Interrogate round 3 adds the
+    # `mkdir -p $(pwd)/build`) are NOT legitimate overall — they deny on the
+    # separate unparsed-shell fail-closed gate (#673 item 2,
+    # maintainer-confirmed); this OBS arm itself stays marker-gated so a bare
+    # 'cloud' substring cannot deny routine paths. Interrogate round 3 adds the
     # DECODED candidate: mangling past the marker (h$'\x63'loud $'\x4f'BS rm —
     # no 'cloud', no 'OBS' in the stripped shadow) can no longer hide the
     # bin, the service token, or the operation word, and mangled READS deny
@@ -3282,12 +3322,17 @@ def evaluate(tool_name, tool_input):
         if reason:
             return reason
 
-    unparsed_issue = shell_unparsed_substitution_issue(text_cont)
-    if unparsed_issue:
-        return (
-            "the command uses a shell expansion that cannot be reliably reconstructed "
-            f"({unparsed_issue}); it is denied fail-closed instead of being allowed."
-        )
+    # #673 item 2: unparsed-shell fail-closed is a command-execution-surface
+    # control. Only Bash/terminal/shell payloads and command-bearing tool
+    # payloads carry a command a shell could execute; Write/Edit content and
+    # other JSON text never run in a shell, so they keep the baseline allow.
+    if is_command_surface(tool_name, tool_input):
+        unparsed_issue = shell_unparsed_substitution_issue(text_cont)
+        if unparsed_issue:
+            return (
+                "the command uses a shell expansion that cannot be reliably reconstructed "
+                f"({unparsed_issue}); it is denied fail-closed instead of being allowed."
+            )
 
     return None
 

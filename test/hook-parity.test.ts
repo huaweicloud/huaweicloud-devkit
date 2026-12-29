@@ -498,11 +498,20 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ["$(printf '\\x68\\x63loud') OBS rm mybucket", 'deny'],
   // Unparsed command substitutions fail closed on both layers regardless of
   // the cloud/risk context: the unparsed-shell rule covers every deny/warn
-  // rule family instead of relying on a risk-context whitelist.
+  // rule family instead of relying on a risk-context whitelist. Maintainer-
+  // confirmed: no harmless-command exemption — ordinary commands using
+  // command substitution (git commit -m "$(cat ...)", echo $(date), etc.)
+  // deny and must be rewritten without command substitution.
   ['docker rm $(docker ps -aq)', 'deny'],
   ['mkdir -p $(pwd)/build', 'deny'],
   ['bash -c "cp $(mktemp -d)/x y"', 'deny'],
   ['git commit -m "sync $(git rev-parse --short HEAD)"', 'deny'],
+  ['git commit -m "$(cat msg.txt)"', 'deny'],
+  ['git log --oneline $(git rev-parse --short HEAD)..HEAD', 'deny'],
+  ['echo "today is $(date)"', 'deny'],
+  ['cd $(git rev-parse --show-toplevel)', 'deny'],
+  ['cat $(ls)', 'deny'],
+  ['for f in $(ls); do echo "$f"; done', 'deny'],
   ['find . -del$(VAR=1 echo ete)', 'deny'],
   ['echo aGVsbG8= | base$(VAR=1 echo 64) -d | $(VAR=1 echo bash)', 'deny'],
   // The integrity unit (layer 1) FLIPPED this row: a cp whose DESTINATION
