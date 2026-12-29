@@ -18,12 +18,14 @@
    - 候选链：去行续接 → `decodeAnsiCSpans` → 去 shell 引号 → 命令替换展开（保留替换体文本）+ 空输出副本人（`keepUnknownBodies=false`）→ 规范化。
 2. 可解析子集（等价明文判定）：
    - `$(…)` 与反引号内仅简单静态 `echo`/`printf` 命令按引号感知切词并重建输出；支持多命令分隔符（`;`/`&&`/`||`/换行）、ANSI-C 空白转义/引号词边界、`printf` `%s`/`%b` 的 flags/width/precision（含 `*`）与格式复用（`%%` 不消耗参数）。
+   - 转义语义按 bash 分叉（`decodeBashEscapes` / `decode_bash_escapes`）：`echo -e` 与 `printf %b` 的八进制独立于 ANSI-C/`printf` 格式串——`\0nnn` 为 0 前缀后至多 3 位八进制（`\0143` → `c`），`printf %b` 另接受裸 `\nnn`（1–3 位、低 8 位掩码），`echo -e` 对无 0 前缀 `\nnn` 保持字面量；`\c` 截断、未知转义保持字面量、命令替换捕获输出丢弃 NUL；ANSI-C `$'…'` 与 `printf` 格式串仍用 `\NNN`（1–3 位）。
+   - `printf` 选项解析：`--` 终止选项（其后首个词为格式操作数，即使以 `-` 开头）按明文等价重建；`printf -v` 变量赋值（无标准输出且后续变量展开不在可重建子集）、未知选项、缺失格式操作数标记 unsupported/解析问题走 fail-closed。
    - 命令替换输出仅按 shell 语义去除尾随换行（`replace(/\n+$/, '')`），保留前导/尾随空格作为词边界，修复原 `trim()` 把相邻 token 粘连导致的绕过。
 3. 未解析形态 fail-closed（仅命令执行面）：
    - `segmentNeedsFailClosed` / `splitCommandSegments` 识别重定向（`<`/`>`）、子壳（`(`/`)`）、命令替换内管道/后台（`|`/`&`）、命令替换内动态参数/变量展开（`$…`）等语法；
    - `evaluateCommandSubstitution` 对首词非 `echo`/`printf` 的命令（未知命令、`VAR=1` 赋值前缀、`command`/`builtin`/`env` 包装）与嵌套反引号标记不可重建原因，不再尝试“空输出/保留体”猜测；
    - `printfPass` 改为锚定匹配 `^%[flags][width][.precision][sb]`，不支持或无法锚定解析的转换（`%c`、位置参数、孤立 `%`）立即标记 `unsupportedPrintf` 并中止，不再跳字面文本去错配后续 `%s`；
-   - `evaluateCommandRisk` 在存在解析问题时：**命令执行面统一 fail-closed 为 `deny`，不依赖风险上下文白名单**——直接返回 `deny` 并前置 synthetic finding `hwc-command-obfuscated-shell-unparsed`（附原因与 remediation），不新增放行例外；Python hook 双端同步对未解析形态 fail-closed（hook-parity 一致）。可解析子集仍保持明文等价（同 decision/同规则）。
+   - `evaluateCommandRisk` 在存在解析问题时：**命令执行面统一 fail-closed 为 `deny`，不依赖风险上下文白名单**——直接返回 `deny` 并前置 synthetic finding `hwc-command-obfuscated-shell-unparsed`（附原因与 remediation），不新增放行例外；Python hook 双端同步对未解析形态 fail-closed（hook-parity 一致）。Python hook 同时把重建的命令替换阴影纳入 `CONFIG_FILE_RE` 凭据文件 gate 与 `first_denied_command_rule` 的 deny 规则匹配（含编码载荷解码管道），与 TS risk-rule-engine 的可解析子集候选对齐。可解析子集仍保持明文等价（同 decision/同规则）。
 4. 命令执行面限定（P1-2 修复）：
    - `RiskRuleOptions.failClosedUnparsedShell`（默认 `true`，direct `evaluateCommandRisk` 调用即命令面）与 `ClassifyOptions.commandSurface`（默认 `true`）贯通 `risk-merge.ts`。
    - Node hook `huaweicloud-safety.mjs` 的 `isCommandSurface(toolName, toolInput)`：字符串负载、带 `command`/`cmd`/`script`/`args`/`arguments` 字段的负载、或工具名为 Bash/terminal/shell/local_shell 时为命令执行面；Write/Edit 等非命令工具（`file_path`+`content`）为 false → 不做 shell 未解析 fail-closed，恢复基线 allow。
