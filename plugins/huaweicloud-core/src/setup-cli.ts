@@ -694,6 +694,21 @@ async function cmdStatus(): Promise<void> {
     const hasInstalled = /Installed/.test(plain);
     const hasMissing = /Not installed|not found/i.test(plain);
     const state = hasInstalled && hasMissing ? 'partial' : hasInstalled ? 'installed' : hasMissing ? 'not' : 'unknown';
+    // An installed section also reports the version actually present in its
+    // plugin dir (the same readInstalledVersion cmdVersion uses): the dir
+    // comes from the PAYLOAD_TARGETS table (labels match the section names),
+    // and a missing/corrupt package.json is marked unknown instead of being
+    // mistaken for a version or silently dropped. CLI-managed codex has no
+    // table row and therefore no version line.
+    const sectionDir = PAYLOAD_TARGETS.find((t) => t.label === section.name)?.dir;
+    if (hasInstalled && sectionDir) {
+      const installedVersion = readInstalledVersion(sectionDir());
+      lines.push(
+        installedVersion
+          ? `  Version: ${installedVersion}`
+          : `  Version: ${paintOut('33', 'unknown (package.json missing or unreadable)')}`,
+      );
+    }
     results.push({ name: section.name, lines, state });
   }
 
