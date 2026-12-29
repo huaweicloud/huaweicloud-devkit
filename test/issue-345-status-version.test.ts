@@ -6,17 +6,26 @@ import test from 'node:test';
 import { pkg, run } from './agent-install-harness.ts';
 import { fixtureDir } from './fixture-dir.ts';
 
+function installOpencode(home: string, cwd: string): void {
+  const res = run('opencode', home, cwd, 'install');
+  assert.equal(res.status, 0, res.stderr);
+}
+
+function statusOutput(home: string, cwd: string): string {
+  const res = run('opencode', home, cwd, 'status');
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout;
+}
+
 test('status shows installed devkit version matching the version command', () => {
   const home = fixtureDir('ai-home-');
   const cwd = fixtureDir('ai-proj-');
   try {
-    const installed = run('opencode', home, cwd, 'install');
-    assert.equal(installed.status, 0, installed.stderr);
+    installOpencode(home, cwd);
 
-    const status = run('opencode', home, cwd, 'status');
-    assert.equal(status.status, 0, status.stderr);
-    const versionLine = status.stdout.match(/Version:\s*(\S+)/);
-    assert.ok(versionLine, `expected a Version line in status output:\n${status.stdout}`);
+    const stdout = statusOutput(home, cwd);
+    const versionLine = stdout.match(/Version:\s*(\S+)/);
+    assert.ok(versionLine, `expected a Version line in status output:\n${stdout}`);
     assert.equal(versionLine[1], pkg.version);
 
     const versionCmd = run('opencode', home, cwd, 'version');
@@ -35,9 +44,8 @@ test('status omits a version line when the agent is not installed', () => {
   const home = fixtureDir('ai-home-');
   const cwd = fixtureDir('ai-proj-');
   try {
-    const status = run('opencode', home, cwd, 'status');
-    assert.equal(status.status, 0, status.stderr);
-    assert.doesNotMatch(status.stdout, /Version:/);
+    const stdout = statusOutput(home, cwd);
+    assert.doesNotMatch(stdout, /Version:/);
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
@@ -48,19 +56,14 @@ test('status marks an installed agent unknown when package.json is missing or un
   const home = fixtureDir('ai-home-');
   const cwd = fixtureDir('ai-proj-');
   try {
-    const installed = run('opencode', home, cwd, 'install');
-    assert.equal(installed.status, 0, installed.stderr);
+    installOpencode(home, cwd);
     const packageJson = join(home, '.config', 'opencode', 'huaweicloud-plugins', 'package.json');
 
     rmSync(packageJson, { force: true });
-    const missing = run('opencode', home, cwd, 'status');
-    assert.equal(missing.status, 0, missing.stderr);
-    assert.match(missing.stdout, /Version:\s*unknown/);
+    assert.match(statusOutput(home, cwd), /Version:\s*unknown/);
 
     writeFileSync(packageJson, '{ invalid json');
-    const corrupt = run('opencode', home, cwd, 'status');
-    assert.equal(corrupt.status, 0, corrupt.stderr);
-    assert.match(corrupt.stdout, /Version:\s*unknown/);
+    assert.match(statusOutput(home, cwd), /Version:\s*unknown/);
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });

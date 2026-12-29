@@ -662,36 +662,18 @@ async function cmdStatus(): Promise<void> {
   console.log(BANNER);
   console.log(`HuaweiCloud DevKit Status\n`);
 
-  const sections: Array<{
-    name: string;
-    run: () => void;
-    on: (_target: string) => boolean;
-    // Plugin dir the agent's payload lives in; null/absent for CLI-managed
-    // codex (no plugin dir to read a version from). Uses the same dir
-    // resolvers as cmdVersion so status and version share one source.
-    dir?: () => string;
-  }> = [
-    { name: 'OpenCode', run: opencodeStatus, on: (target) => target === 'opencode' || target === 'all', dir: opencodePluginsDir },
-    { name: 'CodeArts', run: codeartsStatus, on: (target) => target === 'codearts' || target === 'all', dir: codeartsPluginsDir },
-    {
-      name: 'CodeArts Work',
-      run: codeartsWorkStatus,
-      on: (target) => target === 'codearts-work' || target === 'all',
-      dir: codeartsWorkPluginsDir,
-    },
-    { name: 'WorkBuddy', run: workbuddyStatus, on: (target) => target === 'workbuddy' || target === 'all', dir: workbuddyPluginsDir },
-    { name: 'DSH', run: dshStatus, on: (target) => target === 'dsh' || target === 'all', dir: dshPluginsDir },
-    { name: 'OfficeAce', run: officeaceStatus, on: (target) => target === 'officeace' || target === 'all', dir: officeacePluginsDir },
-    { name: 'Hermes Agent', run: hermesStatus, on: (target) => target === 'hermes' || target === 'all', dir: hermesPluginsDir },
-    { name: 'OpenClaw', run: openclawStatus, on: (target) => target === 'openclaw' || target === 'all', dir: openclawPluginsDir },
-    { name: 'AtomCode', run: atomcodeStatus, on: (target) => target === 'atomcode' || target === 'all', dir: atomcodePluginsDir },
+  const sections: Array<{ name: string; run: () => void; on: (_target: string) => boolean }> = [
+    { name: 'OpenCode', run: opencodeStatus, on: (target) => target === 'opencode' || target === 'all' },
+    { name: 'CodeArts', run: codeartsStatus, on: (target) => target === 'codearts' || target === 'all' },
+    { name: 'CodeArts Work', run: codeartsWorkStatus, on: (target) => target === 'codearts-work' || target === 'all' },
+    { name: 'WorkBuddy', run: workbuddyStatus, on: (target) => target === 'workbuddy' || target === 'all' },
+    { name: 'DSH', run: dshStatus, on: (target) => target === 'dsh' || target === 'all' },
+    { name: 'OfficeAce', run: officeaceStatus, on: (target) => target === 'officeace' || target === 'all' },
+    { name: 'Hermes Agent', run: hermesStatus, on: (target) => target === 'hermes' || target === 'all' },
+    { name: 'OpenClaw', run: openclawStatus, on: (target) => target === 'openclaw' || target === 'all' },
+    { name: 'AtomCode', run: atomcodeStatus, on: (target) => target === 'atomcode' || target === 'all' },
     { name: 'Codex', run: codexSectionStatus, on: (target) => target === 'codex' || target === 'all' },
-    {
-      name: 'Codex Desktop',
-      run: codexDesktopStatus,
-      on: (target) => target === 'codex-desktop' || target === 'all',
-      dir: codexDesktopPluginsDir,
-    },
+    { name: 'Codex Desktop', run: codexDesktopStatus, on: (target) => target === 'codex-desktop' || target === 'all' },
   ];
 
   // Capture each section's output so results can be grouped by install state
@@ -713,11 +695,14 @@ async function cmdStatus(): Promise<void> {
     const hasMissing = /Not installed|not found/i.test(plain);
     const state = hasInstalled && hasMissing ? 'partial' : hasInstalled ? 'installed' : hasMissing ? 'not' : 'unknown';
     // An installed section also reports the version actually present in its
-    // plugin dir (the same readInstalledVersion cmdVersion uses): an installed
-    // dir with a missing/corrupt package.json is marked unknown instead of
-    // being mistaken for a version or silently dropped.
-    if (hasInstalled && section.dir) {
-      const installedVersion = readInstalledVersion(section.dir());
+    // plugin dir (the same readInstalledVersion cmdVersion uses): the dir
+    // comes from the PAYLOAD_TARGETS table (labels match the section names),
+    // and a missing/corrupt package.json is marked unknown instead of being
+    // mistaken for a version or silently dropped. CLI-managed codex has no
+    // table row and therefore no version line.
+    const sectionDir = PAYLOAD_TARGETS.find((t) => t.label === section.name)?.dir;
+    if (hasInstalled && sectionDir) {
+      const installedVersion = readInstalledVersion(sectionDir());
       lines.push(
         installedVersion
           ? `  Version: ${installedVersion}`
