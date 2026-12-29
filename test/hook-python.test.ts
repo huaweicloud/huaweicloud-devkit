@@ -127,6 +127,39 @@ test('python hook outputs Hermes format when hook_event_name is present', () => 
   assert.ok(!('hookSpecificOutput' in output), 'Hermes format must not include hookSpecificOutput');
 });
 
+test('python hook keeps Write/Edit content with shell substitution text allowed (non-command surface, #673 item 2)', () => {
+  // Write/Edit payloads carry file content (prose/code/shell scripts), not a
+  // command a shell executes: the unparsed-shell fail-closed gate applies
+  // only to the command execution surface, so a document/JS/shell-script
+  // body containing command substitution text must stay allowed.
+  const content = 'doc example: run echo $(date), $(pwd), arithmetic $((1 + 2))';
+  const payloads: Array<{ tool_name: string; tool_input: Record<string, unknown> }> = [
+    { tool_name: 'Write', tool_input: { file_path: 'docs/note.md', content } },
+    { tool_name: 'Write', tool_input: { file_path: 'scripts/run.sh', content: '#!/bin/sh\ncat $(ls)\n' } },
+    {
+      tool_name: 'Edit',
+      tool_input: { file_path: 'src/a.js', old_string: 'x', new_string: 'const rev = $(git rev-parse --short HEAD)' },
+    },
+  ];
+  for (const one of payloads) {
+    const outcome = runHook(one);
+    if (pythonUnavailable(outcome)) return;
+    assert.equal(outcome.status, 0, `python ${one.tool_name}: ${outcome.stderr}`);
+    assert.equal(outcome.stdout.trim(), '', 'python Write/Edit content must stay allowed');
+  }
+  // The command execution surface stays fail-closed under the Hermes shape.
+  const blocked = runHook({
+    hook_event_name: 'pre_tool_call',
+    tool_name: 'terminal',
+    tool_input: { command: 'echo $(date)' },
+  });
+  if (pythonUnavailable(blocked)) return;
+  assert.equal(blocked.status, 0, blocked.stderr);
+  const blockedOut = JSON.parse(blocked.stdout);
+  assert.equal(blockedOut.action, 'block');
+  assert.match(blockedOut.message, /cannot be reliably reconstructed/);
+});
+
 test('python hook allows safe commands under Hermes context', () => {
   const result = runHook({
     hook_event_name: 'pre_tool_call',
@@ -516,7 +549,7 @@ test('python hook fails closed when the policy vocabulary is unavailable (degrad
     });
   if (pythonUnavailable(runIsolated('echo hello'))) return;
   const isolatedCases: Array<[command: string, verdict: 'deny' | 'allow', why: string]> = [
-    ['echo $(date)', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
+    ['echo hello', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
     ['hcloud ECS DeleteServers --server.id=x', 'deny', 'the intact write vocabulary still denies writes'],
     ['hcloud ECS ListServers', 'allow', 'the intact read vocabulary still allows reads'],
     ['hcloud ECS Update-Show-x', 'deny', 'the read exemption stays start-anchored'],

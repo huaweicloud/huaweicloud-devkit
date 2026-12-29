@@ -35,6 +35,13 @@ export interface ClassifyOptions {
   skipRiskRules?: boolean;
   _segmentDepth?: number;
   _narrowRouted?: boolean;
+  // Whether the classified text is a COMMAND EXECUTION SURFACE (a shell
+  // command or hcloud command args). Defaults to true: direct callers of
+  // classifyTextCommand classify commands. The PreToolUse hooks pass false
+  // for non-command tool payloads (Write/Edit content, JSON text) so the
+  // unparsed-shell fail-closed gate applies only where a shell could execute
+  // (#673 item 2).
+  commandSurface?: boolean;
 }
 
 // An absent field normalizes to [] (older policies). A field that is present

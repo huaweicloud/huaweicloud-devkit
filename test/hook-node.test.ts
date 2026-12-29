@@ -601,6 +601,30 @@ test('node hook allows safe commands with empty stdout', () => {
   assert.equal(result.stdout.trim(), '');
 });
 
+test('node hook keeps Write/Edit content with shell substitution text allowed (non-command surface, #673 item 2)', () => {
+  // Write/Edit payloads carry file content (prose/code/shell scripts), not a
+  // command a shell executes: the unparsed-shell fail-closed gate applies
+  // only to the command execution surface, so a document/JS/shell-script
+  // body containing command substitution text must stay allowed.
+  const content =
+    'doc example: run echo $(date), $(pwd), arithmetic $((1 + 2))\nconst rev = `git rev-parse --short HEAD`';
+  const payloads = [
+    { tool_name: 'Write', tool_input: { file_path: 'docs/note.md', content } },
+    { tool_name: 'Edit', tool_input: { file_path: 'src/a.js', old_string: 'x', new_string: content } },
+  ];
+  for (const payload of payloads) {
+    const out = runHook(payload);
+    assert.equal(out.status, 0, `${payload.tool_name}: ${out.stderr}`);
+    assert.equal(out.stdout.trim(), '', 'Write/Edit content must stay allowed on the node hook');
+  }
+  // Command execution surface: the same text still denies fail-closed.
+  const bashVerdict = JSON.parse(
+    runHook({ tool_name: 'Bash', tool_input: { command: 'echo $(date)' } }).stdout,
+  ).hookSpecificOutput;
+  assert.equal(bashVerdict.permissionDecision, 'deny');
+  assert.match(bashVerdict.permissionDecisionReason, /shell expansion that cannot be reliably reconstructed/);
+});
+
 test('node hook denies the approval CLI on the agent Bash face (the terminal confirm is the human channel)', () => {
   // The approve verb consumes the plan token the user is meant to confirm in
   // their own TTY (PIN-checked). An agent running it would drive the human's

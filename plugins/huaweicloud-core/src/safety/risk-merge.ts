@@ -39,7 +39,9 @@ export function applyCommandRiskRules(
   if (options.skipRiskRules === true) {
     return base;
   }
-  const risk = evaluateCommandRisk(commandRiskText(normalizedArgs, options));
+  const risk = evaluateCommandRisk(commandRiskText(normalizedArgs, options), {
+    failClosedUnparsedShell: options.commandSurface !== false,
+  });
   return mergeRisk(base, risk);
 }
 
@@ -47,6 +49,6 @@ export function applyRawCommandRiskRules(base: RiskDecision, command: string, op
   if (options.skipRiskRules === true) {
     return base;
   }
-  const risk = evaluateCommandRisk(command);
+  const risk = evaluateCommandRisk(command, { failClosedUnparsedShell: options.commandSurface !== false });
   return mergeRisk(base, risk);
 }
