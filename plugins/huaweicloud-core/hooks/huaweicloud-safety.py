@@ -479,6 +479,79 @@ def shell_decode_escapes(text):
     return SHELL_DECODE_ESCAPE_RE.sub(repl, text)
 
 
+def shell_decode_bash_escapes(text, mode):
+    """Bash echo -e / printf %b escape decoding (#673 item 2 QA P0-1).
+
+    Mirrors decodeBashEscapes in risk-rule-engine.ts. Octal escapes here are
+    independent of ANSI-C/printf-format semantics: `\\0nnn` consumes up to
+    three octal digits AFTER the leading 0; bare `\\nnn` is literal for
+    `echo -e` but accepted by `printf %b` (masked to the low 8 bits). `\\c`
+    stops output and unknown escapes stay literal.
+    """
+    simple = {
+        "a": chr(0x07),
+        "b": "\b",
+        "e": chr(0x1B),
+        "E": chr(0x1B),
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch != "\\" or i + 1 >= n:
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt == "c":
+            break
+        if nxt == "0":
+            m = re.match(r"^0([0-7]{0,3})", text[i + 1 :])
+            if m:
+                digits = m.group(1) or ""
+                out.append(chr(int(digits or "0", 8) & 0xFF))
+                i += 1 + m.end()
+                continue
+        elif mode == "printfB" and "1" <= nxt <= "7":
+            m = re.match(r"^([0-7]{1,3})", text[i + 1 :])
+            if m:
+                out.append(chr(int(m.group(0), 8) & 0xFF))
+                i += 1 + m.end()
+                continue
+        if nxt == "x":
+            m = re.match(r"^x([0-9a-fA-F]{1,2})", text[i + 1 :])
+            if m:
+                out.append(chr(int(m.group(1), 16)))
+                i += 1 + m.end()
+                continue
+        if nxt in ("u", "U"):
+            limit = 4 if nxt == "u" else 8
+            m = re.match(r"^" + nxt + r"([0-9a-fA-F]{1," + str(limit) + r"})", text[i + 1 :])
+            if m:
+                value = int(m.group(1), 16)
+                if value <= 0x10FFFF:
+                    out.append(chr(value))
+                    i += 1 + m.end()
+                    continue
+        mapped = simple.get(nxt)
+        if mapped is not None:
+            out.append(mapped)
+            i += 2
+            continue
+        out.append("\\" + nxt)
+        i += 2
+    return "".join(out)
+
+
 def shell_find_ansi_c_quote_end(text, start):
     j = start + 2
     n = len(text)
@@ -621,7 +694,8 @@ def shell_echo_output(words):
     if i < len(words) and words[i] == "--":
         i += 1
     joined = " ".join(words[i:])
-    return shell_decode_escapes(joined) if escape else joined
+    # Bash command substitution drops NUL bytes from captured output.
+    return (shell_decode_bash_escapes(joined, "echo") if escape else joined).replace("\x00", "")
 
 
 def shell_printf_pass(fmt, args, start_index, state):
@@ -676,7 +750,7 @@ def shell_printf_pass(fmt, args, start_index, state):
             precision = int(precision_token)
         value = take_arg() or ""
         if spec.group(4) == "b":
-            value = shell_decode_escapes(value)
+            value = shell_decode_bash_escapes(value, "printfB")
         if precision is not None and precision >= 0:
             value = value[:precision]
         if len(value) < abs(width):
@@ -687,8 +761,33 @@ def shell_printf_pass(fmt, args, start_index, state):
 
 
 def shell_printf_output(words, state):
-    fmt = shell_decode_escapes(words[0]) if words else ""
-    args = words[1:]
+    # Parse bash printf options before the format operand (#673 item 2 QA
+    # P0-2): `--` ends options; `-v` assigns to a shell variable with no
+    # stdout, but its later expansion is outside the reconstructed subset —
+    # mark unsupported fail-closed. Unknown options / missing format too.
+    word_index = 0
+    while word_index < len(words):
+        word = words[word_index]
+        if word == "--":
+            word_index += 1
+            break
+        if word == "-" or not word.startswith("-"):
+            break
+        state["unsupportedPrintf"] = True
+        if word == "-v" or word.startswith("-v"):
+            if not state.get("issue"):
+                state["issue"] = "printf -v variable assignment cannot be reconstructed"
+        else:
+            if not state.get("issue"):
+                state["issue"] = f'unsupported printf option "{word}" cannot be reconstructed'
+        return ""
+    if word_index >= len(words):
+        state["unsupportedPrintf"] = True
+        if not state.get("issue"):
+            state["issue"] = "printf missing format operand"
+        return ""
+    fmt = shell_decode_escapes(words[word_index])
+    args = words[word_index + 1 :]
     arg_index = 0
     out = []
     while True:
@@ -699,7 +798,8 @@ def shell_printf_output(words, state):
             break
         if arg_index == pass_start or state.get("unsupportedPrintf"):
             break
-    return "".join(out)
+    # Bash command substitution drops NUL bytes from captured output.
+    return "".join(out).replace("\x00", "")
 
 
 def shell_split_command_segments(text, state):
@@ -900,6 +1000,23 @@ def shell_evaluate_command_substitution(body, keep_unknown_bodies, state, depth=
     return re.sub(r"\n+$", "", joined)
 
 
+def shell_collapse_expansions(text, keep_unknown_bodies=True):
+    """Reconstruct the shell shadow of a command text (mirrors
+    collapseShellExpansions in risk-rule-engine.ts): expand parseable
+    echo/printf command substitutions, then apply the same static parameter
+    expansions / whitespace collapse the TS candidate chain does."""
+    expanded = shell_expand_command_substitutions(text, keep_unknown_bodies, {})
+    expanded = re.sub(r"\$\{IFS[^}]*\}", " ", expanded, flags=re.I)
+    expanded = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}", r"\1", expanded)
+    expanded = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", "", expanded)
+    expanded = re.sub(r"\$[A-Za-z_][A-Za-z0-9_]*", "", expanded)
+    expanded = expanded.replace("$(", " ").replace("`", " ")
+    expanded = re.sub(r"[{}]", " ", expanded)
+    expanded = re.sub(r"[()]", " ", expanded)
+    expanded = re.sub(r"\s+", " ", expanded).strip()
+    return expanded
+
+
 def shell_unparsed_substitution_issue(text):
     """Return a reason when the command uses a shell substitution/expansion
     outside the reliably parsed subset (mirrors the TS risk-rule-engine parse
@@ -1069,7 +1186,7 @@ def rule_matches(rule, text):
     return isinstance(all_conditions, list) or isinstance(any_conditions, list)
 
 
-def first_denied_command_rule(text):
+def first_denied_command_rule(text, extra_texts=()):
     rules = load_cloud_risk_rules()
     if rules is None:
         return {
@@ -1081,7 +1198,7 @@ def first_denied_command_rule(text):
             continue
         if rule.get("severity") != "deny":
             continue
-        if rule_matches(rule, text):
+        if any(rule_matches(rule, candidate) for candidate in (text, *extra_texts)):
             return rule
     return None
 
@@ -3208,17 +3325,37 @@ def evaluate(tool_name, tool_input):
     decoded_unquoted = (
         unquoted if text_bytes > 262144 else strip_shell_quotes(decode_ansi_c_spans(text_cont))
     )
-    candidates = (unquoted, decoded_unquoted)
+    # Command-substitution expansion shadows (#673 item 2 QA): parseable
+    # echo/printf substitutions reconstruct the argv the shell executes, so
+    # deny rules (credential file read, encoded shell exec, ...) must see the
+    # reconstructed text just like the TS risk-rule-engine candidates do.
+    expansion_candidates = ()
+    if text_bytes <= 262144 and ("$(" in text_cont or "`" in text_cont):
+        expansion_candidates = (
+            strip_shell_quotes(shell_collapse_expansions(text_cont, True)),
+            strip_shell_quotes(shell_collapse_expansions(text_cont, False)),
+        )
+    candidates = (unquoted, decoded_unquoted, *expansion_candidates)
     normalized = re.sub(r"/{2,}", "/", text)
     normalized = re.sub(r"/\./", "/", normalized)
     normalized_unquoted = re.sub(r"/{2,}", "/", unquoted)
     normalized_unquoted = re.sub(r"/\./", "/", normalized_unquoted)
+    normalized_expansion = tuple(
+        re.sub(r"/\./", "/", re.sub(r"/{2,}", "/", candidate)) for candidate in expansion_candidates
+    )
     # Raw, shadow, and their path-normalized forms: a quote pair inside the
     # path or a redundant `//`/`/./` segment defeats the contiguous-substring
     # patterns while the shell reads the canonical path.
     if CONFIG_FILE_RE and any(
         CONFIG_FILE_RE.search(candidate)
-        for candidate in (text, unquoted, normalized, normalized_unquoted)
+        for candidate in (
+            text,
+            unquoted,
+            normalized,
+            normalized_unquoted,
+            *expansion_candidates,
+            *normalized_expansion,
+        )
     ):
         return "reading Huawei Cloud credential/profile files can expose AK/SK or tokens. Use redacted toolkit tools."
     # The payload path-write gate (integrity layer 1, the CONFIG_FILE_RE
@@ -3314,7 +3451,7 @@ def evaluate(tool_name, tool_input):
         return "printing cloud credential environment variables is not allowed."
     if SECRET_READ_RE and (SECRET_READ_RE.search(text) or SECRET_READ_RE.search(unquoted)):
         return "direct secret value retrieval would put plaintext secrets into the agent context."
-    denied_rule = first_denied_command_rule(text)
+    denied_rule = first_denied_command_rule(text, expansion_candidates)
     if denied_rule:
         return f"{denied_rule.get('message')} Remediation: {denied_rule.get('remediation')}"
     if tool_name in ("Bash", "terminal"):

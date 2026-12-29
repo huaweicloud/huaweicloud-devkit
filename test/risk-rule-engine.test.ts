@@ -989,6 +989,17 @@ test('evaluateCommandRisk shell expansion shadows keep deny parity (#673 item 2)
   assert.equal(evaluateCommandRisk('hcloud ECS NovaListServers --limit=1').decision, 'allow');
 });
 
+function assertUnparsedShellDenied(commands: readonly string[]): void {
+  for (const cmd of commands) {
+    const result = evaluateCommandRisk(cmd);
+    assert.equal(result.decision, 'deny', `${cmd} must deny fail-closed`);
+    assert.ok(
+      result.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
+      `${cmd} must carry hwc-command-obfuscated-shell-unparsed`,
+    );
+  }
+}
+
 function assertDeleteServerEquivalents(commands: readonly string[]): void {
   const plain = 'hcloud ECS DeleteServer --id x';
   const plainResult = evaluateCommandRisk(plain);
@@ -1238,16 +1249,97 @@ test('evaluateCommandRisk denies common benign command substitutions (maintainer
     'for f in $(ls); do echo "$f"; done',
     'docker rm $(docker ps -aq)',
   ];
-  for (const cmd of denied) {
-    const result = evaluateCommandRisk(cmd);
-    assert.equal(result.decision, 'deny', `${cmd} must deny fail-closed`);
-    assert.ok(
-      result.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
-      `${cmd} must carry hwc-command-obfuscated-shell-unparsed`,
-    );
-  }
+  assertUnparsedShellDenied(denied);
   // A literal command without substitution is unaffected.
   assert.equal(evaluateCommandRisk('git rev-parse --short HEAD').decision, 'allow');
+});
+
+test('evaluateCommandRisk models bash echo -e and printf %b octal escapes like the plain command (#673 item 2 QA P0-1)', () => {
+  // Bash echo -e / printf %b octal semantics: `\0nnn` consumes up to three
+  // octal digits AFTER the leading 0 (echo -e `\0143` = 'c'); printf %b also
+  // accepts bare `\nnn` (`\143` = 'c'). These must stay equivalent to the
+  // plain command for the deny-level credential/encoded rules and the
+  // warn-level delete rule instead of degrading to allow.
+  const groups: Array<{ label: string; plain: string; ruleId: string; variants: string[] }> = [
+    {
+      label: 'credential file read',
+      plain: 'cat ~/.hcloud/config',
+      ruleId: 'hwc-command-credential-file',
+      variants: [
+        "cat ~/.h$(echo -e '\\0143')loud/config",
+        "cat ~/.h$(printf '%b' '\\0143')loud/config",
+        "cat ~/.h$(printf '%b' '\\143')loud/config",
+        "cat ~/.h`echo -e '\\0143'`loud/config",
+        "cat ~/.h$(printf -- '\\143')loud/config",
+      ],
+    },
+    {
+      label: 'encoded payload to shell',
+      plain: 'echo aGVsbG8= | base64 -d | bash',
+      ruleId: 'hwc-command-encoded-shell-exec',
+      variants: [
+        "echo aGVsbG8= | base6$(echo -e '\\0064') -d | bash",
+        "echo aGVsbG8= | base6$(printf '%b' '\\0064') -d | bash",
+        "echo aGVsbG8= | base6$(printf '%b' '\\64') -d | bash",
+        "echo aGVsbG8= | base64 -$(printf -- 'd') | bash",
+        "echo aGVsbG8= | base64 -d | $(printf -- 'bash')",
+      ],
+    },
+    {
+      label: 'cloud delete warning',
+      plain: 'hcloud ECS DeleteServer --id x',
+      ruleId: 'hwc-destructive-delete-operation',
+      variants: [
+        "hcloud ECS $(echo -e '\\0104')eleteServer --id x",
+        "hcloud ECS $(printf '%b' '\\0104')eleteServer --id x",
+        "hcloud ECS $(printf '%b' '\\104')eleteServer --id x",
+        "hcloud ECS $(printf -- 'DeleteServer') --id x",
+        "hcloud $(printf -- 'ECS DeleteServer') --id x",
+      ],
+    },
+  ];
+  for (const group of groups) {
+    const plainResult = evaluateCommandRisk(group.plain);
+    assert.ok(
+      plainResult.findings.some((finding) => finding.ruleId === group.ruleId),
+      `${group.label}: plain control must hit ${group.ruleId}`,
+    );
+    for (const variant of group.variants) {
+      const result = evaluateCommandRisk(variant);
+      assert.equal(result.decision, plainResult.decision, `${group.label}: ${variant} decision must match plaintext`);
+      assert.ok(
+        result.findings.some((finding) => finding.ruleId === group.ruleId),
+        `${group.label}: ${variant} must hit the same rule ${group.ruleId}`,
+      );
+    }
+  }
+});
+
+test('evaluateCommandRisk fails closed on printf -v and unsupported printf options (#673 item 2 QA P0-2)', () => {
+  // `printf -v` assigns to a shell variable with no stdout; its later
+  // expansion is outside the reliably reconstructed subset, so it marks a
+  // parse issue and denies fail-closed instead of degrading a deny/warn
+  // rule to allow. Unsupported options and a missing format operand do the
+  // same.
+  const cases = [
+    "hcloud $(printf -v x 'ECS DeleteServer') --id x",
+    "hcloud ECS $(printf -v x 'DeleteServer') --id x",
+    "hcloud ECS $(printf -vfoo 'DeleteServer') --id x",
+    "cat ~/.h$(printf -v x '%s' c)loud/config",
+    "echo aGVsbG8= | base6$(printf -v x '%s' 4) -d | bash",
+    "hcloud ECS $(printf -x 'DeleteServer') --id x",
+    'hcloud ECS $(printf --) --id x',
+  ];
+  assertUnparsedShellDenied(cases);
+  // `--` is a reliable option terminator: the next word is the format, not
+  // an unknown option.
+  for (const cmd of ["hcloud ECS $(printf -- 'DeleteServer') --id x", "cat ~/.h$(printf -- '\\143')loud/config"]) {
+    const result = evaluateCommandRisk(cmd);
+    assert.ok(
+      !result.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
+      `${cmd} must stay in the parseable subset`,
+    );
+  }
 });
 
 test('classifyTextCommand applies the unparsed-shell gate only on the command execution surface (#673 item 2)', () => {

@@ -332,6 +332,87 @@ function decodeShellEscapes(text: string): string {
   );
 }
 
+// Bash echo -e / printf %b octal semantics differ from ANSI-C/printf-format
+// escapes (#673 item 2 QA P0-1). In these two contexts bash treats a
+// `\0nnn` escape as up to THREE octal digits AFTER the leading 0 (`\0101` →
+// 'A', `\0123` → 'S'); a bare `\nnn` is NOT octal for `echo -e` (kept literal
+// `\101`) while `printf %b` accepts both forms (masked to the low 8 bits).
+// `\c` stops output; unknown escapes stay literal (`\q`). Mirrors
+// decode_bash_escapes in hooks/huaweicloud-safety.py.
+function decodeBashEscapes(text: string, mode: 'echo' | 'printfB'): string {
+  const simple: Record<string, string> = {
+    a: String.fromCodePoint(0x07),
+    b: '\b',
+    e: String.fromCodePoint(0x1b),
+    E: String.fromCodePoint(0x1b),
+    f: '\f',
+    n: '\n',
+    r: '\r',
+    t: '\t',
+    v: '\v',
+    '\\': '\\',
+    "'": "'",
+    '"': '"',
+  };
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch !== '\\' || i + 1 >= text.length) {
+      out += ch;
+      i++;
+      continue;
+    }
+    const next = text[i + 1]!;
+    if (next === 'c') break;
+    if (next === '0') {
+      const m = /^0([0-7]{0,3})/.exec(text.slice(i + 1));
+      if (m) {
+        const digits = m[1] ?? '';
+        out += String.fromCharCode(Number.parseInt(digits || '0', 8) & 0xff);
+        i += 1 + m[0].length;
+        continue;
+      }
+    } else if (mode === 'printfB' && next >= '1' && next <= '7') {
+      const m = /^([0-7]{1,3})/.exec(text.slice(i + 1));
+      if (m) {
+        out += String.fromCharCode(Number.parseInt(m[0], 8) & 0xff);
+        i += 1 + m[0].length;
+        continue;
+      }
+    }
+    if (next === 'x') {
+      const m = /^x([0-9a-fA-F]{1,2})/.exec(text.slice(i + 1));
+      if (m) {
+        out += String.fromCodePoint(Number.parseInt(m[1]!, 16));
+        i += 1 + m[0].length;
+        continue;
+      }
+    }
+    if (next === 'u' || next === 'U') {
+      const max = next === 'u' ? 4 : 8;
+      const m = new RegExp(`^${next}([0-9a-fA-F]{1,${max}})`).exec(text.slice(i + 1));
+      if (m) {
+        const value = Number.parseInt(m[1]!, 16);
+        if (Number.isFinite(value) && value <= 0x10ffff) {
+          out += String.fromCodePoint(value);
+          i += 1 + m[0].length;
+          continue;
+        }
+      }
+    }
+    const mapped = simple[next];
+    if (mapped !== undefined) {
+      out += mapped;
+      i += 2;
+      continue;
+    }
+    out += '\\' + next;
+    i += 2;
+  }
+  return out;
+}
+
 function echoOutput(words: string[]): string {
   let i = 0;
   let escape = false;
@@ -342,7 +423,8 @@ function echoOutput(words: string[]): string {
   }
   if (words[i] === '--') i++;
   const joined = words.slice(i).join(' ');
-  return escape ? decodeShellEscapes(joined) : joined;
+  // Bash command substitution drops NUL bytes from the captured output.
+  return (escape ? decodeBashEscapes(joined, 'echo') : joined).replace(/\0/g, '');
 }
 
 const PRINTF_SPEC_RE = /^%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?([sb])/;
@@ -410,7 +492,7 @@ function printfPass(
       precision = Number.parseInt(spec[3], 10);
     }
     const raw = takeArg() ?? '';
-    let value = spec[4] === 'b' ? decodeShellEscapes(raw) : raw;
+    let value = spec[4] === 'b' ? decodeBashEscapes(raw, 'printfB') : raw;
     if (precision !== undefined && precision >= 0) value = value.slice(0, precision);
     out += printfPad(value, width, flags);
   }
@@ -418,8 +500,35 @@ function printfPass(
 }
 
 function printfOutput(words: string[], state?: ShellParseState): string {
-  const format = decodeShellEscapes(words[0] ?? '');
-  const args = words.slice(1);
+  // Parse bash printf options before the format operand (#673 item 2 QA
+  // P0-2): `--` ends options and the next word is the format (even a
+  // leading-dash format); `-v` assigns to a shell variable and prints
+  // nothing, but its later expansion is outside the reliably reconstructed
+  // subset — mark it unsupported so the command fails closed. Unknown
+  // options / a missing format operand cannot be reconstructed either.
+  let wordIndex = 0;
+  while (wordIndex < words.length) {
+    const word = words[wordIndex]!;
+    if (word === '--') {
+      wordIndex++;
+      break;
+    }
+    if (word === '-' || !word.startsWith('-')) break;
+    if (state) state.unsupportedPrintf = true;
+    if (word === '-v' || word.startsWith('-v')) {
+      noteShellParseIssue(state, 'printf -v variable assignment cannot be reconstructed');
+    } else {
+      noteShellParseIssue(state, `unsupported printf option "${word}" cannot be reconstructed`);
+    }
+    return '';
+  }
+  if (wordIndex >= words.length) {
+    if (state) state.unsupportedPrintf = true;
+    noteShellParseIssue(state, 'printf missing format operand');
+    return '';
+  }
+  const format = decodeShellEscapes(words[wordIndex] ?? '');
+  const args = words.slice(wordIndex + 1);
   let argIndex = 0;
   let out = '';
   // Bash reuses the format string until every argument is consumed.
@@ -431,7 +540,8 @@ function printfOutput(words: string[], state?: ShellParseState): string {
     if (passStart !== argIndex && argIndex >= args.length) break;
     if (argIndex === passStart || state?.unsupportedPrintf) break;
   }
-  return out;
+  // Bash command substitution drops NUL bytes from the captured output.
+  return out.replace(/\0/g, '');
 }
 
 function findDollarParenEnd(text: string, start: number): number {
