@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import { syncAuth } from '../plugins/huaweicloud-core/src/auth/service.ts';
 import { callTool } from '../plugins/huaweicloud-core/src/tools.ts';
+import { AUTH_TOOL_HANDLERS } from '../plugins/huaweicloud-core/src/packs/auth/tools.ts';
 import { fingerprint, runHcloudConfigure, scanState } from '../plugins/huaweicloud-core/src/auth/reconcile.ts';
 import {
   clearRuntimeCredentials,
@@ -365,5 +366,63 @@ test('04d syncAuth with nothing configured anywhere keeps the generic missing-cr
     assert.equal(res.ok, false);
     assert.equal(res.code, 'HDKIT_CRED_MISSING');
     assert.equal(res.action, 'npx huaweicloud-devkit auth init');
+  });
+});
+
+// ── #572 D-2: STS persist rejects R3 before conflict check / backup / confirm ──
+
+test('19b auth_switch persist with securityToken rejects R3 before conflict backup and confirmation', async () => {
+  await withTempHome(async () => {
+    writeGlobalCredentials({ ak: 'E2E19B_OLD_AK', sk: 'E2E19B_OLD_SK', region: 'cn-north-4' });
+    const before = readFileSync(globalCredentialsPath(), 'utf8');
+
+    const out = (await AUTH_TOOL_HANDLERS.huaweicloud_auth_switch(
+      {
+        mode: 'memory',
+        action: 'persist',
+        ak: 'E2E19B_NEW_AK',
+        sk: 'E2E19B_NEW_SK',
+        securityToken: 'E2E19B_STS_TOKEN',
+        region: 'cn-north-4',
+      },
+      {},
+    )) as AuthSwitchResult & { error?: string };
+
+    assert.equal(out.status, 'error');
+    assert.equal(out.scope, 'rejected');
+    assert.match(out.error ?? '', /R3/);
+    assert.equal('confirmToken' in out, false, 'R3 rejection must not mint a confirm token');
+    assert.equal(existsSync(`${globalCredentialsPath()}.bak`), false, 'R3 rejection must not write a .bak');
+    assert.equal(readFileSync(globalCredentialsPath(), 'utf8'), before, 'S1 must remain untouched');
+  });
+});
+
+test('19c auth_switch persist import with securityToken rejects R3 before backup/confirm and clears the import file', async () => {
+  await withTempHome(async (dir) => {
+    writeGlobalCredentials({ ak: 'E2E19C_OLD_AK', sk: 'E2E19C_OLD_SK', region: 'cn-north-4' });
+    const importFile = join(dir, '.config', 'huaweicloud', 'creds-import.json');
+    mkdirSync(dirname(importFile), { recursive: true });
+    writeFileSync(
+      importFile,
+      JSON.stringify({
+        ak: 'E2E19C_NEW_AK',
+        sk: 'E2E19C_NEW_SK',
+        securityToken: 'E2E19C_STS_TOKEN',
+        region: 'cn-north-4',
+      }),
+      'utf8',
+    );
+    const before = readFileSync(globalCredentialsPath(), 'utf8');
+
+    const out = (await AUTH_TOOL_HANDLERS.huaweicloud_auth_switch({ mode: 'import', action: 'persist' }, {})) as
+      (AuthSwitchResult & { error?: string }) | AuthSwitchResult;
+
+    assert.equal(out.status, 'error');
+    assert.equal((out as { scope?: string }).scope, 'rejected');
+    assert.match((out as { error?: string }).error ?? '', /R3/);
+    assert.equal('confirmToken' in out, false, 'R3 rejection must not mint a confirm token');
+    assert.equal(existsSync(`${globalCredentialsPath()}.bak`), false, 'R3 rejection must not write a .bak');
+    assert.equal(readFileSync(globalCredentialsPath(), 'utf8'), before, 'S1 must remain untouched');
+    assert.equal(existsSync(importFile), false, 'non-replayable R3 rejection clears the import file');
   });
 });
