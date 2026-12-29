@@ -35,6 +35,36 @@ test('unquoted bash -c payloads truncate to bare hcloud and deny fail-closed', (
   }
 });
 
+test('classifyHcloudArgs classifies Change* operations as writes (#671)', () => {
+  for (const args of [
+    ['ECS', 'ChangeServerOsWithoutCloudInit', '--server_id=x', '--os_version=Ubuntu'],
+    ['ECS', 'ChangeServerChargeMode', '--server_id=x', '--charging_mode=prePaid'],
+    ['VPC', 'ChangeVpc', '--vpc_id=x'],
+  ]) {
+    const blocked = classifyHcloudArgs(args);
+    assert.equal(blocked.decision, 'deny', args.join(' '));
+    assert.equal(blocked.risk, 'write', args.join(' '));
+    const approved = classifyHcloudArgs(args, { allowWrites: true });
+    assert.equal(approved.decision, 'allow', args.join(' '));
+    assert.equal(approved.risk, 'write', args.join(' '));
+  }
+  // Read-only operations stay read-only: a Change substring inside a List*
+  // operation must not pull it into the write vocabulary.
+  for (const args of [
+    ['ECS', 'ListServers'],
+    ['ECS', 'ShowServer'],
+    ['ECS', 'GetServer'],
+    ['VPC', 'DescribeVpcs'],
+    ['ECS', 'NovaListServers'],
+    ['IMS', 'GlanceShowImage'],
+    ['BSS', 'ListCustomerAccountChangeRecords'],
+  ]) {
+    const result = classifyHcloudArgs(args);
+    assert.equal(result.decision, 'allow', args.join(' '));
+    assert.equal(result.risk, 'read_only', args.join(' '));
+  }
+});
+
 test('deriveSecretOperationAlternation survives degenerate policy shapes', () => {
   // Empty or absent list → never-matching pattern (mirrors the py layer's
   // `if blocked_secrets:` skip; an empty alternation branch would match

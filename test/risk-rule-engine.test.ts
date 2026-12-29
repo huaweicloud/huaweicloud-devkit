@@ -211,6 +211,46 @@ test('evaluateDeployPlan warns when sandbox plan lacks cleanup metadata', () => 
   assert.equal(result.findings[0].ruleId, 'hwc-sandbox-missing-ttl');
 });
 
+// #690: the rule's bare `public` branch used to match the `public_access`
+// field name itself, so a plan explicitly opting OUT of public access still
+// warned. Pinned both directions: falsy spellings stay quiet, real public
+// exposure (auth NONE / 0.0.0.0/0 / public_access: true) keeps the warn.
+test('evaluateDeployPlan stays quiet when public_access is explicitly false (#690)', () => {
+  for (const plan of [
+    { service: 'FunctionGraph', public_access: false },
+    { service: 'FunctionGraph', public_access: 'false' },
+    { service: 'APIG', action: 'CreateApi', public_access: 'false' },
+  ]) {
+    const result = evaluateDeployPlan(plan);
+    assert.ok(
+      !result.findings.some((f) => f.ruleId === 'hwc-functiongraph-public-no-auth'),
+      `public_access=false plan must not fire the rule: ${JSON.stringify(plan)}`,
+    );
+  }
+});
+
+test('evaluateDeployPlan still warns on real public exposure shapes (#690)', () => {
+  for (const plan of [
+    { service: 'FunctionGraph', public_access: true, endpoint: '0.0.0.0/0' },
+    { service: 'FunctionGraph', public_access: 'true' },
+    { service: 'FunctionGraph', trigger: { type: 'APIG', auth: 'NONE' } },
+  ]) {
+    const result = evaluateDeployPlan(plan);
+    assert.ok(
+      result.findings.some((f) => f.ruleId === 'hwc-functiongraph-public-no-auth'),
+      `public plan must keep the warn: ${JSON.stringify(plan)}`,
+    );
+  }
+});
+
+test('evaluateCommandRisk stays quiet on --public_access=false, warns on =true (#690)', () => {
+  const quiet = evaluateCommandRisk('hcloud FunctionGraph CreateTrigger --func_urn=<urn> --public_access=false');
+  assert.ok(!quiet.findings.some((f) => f.ruleId === 'hwc-functiongraph-public-no-auth'));
+
+  const loud = evaluateCommandRisk('hcloud FunctionGraph CreateTrigger --func_urn=<urn> --public_access=true');
+  assert.ok(loud.findings.some((f) => f.ruleId === 'hwc-functiongraph-public-no-auth'));
+});
+
 test('evaluateDeployPlan allows sandbox plan with cleanup metadata', () => {
   const result = evaluateDeployPlan({
     environment: 'preview',
