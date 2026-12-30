@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 import type { PackToolDefinition, LooseToolSchema } from '../../lib/pack-types.ts';
 import { makeProxyListHandler, makeProxyRestartHandler, makeProxyCallHandler } from '../../lib/jsonrpc-child.ts';
-import { callGaussdbDataTool, listGaussdbDataTools, openGaussdbDataSidecar, restartGaussdbDataSidecar } from './sidecar.ts';
+import {
+  callGaussdbDataTool,
+  listGaussdbDataTools,
+  openGaussdbDataSidecar,
+  restartGaussdbDataSidecar,
+} from './sidecar.ts';
 
 // Three tools over the gaussdb-data MCP child: the generic call face (all
 // eleven data-plane tools: three SQL channels, explain, schema/table browsing,
@@ -60,7 +65,10 @@ export const GAUSSDB_DATA_TOOLS = [
     description:
       'Recycle the gaussdb-data MCP child of this MCP server process, e.g. after upgrading the server on the host or editing credentials.json posture while the session was live (credentials.json itself hot-reloads; this recycles the process). In-flight gaussdb-data calls are interrupted when the old child stops. No arguments. In-process lifecycle only; needs no credentials.',
     schema: gaussdbDataRestartSchema,
-    handler: makeProxyRestartHandler(restartGaussdbDataSidecar, 'gaussdb-data child recycled; an upgraded binary is now active'),
+    handler: makeProxyRestartHandler(
+      restartGaussdbDataSidecar,
+      'gaussdb-data child recycled; an upgraded binary is now active',
+    ),
   },
 ] as const satisfies readonly PackToolDefinition[];
 
