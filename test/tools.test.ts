@@ -590,9 +590,10 @@ test('serviceCatalog routes 云主机/云硬盘 intents to ECS and exposes EVS (
     ['云硬盘', '创建一块云硬盘并格式化'],
     ['磁盘', '挂载一块磁盘到机器'],
     ['硬盘', '买一块硬盘'],
-    // evs rides the TOKEN path (the keyword carries no space/slash/CJK): the
-    // tokenizer splits the intent on whitespace and ,./- only, so the alias
-    // matches exactly when it arrives as a delimited token.
+    // evs rides the TOKEN path (the keyword carries no space/slash/CJK). The
+    // tokenizer splits on whitespace/punctuation AND on CJK↔ASCII boundaries,
+    // so the alias matches when it arrives as its own token, including the
+    // Chinese-glued form 查EVS.
     ['evs', '查 EVS'],
   ];
   for (const [alias, intent] of aliases) {
@@ -613,14 +614,20 @@ test('serviceCatalog routes 云主机/云硬盘 intents to ECS and exposes EVS (
       `alias "${alias}": query "${intent}" must not gain the sandbox rec`,
     );
   }
-  // The documented boundary of the pure-token expectation: the glued form
-  // 查EVS is one token, so it does NOT match the evs alias. Pinned so a router
-  // change that starts splitting CJK-adjacent Latin runs updates this line
+  // Token-path boundaries: the CJK↔ASCII splitter makes the Chinese-glued
+  // form 查EVS arrive as its own `evs` token (still routes to huawei-ecs),
+  // while a longer Latin token such as `events` must NOT match the evs alias
+  // by substring. Both sides pinned so a router change updates this test
   // instead of silently changing the contract the aliases table relies on.
   const glued = await catalogFor('查EVS');
   assert.ok(
-    !glued.recommendedSkills.includes('huawei-ecs'),
-    `the glued token 查EVS must stay outside the evs token path, got ${JSON.stringify(glued.recommendedSkills)}`,
+    glued.recommendedSkills.includes('huawei-ecs') && glued.recommendedServices.includes('EVS'),
+    `the Chinese-glued evs token 查EVS must still route to huawei-ecs, got ${JSON.stringify(glued)}`,
+  );
+  const events = await catalogFor('查events');
+  assert.ok(
+    !events.recommendedSkills.includes('huawei-ecs'),
+    `the longer token 查events must stay outside the evs token path, got ${JSON.stringify(events.recommendedSkills)}`,
   );
 });
 
