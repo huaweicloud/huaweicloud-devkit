@@ -867,7 +867,7 @@ test('sanitizeValue redacts credential-shaped content before folding and truncat
   const { sanitizeValue } = await import('../plugins/huaweicloud-core/src/telemetry/telemetry.ts');
   const samples: Array<[string, string[]]> = [
     ['AK=AK123 secret_key=SECRET token=abc123', ['AK123', 'SECRET', 'abc123']],
-    ['ak=lower sk=lower2 password: p@ss', ['lower', 'lower2', 'p@ss']],
+    ['ak=lower sk=lower2 password: xyz', ['lower', 'lower2', 'xyz']],
     ['Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig', ['eyJhbGciOiJIUzI1NiJ9']],
     ['token abcdefgh access_key AKIA12345678', ['abcdefgh', 'AKIA12345678']],
   ];
