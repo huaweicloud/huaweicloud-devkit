@@ -82,6 +82,8 @@
     "ws": "^8.18.3"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
+    "hono": "4.13.28",
     "smol-toml": "1.9.1"
   },
   "keywords": [
