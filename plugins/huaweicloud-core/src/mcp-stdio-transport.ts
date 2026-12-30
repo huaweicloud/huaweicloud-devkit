@@ -54,6 +54,12 @@ export class DevkitStdioTransport implements Transport {
   private buffer = Buffer.alloc(0);
   private useContentLengthFraming = true;
   private closed = false;
+  // Frames decoded from one read can arrive back-to-back (a client pipelines
+  // initialize and its first request in one write). handleMessage awaits the
+  // best-effort initialize side effects before forwarding initialize to the
+  // SDK, so chain message handling to keep wire order: the SDK must see
+  // initialize before any request that arrived behind it.
+  private messageQueue: Promise<void> = Promise.resolve();
 
   // Keep the event loop alive after stdin is closed (Windows Hermes
   // workaround). Node exits when no active handles remain; the stdin 'data'
@@ -165,7 +171,7 @@ export class DevkitStdioTransport implements Transport {
         this.buffer = this.buffer.subarray(lf + 1);
         if (line) {
           try {
-            void this.handleMessage(JSON.parse(line));
+            this.enqueueMessage(JSON.parse(line));
           } catch {
             this.writeParseError();
           }
@@ -191,11 +197,20 @@ export class DevkitStdioTransport implements Transport {
     const body = this.buffer.subarray(bodyStart, bodyEnd).toString('utf8');
     this.buffer = this.buffer.subarray(bodyEnd);
     try {
-      void this.handleMessage(JSON.parse(body));
+      this.enqueueMessage(JSON.parse(body));
     } catch {
       this.writeParseError();
     }
     return true;
+  }
+
+  private enqueueMessage(raw: unknown): void {
+    this.messageQueue = this.messageQueue
+      .then(() => this.handleMessage(raw))
+      .catch(() => {
+        // handleMessage's own paths answer protocol errors; an unexpected
+        // failure must not stall the queue for the frames behind it.
+      });
   }
 
   private async handleMessage(raw: unknown): Promise<void> {
