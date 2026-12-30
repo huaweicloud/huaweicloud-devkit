@@ -413,6 +413,7 @@ export function seedProvisionedBinaries(home: string) {
   // 20-minute ubuntu CI timeouts).
   for (const fakeBin of [
     'mcp_huaweicloud_gaussdb',
+    'mcp_server_gaussdb_data',
     'mcp-huaweicloud-rds-supabase-mgr',
     'mcp-huaweicloud-rds-supabase',
   ]) {
