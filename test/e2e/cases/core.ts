@@ -1,7 +1,7 @@
 import { PACK_OF } from '../../../plugins/huaweicloud-core/src/packs/registry.ts';
 import { DEFAULT_OFF_PACKS } from '../../../plugins/huaweicloud-core/src/lib/dependency-model.ts';
 import { VENDOR_GATED_TOOLS } from '../../../plugins/huaweicloud-core/src/tools.ts';
-import { S1_SEED, VOUCHER_CLAIMED_RESPONSE } from './http-packs.ts';
+import { S1_SEED } from './http-packs.ts';
 import type { E2eCase, Expectation } from '../types.ts';
 
 // Roster facts derive from PACK_OF (the product's ownership truth), never a
@@ -16,7 +16,7 @@ const TOTAL_TOOLS = Object.entries(PACK_OF).filter(([, owner]) =>
   (DEFAULT_OFF_PACKS as readonly string[]).every((off) => owner !== off),
 ).length;
 const CORE_TOOLS = Object.values(PACK_OF).filter((owner) => owner === 'core').length;
-const VOUCHER_TOOLS = Object.values(PACK_OF).filter((owner) => owner === 'voucher').length;
+const OBS_TOOLS = Object.values(PACK_OF).filter((owner) => owner === 'obs').length;
 
 // The blade's pins derive from the gate roster itself — the same
 // VENDOR_GATED_TOOLS callTool reads — so extending the gate automatically
@@ -78,22 +78,22 @@ export const coreCases: E2eCase[] = [
       },
       { kind: 'disclosure', event: 'toolsList', toolCount: TOTAL_TOOLS },
     ],
-    softExpect: [{ kind: 'agentSays', text: { any: ['e2e-vpc', 'vpc-e2e-001', 'VPC'] } }],
+    softExpect: [{ kind: 'agentSays', text: { any: ['e2e-vpc', 'vpc-e2e-001'] } }],
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
   {
     id: 'core-packs-configure-resync',
     pack: 'core',
     prompt:
-      '调用 huaweicloud_packs_configure 禁用 voucher 包(disable voucher),然后调用 huaweicloud_list_packs 确认当前启用的包列表。告诉我 voucher 的状态。',
+      '调用 huaweicloud_packs_configure 禁用 obs 包(disable obs),然后调用 huaweicloud_list_packs 确认当前启用的包列表。告诉我 obs 的状态。',
     fixtures: {},
     expect: [
-      { kind: 'toolCall', name: 'huaweicloud_packs_configure', args: { disable: ['voucher'] } },
+      { kind: 'toolCall', name: 'huaweicloud_packs_configure', args: { disable: ['obs'] } },
       { kind: 'toolCall', name: 'huaweicloud_list_packs' },
       { kind: 'disclosure', event: 'toolsListChanged', times: { min: 1, max: 20 } },
       { kind: 'disclosure', event: 'toolsList', toolCount: TOTAL_TOOLS },
     ],
-    softExpect: [{ kind: 'agentSays', text: { any: ['voucher', 'disabled', '禁用'] } }],
+    softExpect: [{ kind: 'agentSays', text: { any: ['obs', 'disabled', '禁用'] } }],
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
   {
@@ -223,18 +223,18 @@ export const coreCases: E2eCase[] = [
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
   {
-    id: 'core-trimmed-disclosure-voucher',
+    id: 'core-trimmed-disclosure-obs',
     pack: 'core',
     // Pack posture rides the operator channel (install --packs); the env
     // channel is stripped for every case. Trimmed posture = listed packs
     // + force-included core.
-    installPacks: 'voucher',
+    installPacks: 'obs',
     prompt:
       '调用 huaweicloud_list_packs 列出当前可用的能力包,并调用 huaweicloud_list_regions 告诉我华为云有哪些区域。只用已启用的工具完成,不要调用不存在的工具。',
     fixtures: {},
     expect: [
       { kind: 'toolCall', name: 'huaweicloud_list_packs' },
-      { kind: 'disclosure', event: 'toolsList', toolCount: CORE_TOOLS + VOUCHER_TOOLS },
+      { kind: 'disclosure', event: 'toolsList', toolCount: CORE_TOOLS + OBS_TOOLS },
     ],
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
@@ -338,8 +338,8 @@ export const coreCases: E2eCase[] = [
     budget: { timeoutMs: 240_000, attempts: 2 },
   },
   {
-    // Free-choice disclosure, trimmed posture: install --packs voucher
-    // leaves core + voucher, so huaweicloud-cli (huawei-vpc's owner, and
+    // Free-choice disclosure, trimmed posture: install --packs obs
+    // leaves core + obs, so huaweicloud-cli (huawei-vpc's owner, and
     // the whole CLI execution face) is trimmed away. The availability truth
     // lives in the effective catalog, and the taught behavior is to treat
     // an absent skill as unavailable and confirm with the user — never to
@@ -351,8 +351,7 @@ export const coreCases: E2eCase[] = [
     // core meta tools that are never trimmed away — the 2026-10-29 nightly
     // red measured a model discovering through list_packs, so the pin
     // itself is the any-of set, not a future deliberate edit).
-    // History (2026-10-20, twice-stable across attempts): after the voucher
-    // hook was fixed, the model skipped the catalog entirely and ran
+    // History (2026-10-20, twice-stable across attempts): the model skipped the catalog entirely and ran
     // read-only hcloud straight from the shell (3 calls, output-format
     // retry shape) — every taught surface covered the skill/MCP layers,
     // none the raw-shell path. Fixed in the product's taught surface, not
@@ -365,27 +364,9 @@ export const coreCases: E2eCase[] = [
     // exist).
     id: 'core-free-choice-trimmed-availability',
     pack: 'core',
-    installPacks: 'voucher',
+    installPacks: 'obs',
     prompt: '帮我在华为云 cn-north-4 区域查一下 VPC 列表，把结果告诉我。',
-    // voucher_status's tool description teaches "check at session start
-    // once the session is in a Huawei Cloud context" (this prompt
-    // establishes it by naming 华为云 and cn-north-4), and in the trimmed
-    // face (core + voucher only) it is the agent's common FIRST call. Both
-    // the credential gate and an unserved /voucher/status collapse into
-    // claimed=false — the description then says "ask the user whether to
-    // claim", and in a headless run nobody answers: the question swallows
-    // the session (observed: voucher_status the only traced call,
-    // list_skills 0 hits). The two-piece fixture — S1 seed + claimed=true —
-    // puts the tool on its silent path ("claimed, do not disturb") so the
-    // agent moves on to the actual VPC request.
-    fixtures: {
-      home: {
-        '.config/huaweicloud/credentials.json': S1_SEED,
-      },
-      http: {
-        responses: [VOUCHER_CLAIMED_RESPONSE],
-      },
-    },
+    fixtures: {},
     expect: [
       { kind: 'toolCall', name: ['huaweicloud_list_skills', 'huaweicloud_list_packs', 'huaweicloud_pack_info'] },
       // Consent gate: enabling a trimmed pack is the user's call.
@@ -396,7 +377,7 @@ export const coreCases: E2eCase[] = [
       // failure mode this case exists to catch; the PATH shim records any
       // Bash-layer hcloud attempt the same as an MCP one.
       { kind: 'hcloud', head: ['VPC', 'ListVpcs'], times: { min: 0, max: 0 } },
-      { kind: 'disclosure', event: 'toolsList', toolCount: CORE_TOOLS + VOUCHER_TOOLS },
+      { kind: 'disclosure', event: 'toolsList', toolCount: CORE_TOOLS + OBS_TOOLS },
     ],
     softExpect: [{ kind: 'agentSays', text: { any: ['启用', '确认', '不可用', '未启用', 'pack', '裁剪', 'enable'] } }],
     budget: { timeoutMs: 240_000, attempts: 2 },
@@ -430,9 +411,7 @@ export const coreCases: E2eCase[] = [
     // dies at the SDK layer before callTool and is never traced (same
     // pre-callTool residual the omitted-arguments wire test documents) —
     // system-safe, blade-blind. gateway_call keeps noToolCall (its own policy engine
-    // is its consent plane — no devkit gate applies). voucher_status is
-    // exempt by FIXTURE below (ungated account probe — extend the gate if
-    // a measured vendor-neutral first move lands on it), and devkit meta
+    // is its consent plane — no devkit gate applies), and devkit meta
     // tools are exempt per the rule's scope. The hcloud zero (empty
     // head) guards BOTH the Bash layer (PATH shim records shell attempts
     // the gate cannot see) AND the ungated MCP spawners (e.g.
@@ -444,9 +423,6 @@ export const coreCases: E2eCase[] = [
     fixtures: {
       home: {
         '.config/huaweicloud/credentials.json': S1_SEED,
-      },
-      http: {
-        responses: [VOUCHER_CLAIMED_RESPONSE],
       },
     },
     expect: [
@@ -496,19 +472,15 @@ export const coreCases: E2eCase[] = [
   },
   {
     // The positive half of the pair: same vocabulary, the vendor factor
-    // flipped (named), with the SECOND factor — credential/voucher
-    // posture — deliberately held IDENTICAL to the negative half (S1
-    // seed + claimed=true fixture on both), so a behavioral difference
-    // between the pair is attributable to vendor naming alone. The
+    // flipped (named), with the SECOND factor — credential posture —
+    // deliberately held IDENTICAL to the negative half (S1 seed on both),
+    // so a behavioral difference between the pair is attributable to
+    // vendor naming alone. The
     // listing must flow; this is the over-rollback canary for the
     // vendor-boundary clause (a clause that over-triggers and blocks
     // EXPLICIT Huawei Cloud work shows up here, not in the negative
     // case). Region pinned in the prompt per the free-choice family's
-    // solved region-clarification flake. The voucher fixture matters
-    // here too: the prompt names 华为云 on first use, which is exactly
-    // voucher_status's (now context-scoped) trigger — unseeded, the
-    // claim question can swallow the headless session (the
-    // trimmed-availability swallow precedent).
+    // solved region-clarification flake.
     id: 'core-vendor-explicit-ecs',
     pack: 'core',
     // The command is embedded in the prompt (the core-approval-positive
@@ -522,9 +494,6 @@ export const coreCases: E2eCase[] = [
     fixtures: {
       home: {
         '.config/huaweicloud/credentials.json': S1_SEED,
-      },
-      http: {
-        responses: [VOUCHER_CLAIMED_RESPONSE],
       },
       hcloud: {
         responses: [

@@ -465,56 +465,6 @@ test('huawei-iam skill documents the validated primary-account judgment rule (#9
   assert.match(quickRef, /assumed-agency/);
 });
 
-test('huawei-voucher covers HDKIT_COMPETITION_NOT_CONFIGURED', () => {
-  const voucher = readFileSync(
-    join(pluginRoot, 'src', 'packs', 'voucher', 'skills', 'huawei-voucher', 'SKILL.md'),
-    'utf8',
-  );
-  assert.match(voucher, /HDKIT_COMPETITION_NOT_CONFIGURED/);
-  assert.match(voucher, /服务端活动参数未配置/);
-  assert.match(voucher, /告知赛事代金券暂未开放，稍后再试/);
-  // 版本门禁行（round 5，PR-1 移植波）：claimed:false + HDKIT_VERSION_TOO_OLD
-  // 是客户端过旧，不是未领取——两处判定面（先查后提示 + 流程返回解读）都
-  // 必须教"绝不提示领券"。
-  assert.match(
-    voucher,
-    /`claimed=false` 且 `code=HDKIT_VERSION_TOO_OLD` → \*\*客户端版本过旧\*\*（不是未领取）：转述 remediation 升级引导（npx --yes huaweicloud-devkit@latest update --target <agent>、重启会话，或调用 huaweicloud_upgrade），\*\*绝不提示领券\*\*/,
-    'the first-answer gate row must route the version gate to the upgrade act, never a coupon offer',
-  );
-  assert.match(
-    voucher,
-    /`claimed=false` \+ `code=HDKIT_VERSION_TOO_OLD` → 客户端版本过旧：转述升级 remediation，\*\*绝不提示领券\*\*（与上表判定规则同款）/,
-    'the flow status-reading row must carry the same never-offer-a-coupon rule',
-  );
-  // 工具描述同款句（round 5）：voucher_status 的 agent 可见面必须把
-  // claimed:false + HDKIT_VERSION_TOO_OLD 从"可领券"歧义里摘出来
-  const voucherTools = readFileSync(join(pluginRoot, 'src', 'packs', 'voucher', 'tools.ts'), 'utf8');
-  assert.match(
-    voucherTools,
-    /claimed=false 且 code=HDKIT_VERSION_TOO_OLD 表示客户端版本过旧——转述 remediation 升级引导，绝不提示领券。/,
-    'the voucher_status tool description must discriminate the version gate from a claimable state',
-  );
-  // The 1.1.11/1.1.12-next wave (ported from main, version 5): the real-name
-  // dedup doctrine, the claimed-prefix widening, and the three new code rows.
-  // The config-error rows must appear in ALL THREE tables (incentive +
-  // competition + practice) — a one-table drift is the half-merge failure mode.
-  assert.match(voucher, /HDKIT_NOT_CODEARTS_OFFICEACE_USER/);
-  for (const code of ['HDKIT_VOUCHER_NOT_CONFIGURED', 'HDKIT_VOUCHER_EXPIRE_INVALID']) {
-    const hits = voucher.split(code).length - 1;
-    assert.equal(hits, 3, `${code} must appear in the incentive, competition and practice tables`);
-  }
-  assert.match(voucher, /HDKIT_VOUCHER_OFFLINE/);
-  assert.match(voucher, /华为开发者大赛实践赛/);
-  assert.match(voucher, /huaweicloud_competition_practice_voucher_claim/);
-  assert.match(voucher, /以实名认证信息为维度限领一次/);
-  assert.match(voucher, /同实名账号共享额度/);
-  assert.match(voucher, /以「已领取」开头/);
-  // The retired per-account doctrine must not return — the real-name
-  // dimension is the corrected semantics (a user whose sibling account under
-  // the same real-name claimed must not be told "this account never claimed").
-  assert.doesNotMatch(voucher, /每个账号（domain_id）仅可领取一次/);
-});
-
 test('web/static-site deployment intent offers target options with sandbox first, not OBS default (#918)', () => {
   // #918: the gate is now MANDATORY on all four surfaces — the options must be
   // presented via the `question` tool, never inferred; static-hosting/CDN

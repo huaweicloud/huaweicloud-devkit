@@ -12,6 +12,7 @@ import {
   printPacksUsage,
   renderCodexPacksWriteNote,
 } from './commands.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function joinPackIds(ids: Iterable<PackId>): string {
   const set = new Set(ids);
@@ -110,7 +111,7 @@ export function cmdPacksWrite(mode: 'enable' | 'disable' | 'all'): void {
     }
     refusals++;
     const detail = result.reason === 'parse-failed' ? `could not write DEVKIT_PACKS (${result.detail})` : result.detail;
-    console.log(`  \x1b[33m[WARN]\x1b[0m Packs (${slot.label}): ${detail}`);
+    console.log(`  ${paintOut('33', `[WARN]`)} Packs (${slot.label}): ${detail}`);
   }
   renderCodexPacksWriteNote(codexPluginProbe());
   if (refusals > 0) process.exitCode = 1;

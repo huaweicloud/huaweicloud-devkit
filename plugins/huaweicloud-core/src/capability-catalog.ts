@@ -77,10 +77,11 @@ export function serviceCatalog(intent: string = '') {
         '对象存储',
         '存储桶',
         '桶',
-        '存储',
         '对象',
         '静态网站',
         '静态托管',
+        '静态网站托管',
+        '对象存储服务',
         'cors',
         'CORS',
         'browser direct upload',
@@ -220,7 +221,7 @@ export function serviceCatalog(intent: string = '') {
       services: ['CBR'],
     },
     {
-      keywords: ['deployment', 'deploy', 'ci/cd', 'pipeline', 'release'],
+      keywords: ['deployment', 'deploy', 'ci/cd', 'pipeline', 'release', '流水线', '发布', '持续交付'],
       skills: ['huawei-cloud-deployment-task-management'],
       services: ['CloudDeploy'],
     },
@@ -239,6 +240,8 @@ export function serviceCatalog(intent: string = '') {
         '网站',
         '网页',
         '静态',
+        '沙箱',
+        '预览',
       ],
       skills: ['huawei-sandbox'],
       services: ['Sandbox', 'DevStation'],
@@ -269,52 +272,49 @@ export function serviceCatalog(intent: string = '') {
       skills: ['huawei-openapi'],
       services: [],
     },
-    {
-      keywords: [
-        'voucher',
-        'coupon',
-        'incentive',
-        'credit',
-        '领券',
-        '代金券',
-        '优惠券',
-        '激励金',
-        '领取',
-        '实践赛',
-        '华为开发者大赛实践赛',
-        '实践赛代金券',
-      ],
-      skills: ['huawei-voucher'],
-      services: ['Incentive Voucher'],
-    },
   ];
   const matched = [];
-  const tokens = new Set(it.split(/[\s,./-]+/).filter((t) => t.length > 0));
+  // Tokenize on whitespace, ASCII punctuation, CJK punctuation, and
+  // CJK↔ASCII boundaries so English service names embedded in Chinese text
+  // ("数据用DDS或GaussDB存储，部署到OBS静态托管") become standalone tokens.
+  const splitRe = new RegExp(
+    '[\\s,./\\-+|，。、；：？！（）【】《》「」『』“”‘’…—·]+' +
+      '|(?<=[\\u4e00-\\u9fff])(?=[a-z0-9])' +
+      '|(?<=[a-z0-9])(?=[\\u4e00-\\u9fff])',
+  );
+  const tokenize = (text: string) => new Set(text.split(splitRe).filter((t) => t.length > 0));
   const cjk = /[\u4e00-\u9fff]/;
-  for (const route of routeMap) {
-    // Phrase path (space/CJK/slash-bearing keywords like 'ak/sk' and 'ci/cd'):
-    // substring match — the tokenizer splits on '/', so those keywords can
-    // never be single tokens. Token path: membership, both sides lowercased
-    // so a mixed-case keyword ('ModelArts') stays matchable.
-    if (
-      route.keywords.some((kw) =>
-        kw.includes(' ') || kw.includes('/') || cjk.test(kw)
-          ? it.includes(kw.toLowerCase())
-          : tokens.has(kw.toLowerCase()),
-      )
-    ) {
-      matched.push(route);
+  const matchRoutes = (text: string) => {
+    const tokenSet = tokenize(text);
+    const results: typeof routeMap = [];
+    for (const route of routeMap) {
+      // Phrase path (space/CJK/slash-bearing keywords like 'ak/sk' and 'ci/cd'):
+      // substring match — the tokenizer splits on '/', so those keywords can
+      // never be single tokens. Token path: membership, both sides lowercased
+      // so a mixed-case keyword ('ModelArts') stays matchable.
+      if (
+        route.keywords.some((kw) =>
+          kw.includes(' ') || kw.includes('/') || cjk.test(kw)
+            ? text.includes(kw.toLowerCase())
+            : tokenSet.has(kw.toLowerCase()),
+        )
+      ) {
+        results.push(route);
+      }
     }
-  }
+    return results;
+  };
+  matched.push(...matchRoutes(it));
   const recommendedSkills = [...new Set(matched.flatMap((r) => r.skills))];
   // Never recommend a skill whose owning pack is disabled — the router must
   // not send the agent to a loader that will refuse (same filter searchDocs
   // applies to its index).
   const enabled = resolveEnabledPacks();
-  const gated = recommendedSkills.filter((skill) => {
+  const isSkillEnabled = (skill: string) => {
     const owner = SKILL_OWNER.get(skill);
     return !owner || enabled.has(owner);
-  });
+  };
+  const gated = recommendedSkills.filter((skill) => isSkillEnabled(skill));
   let recommendedServices = [...new Set(matched.flatMap((r) => r.services))].slice(0, 5);
 
   // Deployment intent must land on a compute/hosting recommendation, never a
@@ -405,11 +405,9 @@ export function serviceCatalog(intent: string = '') {
       siteBuildZh(it) ||
       /\b(?:deploy|deployment|deploying|host|hosting|hosted|publish|publishing|preview)\b/i.test(it));
   if (deploymentIntent) {
-    const enabledOwner = (skill: string) => {
-      const owner = SKILL_OWNER.get(skill);
-      return !owner || enabled.has(owner);
-    };
-    const fallbacks = ['huawei-sandbox', 'huawei-ecs'].filter((skill) => !gated.includes(skill) && enabledOwner(skill));
+    const fallbacks = ['huawei-sandbox', 'huawei-ecs'].filter(
+      (skill) => !gated.includes(skill) && isSkillEnabled(skill),
+    );
     gated.unshift(...fallbacks);
     // The sandbox leads a deployment intent (the pre-existing doctrine the
     // reorder block carried): whatever order the unshift produced, hoist it.
@@ -427,12 +425,45 @@ export function serviceCatalog(intent: string = '') {
     recommendedServices = [...new Set([...recommendedServices, ...serviceFallbacks])];
   }
 
+  // Phased/layered intent: 先…再/然后/之后/接着, first…then. Route each clause
+  // independently and return preview → production recommendations, keeping the
+  // top-level fields unchanged for existing consumers.
+  const phasedRe = /(?:先|首先)(.+?)(?:再|然后|之后|接着)(.+)/;
+  const firstThenRe = /\bfirst\s+(.+?)\s+then\s+(.+)/;
+  const phasedMatch = it.match(phasedRe) ?? it.match(firstThenRe);
+  let phasedRecommendations:
+    | Array<{
+        phase: number;
+        label: 'preview' | 'production';
+        intent: string;
+        recommendedSkills: string[];
+        recommendedServices: string[];
+      }>
+    | undefined;
+  if (phasedMatch) {
+    const phaseTexts = [phasedMatch[1] ?? '', phasedMatch[2] ?? ''];
+    const phaseMatched = phaseTexts.map((text) => matchRoutes(text));
+    if (phaseMatched.some((routes) => routes.length > 0)) {
+      phasedRecommendations = phaseMatched.map((routes, index) => {
+        const phaseSkills = [...new Set(routes.flatMap((r) => r.skills))].filter((skill) => isSkillEnabled(skill));
+        return {
+          phase: index + 1,
+          label: index === 0 ? 'preview' : 'production',
+          intent: (phaseTexts[index] ?? '').trim(),
+          recommendedSkills: phaseSkills.length ? phaseSkills : ['Use huaweicloud-core to route intent.'],
+          recommendedServices: [...new Set(routes.flatMap((r) => r.services))],
+        };
+      });
+    }
+  }
+
   return {
     intent,
     recommendedSkills: gated.length ? gated : ['Use huaweicloud-core to route intent.'],
     recommendedServices: recommendedServices.length
       ? recommendedServices.slice(0, 7)
       : ['Run hcloud --help to list available services.'],
+    ...(phasedRecommendations ? { phasedRecommendations } : {}),
     capabilityOrder: [
       'Huawei Cloud Skills for task-specific workflows and examples',
       'KooCLI hcloud for local authenticated operations and quick inspection',

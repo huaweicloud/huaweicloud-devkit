@@ -4,6 +4,7 @@ import { evaluateDevbridgeVersion } from './devbridge-validation.ts';
 import type { ExposeTunnelResult } from './devbridge-expose.ts';
 import type { DevbridgeKeyResult, DevbridgeQuotaKeyHint } from './devbridge-key.ts';
 import {
+  SERVICE_SUSPENDED_CODE,
   canonCode,
   cleanMessage,
   gateFoldPayload,
@@ -32,6 +33,32 @@ function versionGateFailure(
       ...(fold.clientVersion ? { clientVersion: fold.clientVersion } : {}),
       ...(fold.minVersion ? { minVersion: fold.minVersion } : {}),
       gateRemediation: fold.remediation,
+      authMode: authMode || 'UNKNOWN',
+      attempts,
+    },
+  };
+}
+
+function isServiceSuspendedError(error: unknown): boolean {
+  return canonCode(safeReadField(error, 'code')) === SERVICE_SUSPENDED_CODE;
+}
+
+// 后端全量维护在 relay 出口的结构化折叠：上游维护文案即最终展示内容，
+// 不再落进通用的 NO_KEY_HINT 降级（会把维护提示替换成凭证误诊）。
+function serviceSuspendedFailure(
+  error: unknown,
+  port: number,
+  authMode: string,
+  attempts: Record<string, string>,
+): { ok: false; failure: ExposeTunnelResult } {
+  const message = cleanMessage(safeMessageText(error));
+  return {
+    ok: false,
+    failure: {
+      ok: false,
+      port,
+      ...(message ? { error: message } : {}),
+      error_code: SERVICE_SUSPENDED_CODE,
       authMode: authMode || 'UNKNOWN',
       attempts,
     },
@@ -276,8 +303,10 @@ export async function gateExposeAuth(
         }
       } catch (error) {
         // 409 门禁即时折叠：自愈 catch 原样吞掉会多跑一轮泛化 relay 调用才折
-        // 叠（round 3）；其余自愈失败仍走泛化降级
+        // 叠（round 3）；全量维护同理直接折叠，不再落入泛化自动创建；
+        // 其余自愈失败仍走泛化降级
         if (isVersionGateError(error)) return versionGateFailure(error, port, authMode, attempts);
+        if (isServiceSuspendedError(error)) return serviceSuspendedFailure(error, port, authMode, attempts);
       }
     }
     // keyring/文件均无 key → host 调 relay API 自动创建 → 注入沙箱 → 重跑 probe
@@ -297,7 +326,9 @@ export async function gateExposeAuth(
         // 读返回种类裁决（round 24），谎报视图无从介入；未登记载体照旧先经安
         // 全读判配额——canonCode 读过卫队（round 14），抛出型 getter 按缺失
         if (isVersionGateError(error)) return versionGateFailure(error, port, authMode, attempts);
-        if (canonCode(safeReadField(error, 'code')) === 'HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED') {
+        const relayCode = canonCode(safeReadField(error, 'code'));
+        if (relayCode === SERVICE_SUSPENDED_CODE) return serviceSuspendedFailure(error, port, authMode, attempts);
+        if (relayCode === 'HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED') {
           // 配额清单读取本身遭遇 409：门禁优先（清 key 引导拿不出 currentKeys）；
           // 其余读取失败仍降级为空清单
           let keysHint: Awaited<ReturnType<typeof keyUpgrade.listKeysForQuotaHint>> = [];

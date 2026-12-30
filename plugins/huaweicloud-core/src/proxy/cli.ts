@@ -12,6 +12,7 @@ import {
 } from './proxy-config.ts';
 import { readLineQuestion } from '../lib/cli-io.ts';
 import { BANNER } from '../lib/banner.ts';
+import { paintErr } from '../lib/color.ts';
 
 async function cmdProxyInit(): Promise<void> {
   console.log(BANNER);
@@ -23,7 +24,7 @@ async function cmdProxyInit(): Promise<void> {
   const interactive = process.stdin.isTTY && process.stdout.isTTY;
 
   if (!interactive) {
-    console.error('\x1b[31mNon-interactive session. Set proxy via environment variables:\x1b[0m');
+    console.error(`${paintErr('31', `Non-interactive session. Set proxy via environment variables:`)}`);
     console.error('  HTTPS_PROXY=http://proxy:port');
     console.error('  HTTP_PROXY=http://proxy:port');
     console.error('  NO_PROXY=localhost,127.0.0.1');

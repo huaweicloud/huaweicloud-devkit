@@ -19,6 +19,7 @@ import {
   type DependencySpec,
 } from '../lib/dependency-model.ts';
 import type { PackId } from '../lib/pack-types.ts';
+import { paintOut } from '../lib/color.ts';
 
 // The dep subsystem's decision core, the half that is dependency-agnostic
 // on purpose: the provisioning policy loop (presence → policy → install,
@@ -45,8 +46,8 @@ import type { PackId } from '../lib/pack-types.ts';
 // member lands. Everything else (policy, output, ordering, refusal
 // wording) is the contract under test.
 
-const INFO = '  \x1b[36m[INFO]\x1b[0m';
-const WARN = '  \x1b[33m[WARN]\x1b[0m';
+const INFO = `  ${paintOut('36', `[INFO]`)}`;
+const WARN = `  ${paintOut('33', `[WARN]`)}`;
 
 // ---------------------------------------------------------------------------
 // Provisioning: the policy loop over requiredDependencies output.

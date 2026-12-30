@@ -96,7 +96,7 @@ function stageDshPackage(stage: string, options: { distLibs?: boolean; skills?: 
   if (options.distLibs) {
     const stagedLib = join(stage, 'plugins', 'huaweicloud-core', 'dist', 'lib');
     mkdirSync(stagedLib, { recursive: true });
-    for (const lib of ['native-receipt.js', 'skill-manifest.js']) {
+    for (const lib of ['native-receipt.js', 'skill-manifest.js', 'color.js']) {
       copyFileSync(join(root, 'plugins', 'huaweicloud-core', 'dist', 'lib', lib), join(stagedLib, lib));
     }
   }
@@ -115,10 +115,17 @@ function stageDshPackage(stage: string, options: { distLibs?: boolean; skills?: 
 
 // Boot the staged postinstall once, from inside the profile dir the way a
 // real npm-in-profile install would.
-function runPostinstall(fx: { home: string; stage: string; dshHome: string; profileDir: string }) {
+function runPostinstall(
+  fx: { home: string; stage: string; dshHome: string; profileDir: string },
+  envOverrides: Record<string, string> = {},
+) {
+  const env = makeEnv(fx.home, fx.dshHome);
+  delete env.NO_COLOR;
+  delete env.FORCE_COLOR;
+  Object.assign(env, envOverrides);
   return spawnSync(process.execPath, [join(fx.stage, 'bin', 'dsh-postinstall.cjs')], {
     cwd: fx.profileDir,
-    env: makeEnv(fx.home, fx.dshHome),
+    env,
     encoding: 'utf8',
     timeout: 60000,
   });
@@ -576,6 +583,30 @@ test('dsh bundle postinstall is idempotent when MCP path is already absolute', (
     assert.doesNotMatch(second.stdout, /rewrote DSH patch MCP path/, 'second run is a no-op');
     const afterSecond = readFileSync(join(fx.stage, 'cordis.patch.yml'), 'utf8');
     assert.equal(afterSecond, afterFirst, 'patch unchanged on second run');
+  } finally {
+    rmSync(fx.home, { recursive: true, force: true });
+    rmSync(fx.stage, { recursive: true, force: true });
+  }
+});
+
+test('dsh bundle postinstall hint obeys the color switch', () => {
+  const fx = newDshPostinstallFixture();
+  try {
+    stageDshPackage(fx.stage, { distLibs: true });
+
+    const noColor = runPostinstall(fx, { NO_COLOR: '1' });
+    assert.equal(noColor.status, 0, noColor.stderr);
+    assert.match(noColor.stdout, /首次使用请配置环境：/);
+    assert.equal(noColor.stdout.includes('\x1b['), false, 'NO_COLOR=1 keeps stdout ANSI-free');
+
+    const defaultPipe = runPostinstall(fx);
+    assert.equal(defaultPipe.status, 0, defaultPipe.stderr);
+    assert.match(defaultPipe.stdout, /首次使用请配置环境：/);
+    assert.equal(defaultPipe.stdout.includes('\x1b['), false, 'non-TTY pipe keeps stdout ANSI-free');
+
+    const forced = runPostinstall(fx, { FORCE_COLOR: '1' });
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(forced.stdout.includes('\x1b[1;36m  首次使用请配置环境：\x1b[0m'), 'FORCE_COLOR=1 paints the hint');
   } finally {
     rmSync(fx.home, { recursive: true, force: true });
     rmSync(fx.stage, { recursive: true, force: true });

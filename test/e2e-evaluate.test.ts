@@ -261,7 +261,7 @@ test('an any-of toolCall name matches when any member surface was used', () => {
 test('an any-of toolCall name reds when no member was used and the evidence names the candidates', () => {
   const verdict = caseWith(
     [{ kind: 'toolCall', name: ['huaweicloud_list_skills', 'huaweicloud_list_packs'] }],
-    recordings({ toolCalls: [{ name: 'huaweicloud_voucher_status', args: {}, ok: true }] }),
+    recordings({ toolCalls: [{ name: 'huaweicloud_check_cli', args: {}, ok: true }] }),
   );
   assert.equal(verdict.expectations[0]!.pass, false);
   assert.match(

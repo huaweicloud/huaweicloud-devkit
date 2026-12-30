@@ -6,7 +6,6 @@ import test from 'node:test';
 import { getToolSchema } from '../plugins/huaweicloud-core/src/tool-schemas.ts';
 import { SKILLS_ROOT, TOOL_DEFINITIONS, VENDOR_GATED_TOOLS } from '../plugins/huaweicloud-core/src/tools.ts';
 import { instructionsFor } from '../plugins/huaweicloud-core/src/mcp-protocol.ts';
-import { VOUCHER_TOOLS } from '../plugins/huaweicloud-core/src/packs/voucher/tools.ts';
 import { pluginRoot, readSource, root } from './structure-helpers.ts';
 
 test('core meta-skills teach the skillRoot direct read as the default with retrieve_skill as the fallback', () => {
@@ -179,10 +178,7 @@ test('the vendor boundary survives copy passes on every disclosure surface', () 
   // routing skill's description and STOP guard, the capability-discovery
   // description (its scenario-shaped trigger was vendor-neutral), the
   // service_catalog description (its Start-here vocabulary list taught
-  // availability-as-intent), the voucher_status description (its
-  // session-start teaching fired before any vendor was established), the
-  // huawei-voucher SKILL (the catalog entry list_skills serves — same
-  // teaching, second surface), the huawei-sandbox SKILL (its
+  // availability-as-intent), the huawei-sandbox SKILL (its
   // deployment-shaped triggers were vendor-neutral), and the hermes
   // manifest's example prompts (they taught the ambiguity anti-pattern
   // to new users). A copy pass reverting any one surface keeps every
@@ -211,24 +207,6 @@ test('the vendor boundary survives copy passes on every disclosure surface', () 
     serviceCatalog.description,
     /is not vendor evidence/,
     'the service_catalog description must not teach availability-as-intent',
-  );
-  const voucherStatus = VOUCHER_TOOLS.find((tool) => tool.name === 'huaweicloud_voucher_status');
-  assert.ok(voucherStatus, 'the voucher_status definition must exist');
-  assert.match(
-    voucherStatus.description,
-    /厂商未定/,
-    'the voucher_status description must not fire its session-start teaching before a vendor is established',
-  );
-  const voucherSkill = readFileSync(join(pluginRoot, 'skills', 'huawei-voucher', 'SKILL.md'), 'utf8');
-  assert.match(
-    voucherSkill,
-    /厂商未定/,
-    'the huawei-voucher skill (the catalog entry list_skills serves) must carry the same vendor gate as the tool',
-  );
-  assert.doesNotMatch(
-    voucherSkill,
-    /场景默认执行"先查后提示"：会话开始/,
-    'the huawei-voucher proactive rule must not list an unconditional session-start trigger',
   );
   const sandboxSkill = readFileSync(join(pluginRoot, 'skills', 'huawei-sandbox', 'SKILL.md'), 'utf8');
   assert.match(
@@ -523,7 +501,7 @@ test('the vendorConfirmed gate is pinned on every gated tool face', () => {
   // converse pin holds the exemption boundary: a devkit meta tool
   // (check_update) passes the wrong-typed value through, proving the gate
   // set did not silently grow over the meta family.
-  assert.ok(VENDOR_GATED_TOOLS.size >= 13, 'the measured entry set must stay gated');
+  assert.ok(VENDOR_GATED_TOOLS.size >= 12, 'the measured entry set must stay gated');
   for (const name of VENDOR_GATED_TOOLS) {
     const def = TOOL_DEFINITIONS.find((tool) => tool.name === name);
     assert.ok(def, `gated tool ${name} must exist in TOOL_DEFINITIONS`);
@@ -555,7 +533,7 @@ test('the vendorConfirmed gate is pinned on every gated tool face', () => {
   assert.ok(VENDOR_GATED_TOOLS.has('huaweicloud_auth_status'), 'the measured first move stays gated');
   assert.ok(!VENDOR_GATED_TOOLS.has('huaweicloud_check_update'), 'devkit meta tools stay outside the gate');
   // Full-roster converse (round-5 finding: a shared schema leaked the
-  // attestation onto an ungated sibling — competition_voucher_claim —
+  // attestation onto an ungated sibling —
   // advertising a gate that never fires): every tool whose schema types
   // the parameter must be in the gate set. Sampled per name with a bare
   // probe; schemas with required keys parse as typed (the required keys

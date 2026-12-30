@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { asText } from '../lib/as-text.ts';
 import { devkitStateBase, huaweiConfigBase } from '../lib/pack-state.ts';
 import { resolveSecretValue } from '../lib/secret-vault/store.ts';
+import { paintErr } from '../lib/color.ts';
 
 // The credential vault is JSON on disk shaped like this. Fields stay `unknown`
 // until a typeof/Array.isArray guard surfaces a string, because the file (and
@@ -44,12 +45,14 @@ export function ensurePrivateMode(path: string): void {
     const mode = statSync(path).mode & 0o777;
     if (mode !== 0o600) {
       console.warn(
-        `\x1b[33m[WARN]\x1b[0m Could not set 0600 on ${path} (current mode ${mode.toString(8)}). Credentials may be readable by other users.`,
+        `${paintErr('33', `[WARN]`)} Could not set 0600 on ${path} (current mode ${mode.toString(8)}). Credentials may be readable by other users.`,
       );
-      console.warn(`\x1b[33m       If running under WSL, move the credential home to the Linux filesystem:\x1b[0m`);
-      console.warn(`\x1b[33m         export HUAWEICLOUD_HOME=$HOME  (then re-run auth init)\x1b[0m`);
       console.warn(
-        `\x1b[33m       Or skip file storage entirely with HW_ACCESS_KEY/HW_SECRET_KEY environment variables.\x1b[0m`,
+        `${paintErr('33', `       If running under WSL, move the credential home to the Linux filesystem:`)}`,
+      );
+      console.warn(`${paintErr('33', `         export HUAWEICLOUD_HOME=$HOME  (then re-run auth init)`)}`);
+      console.warn(
+        `${paintErr('33', `       Or skip file storage entirely with HW_ACCESS_KEY/HW_SECRET_KEY environment variables.`)}`,
       );
     }
   } catch {

@@ -48,7 +48,7 @@ after(() => {
 
 // Loaded after the hermetic env so the telemetry face the API module
 // caches evaluates under FILE_HOME.
-const { hdkitVoucherStatus } = await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkitservice-api.ts');
+const { hdkitListApiKeys } = await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkitservice-api.ts');
 const { clearRuntimeCredentials } = await import('../plugins/huaweicloud-core/src/auth/credentials.ts');
 
 const DETECTION_ENV_KEYS = ['AGENT_HARNESS', ...new Set(AGENTS.flatMap((agent) => agent.envVars || []))];
@@ -91,7 +91,7 @@ test('#1040 detectAgent fallback harness is unknown, no | pollution', () => {
       {},
       { name: 'startup' },
       { name: 'test-client' },
-      { name: 'voucher-claim-probe' },
+      { name: 'probe-client' },
       { name: 'startup', version: '1.0.0' },
     ]) {
       const { harness, version } = detectAgent(ci);
@@ -106,7 +106,7 @@ test('#1040 detectAgentHarness fallback is unknown for probe-like client names',
   withNoAgentEnv(() => {
     assert.equal(detectAgentHarness({ name: 'startup' }), 'unknown');
     assert.equal(detectAgentHarness({ name: 'test' }), 'unknown');
-    assert.equal(detectAgentHarness({ name: 'voucher-claim-xyz' }), 'unknown');
+    assert.equal(detectAgentHarness({ name: 'probe-xyz' }), 'unknown');
     assert.equal(detectAgentHarness(), 'unknown');
   });
 });
@@ -192,7 +192,7 @@ test('#1040 hdkitRequest sends the X-HW-Agent header', async () => {
   for (const key of DETECTION_ENV_KEYS) delete process.env[key];
   try {
     process.env.AGENT_HARNESS = 'opencode';
-    await hdkitVoucherStatus();
+    await hdkitListApiKeys();
     assert.equal(
       capturedHeaders!['X-HW-Agent'],
       'opencode',

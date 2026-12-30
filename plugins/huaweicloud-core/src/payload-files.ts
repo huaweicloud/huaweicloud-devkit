@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } fr
 import { join } from 'node:path';
 
 import { errorMessage, sleepSync } from './payload-utils.ts';
+import { paintOut } from './lib/color.ts';
 
 // The verified file operations every per-agent deploy shares (the
 // install-payload.ts internals split). copyFileVerified is the retrying
@@ -70,7 +71,7 @@ export function removeIfExists(p: string): boolean {
       rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
       return true;
     } catch (error) {
-      console.log(`  \x1b[33m[WARN]\x1b[0m Could not remove ${p}: ${errorMessage(error)}`);
+      console.log(`  ${paintOut('33', `[WARN]`)} Could not remove ${p}: ${errorMessage(error)}`);
       return false;
     }
   }

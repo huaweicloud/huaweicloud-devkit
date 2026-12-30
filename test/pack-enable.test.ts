@@ -142,9 +142,9 @@ test('unknown pack id throws fail-fast with the valid id list', () => {
 });
 
 test('unrelated env vars never influence the resolution', () => {
-  const enabled = resolveEnabledPacks({ DEVKIT_PACKS: 'voucher', HCLOUD_BIN: '/elsewhere/hcloud' });
+  const enabled = resolveEnabledPacks({ DEVKIT_PACKS: 'update', HCLOUD_BIN: '/elsewhere/hcloud' });
   assert.equal(enabled.size, 2);
-  assert.ok(enabled.has('voucher'));
+  assert.ok(enabled.has('update'));
   assert.ok(enabled.has('core'));
 });
 
@@ -284,7 +284,7 @@ test(
     }
     const names = new Set(result.skills.map((skill) => skill.name));
     assert.ok(names.has('huawei-ecs'), 'the enabled pack\u2019s skills stay catalogued');
-    for (const absent of ['huawei-obs', 'huawei-sandbox', 'huawei-voucher', 'huawei-openapi']) {
+    for (const absent of ['huawei-obs', 'huawei-sandbox', 'huawei-openapi']) {
       assert.ok(!names.has(absent), `${absent} from a disabled pack must not be catalogued`);
     }
   }),

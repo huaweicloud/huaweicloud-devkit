@@ -94,7 +94,7 @@ export function fakeCodexEnv(
   writeFileSync(
     scriptPath,
     `
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 export const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(args) + '\\n');
 if (args[0] === '--version') {
@@ -103,7 +103,16 @@ if (args[0] === '--version') {
 }
 if (args[0] === 'plugin' && args[1] === 'list') {
   if (args.includes('--json')) {
-    console.log(process.env.FAKE_CODEX_LIST_JSON || '{"installed":[]}');
+    if (process.env.FAKE_CODEX_LIST_JSON) {
+      console.log(process.env.FAKE_CODEX_LIST_JSON);
+    } else {
+      const statePath = process.env.FAKE_CODEX_LOG + '.installed';
+      console.log(
+        existsSync(statePath)
+          ? JSON.stringify({ installed: [JSON.parse(readFileSync(statePath, 'utf8'))] })
+          : '{"installed":[]}',
+      );
+    }
   } else {
     console.log(process.env.FAKE_CODEX_LIST_OUTPUT || '');
   }
@@ -139,6 +148,15 @@ if (
 ) {
   console.error('fake marketplace remove failed');
   process.exit(1);
+}
+if (args[0] === 'plugin' && (args[1] === 'add' || args[1] === 'remove')) {
+  const statePath = process.env.FAKE_CODEX_LOG + '.installed';
+  if (args[1] === 'add') {
+    const pluginId = args[2] || '';
+    writeFileSync(statePath, JSON.stringify({ name: pluginId.split('@')[0], pluginId }), 'utf8');
+  } else if (existsSync(statePath)) {
+    unlinkSync(statePath);
+  }
 }
 process.exit(0);
 `,

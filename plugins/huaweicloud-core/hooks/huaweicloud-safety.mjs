@@ -23,6 +23,11 @@ const POLICY_LOAD_FAILED_REASON =
 const CLASSIFY_FAILED_REASON =
   'the safety classifier failed to run (corrupt safety rules?); commands are denied fail-closed. Reinstall the huaweicloud-devkit plugin.';
 
+// Malformed stdin JSON used to return silently, which a PreToolUse harness
+// reads as allow. An unparseable payload cannot be classified, so it denies
+// fail-closed instead (#651).
+const INVALID_PAYLOAD_REASON = 'the hook payload is not valid JSON; commands are denied fail-closed.';
+
 function commandText(toolInput) {
   if (typeof toolInput === 'string') return toolInput;
   if (toolInput && typeof toolInput === 'object') {
@@ -36,6 +41,27 @@ function commandText(toolInput) {
     return JSON.stringify(toolInput);
   }
   return JSON.stringify(toolInput);
+}
+
+// #673 item 2: the unparsed-shell fail-closed gate (maintainer-confirmed
+// product policy for the command execution surface) applies ONLY where a
+// shell can actually execute the payload — Bash/terminal/shell tool payloads
+// and MCP payloads that carry a command/cmd/script/args/arguments field.
+// Write/Edit payloads carry file content (prose, code, shell scripts); they
+// are not a command execution surface, so the gate must not deny their
+// content (baseline allow preserved). The classifier option threads this
+// surface decision into risk-rule-engine's failClosedUnparsedShell.
+const SHELL_TOOL_NAMES = new Set(['bash', 'terminal', 'shell', 'local_shell']);
+
+function isCommandSurface(toolName, toolInput) {
+  if (typeof toolInput === 'string') return true;
+  if (toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput)) {
+    for (const key of ['command', 'cmd', 'script', 'args', 'arguments']) {
+      const value = toolInput[key];
+      if (Array.isArray(value) || (value !== undefined && value !== null)) return true;
+    }
+  }
+  return typeof toolName === 'string' && SHELL_TOOL_NAMES.has(toolName.toLowerCase());
 }
 
 function deny(reason) {
@@ -272,6 +298,11 @@ function main() {
   try {
     data = JSON.parse(input);
   } catch {
+    deny(INVALID_PAYLOAD_REASON);
+    return;
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    deny(INVALID_PAYLOAD_REASON);
     return;
   }
 
@@ -289,7 +320,7 @@ function main() {
   // return after deny() lets the process drain (no exit race).
   let result;
   try {
-    result = classifyTextCommand(text);
+    result = classifyTextCommand(text, { commandSurface: isCommandSurface(data.tool_name, data.tool_input) });
   } catch {
     deny(CLASSIFY_FAILED_REASON);
     return;
