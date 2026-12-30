@@ -19,6 +19,7 @@ import { HUAWEICLOUD_OPEN_MCP_TOOLS } from './packs/huaweicloud-open-mcp/tools.t
 import { HUAWEICLOUD_CLI_TOOLS } from './packs/huaweicloud-cli/tools.ts';
 import { SECRETS_TOOLS } from './packs/secrets/tools.ts';
 import { GAUSSDB_TOOLS } from './packs/gaussdb/tools.ts';
+import { GAUSSDB_DATA_TOOLS } from './packs/gaussdb-data/tools.ts';
 import { SUPABASE_MGR_TOOLS } from './packs/supabase-mgr/tools.ts';
 import { SUPABASE_DATA_TOOLS } from './packs/supabase-data/tools.ts';
 // The pack tool arrays own the pack tools' names and descriptions; this
@@ -37,6 +38,7 @@ for (const tools of [
   HUAWEICLOUD_CLI_TOOLS,
   SECRETS_TOOLS,
   GAUSSDB_TOOLS,
+  GAUSSDB_DATA_TOOLS,
   SUPABASE_MGR_TOOLS,
   SUPABASE_DATA_TOOLS,
 ]) {
@@ -307,6 +309,18 @@ export const TOOL_DEFINITIONS_LITERALS = [
   {
     name: 'huaweicloud_gaussdb_restart',
     description: packDescription('huaweicloud_gaussdb_restart'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_data_list_tools',
+    description: packDescription('huaweicloud_gaussdb_data_list_tools'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_data_call',
+    description: packDescription('huaweicloud_gaussdb_data_call'),
+  },
+  {
+    name: 'huaweicloud_gaussdb_data_restart',
+    description: packDescription('huaweicloud_gaussdb_data_restart'),
   },
   {
     name: 'huaweicloud_supabase_mgr_list_tools',

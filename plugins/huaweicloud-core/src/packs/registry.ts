@@ -10,6 +10,8 @@ import { huaweicloudOpenMcpPack } from './huaweicloud-open-mcp/pack.ts';
 import { secretsPack } from './secrets/pack.ts';
 import { gaussdbPack } from './gaussdb/pack.ts';
 import { GAUSSDB_TOOL_HANDLERS } from './gaussdb/tools.ts';
+import { gaussdbDataPack } from './gaussdb-data/pack.ts';
+import { GAUSSDB_DATA_TOOL_HANDLERS } from './gaussdb-data/tools.ts';
 import { supabaseMgrPack } from './supabase-mgr/pack.ts';
 import { SUPABASE_MGR_TOOL_HANDLERS } from './supabase-mgr/tools.ts';
 import { supabaseDataPack } from './supabase-data/pack.ts';
@@ -99,6 +101,9 @@ export const PACK_OF = {
   huaweicloud_gaussdb_list_tools: 'gaussdb',
   huaweicloud_gaussdb_call: 'gaussdb',
   huaweicloud_gaussdb_restart: 'gaussdb',
+  huaweicloud_gaussdb_data_list_tools: 'gaussdb-data',
+  huaweicloud_gaussdb_data_call: 'gaussdb-data',
+  huaweicloud_gaussdb_data_restart: 'gaussdb-data',
   huaweicloud_supabase_mgr_list_tools: 'supabase-mgr',
   huaweicloud_supabase_mgr_call: 'supabase-mgr',
   huaweicloud_supabase_mgr_restart: 'supabase-mgr',
@@ -119,7 +124,7 @@ export type PackToolName = NonCoreToolNames;
 
 // Central pack dispatch table: the per-pack handler maps merged once
 // (DISCOVERY, OBS, AUTH, SANDBOX, UPDATE, OPENAPI, HUAWEICLOUD_CLI, SECRETS,
-// GAUSSDB, SUPABASE-MGR, SUPABASE-DATA).
+// GAUSSDB, GAUSSDB-DATA, SUPABASE-MGR, SUPABASE-DATA).
 // The satisfies check closes the loop at compile time — a pack tool that
 // exists in PACK_OF but has no merged handler entry (missing from a pack's
 // X_TOOL_HANDLERS, or a whole pack's spread forgotten here) fails the build
@@ -135,6 +140,7 @@ export const PACK_TOOL_HANDLERS = {
   ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
   ...SECRETS_TOOL_HANDLERS,
   ...GAUSSDB_TOOL_HANDLERS,
+  ...GAUSSDB_DATA_TOOL_HANDLERS,
   ...SUPABASE_MGR_TOOL_HANDLERS,
   ...SUPABASE_DATA_TOOL_HANDLERS,
 } satisfies Record<PackToolName, PackToolDefinition['handler']>;
@@ -215,6 +221,7 @@ export const PACKS: readonly Pack[] = [
   huaweicloudOpenMcpPack,
   secretsPack,
   gaussdbPack,
+  gaussdbDataPack,
   supabaseMgrPack,
   supabaseDataPack,
 ];

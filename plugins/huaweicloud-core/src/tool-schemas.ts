@@ -14,6 +14,7 @@ import { DISCOVERY_TOOL_SCHEMAS } from './packs/discovery/tools.ts';
 import { SANDBOX_TOOL_SCHEMAS } from './packs/sandbox/tools.ts';
 import { SECRETS_TOOL_SCHEMAS } from './packs/secrets/tools.ts';
 import { GAUSSDB_TOOL_SCHEMAS } from './packs/gaussdb/tools.ts';
+import { GAUSSDB_DATA_TOOL_SCHEMAS } from './packs/gaussdb-data/tools.ts';
 import { SUPABASE_MGR_TOOL_SCHEMAS } from './packs/supabase-mgr/tools.ts';
 import { SUPABASE_DATA_TOOL_SCHEMAS } from './packs/supabase-data/tools.ts';
 
@@ -131,6 +132,9 @@ const TOOL_SCHEMAS = {
   // The gaussdb pack owns its tool schemas (src/packs/gaussdb/tools.ts);
   // same spread contract.
   ...GAUSSDB_TOOL_SCHEMAS,
+  // The gaussdb-data pack owns its tool schemas (src/packs/gaussdb-data/
+  // tools.ts); same spread contract.
+  ...GAUSSDB_DATA_TOOL_SCHEMAS,
   // The supabase-mgr / supabase-data packs own their tool schemas (their
   // packs' tools.ts); same spread contract.
   ...SUPABASE_MGR_TOOL_SCHEMAS,
