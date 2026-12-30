@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -20,6 +20,17 @@ const setupCli = join(root, 'bin', 'setup.cjs');
 // every one of these green without edits.
 
 function makeEnv(home: string) {
+  // Fake uvx on PATH (existence is all resolveDependencyCommand's path tier
+  // needs): keeps install flows' managed-child provisioning at "present
+  // (path)" so the new prompt-policy dep never blocks on a y/N confirm the
+  // scripted PTY feed does not carry (the CI hang of the gaussdb-data PR).
+  const fakeBin = join(home, 'fake-bin');
+  mkdirSync(fakeBin, { recursive: true });
+  const uvx = join(fakeBin, process.platform === 'win32' ? 'uvx.exe' : 'uvx');
+  if (!existsSync(uvx)) {
+    writeFileSync(uvx, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
+    if (process.platform !== 'win32') chmodSync(uvx, 0o755);
+  }
   const env: Record<string, string | undefined> = {
     ...process.env,
     USERPROFILE: home,
@@ -29,6 +40,7 @@ function makeEnv(home: string) {
     HERMES_HOME: join(home, '.hermes'),
     HUAWEICLOUD_HOME: home,
     HUAWEICLOUD_DEVKIT_SKIP_OFFICEACE_DETECT: '1',
+    PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
     // Shared warm npm cache: every install spawns installRuntimeDeps (npm
     // install undici), and the shared cache keeps that off the critical
     // path (fixture-dir.ts's npmCacheEnv, shared across the whole suite).

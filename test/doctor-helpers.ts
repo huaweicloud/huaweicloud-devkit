@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { PACKS } from '../plugins/huaweicloud-core/src/packs/registry.ts';
 import { npmCacheEnv } from './npm-cache.ts';
@@ -28,12 +28,23 @@ assert.ok(existsSync(distSetup) && existsSync(realTree), 'dist/ and skills/ miss
 // highest-priority override for the hermes payload dir and must be cleared
 // or an ambient value leaks a real install into the candidates.
 export function doctorEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  // Fake uvx on PATH (existence is all resolveDependencyCommand's path tier
+  // needs): keeps install/doctor flows' managed-child provisioning at
+  // "present (path)" — without it the new prompt-policy dep asks a y/N
+  // confirm that scripted/pipe-fed stdin never answers (CI hang).
+  const fakeBin = join(home, 'fake-bin');
+  mkdirSync(fakeBin, { recursive: true });
+  const uvx = join(fakeBin, process.platform === 'win32' ? 'uvx.exe' : 'uvx');
+  if (!existsSync(uvx)) {
+    writeFileSync(uvx, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
+  }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
     HOMEDRIVE: home.slice(0, 2),
     HOMEPATH: home.slice(2),
+    PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
     // keep OfficeAce detection hermetic in automated environments (#654)
     HUAWEICLOUD_DEVKIT_SKIP_OFFICEACE_DETECT: '1',
     ...npmCacheEnv(),

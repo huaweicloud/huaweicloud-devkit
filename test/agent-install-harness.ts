@@ -16,6 +16,19 @@ export const setupCli = join(root, 'bin', 'setup.cjs');
 export const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
 export function makeEnv(home: string, extra: Record<string, string | undefined> = {}) {
+  // A fake uvx on PATH (a file is enough: resolveDependencyCommand's path tier
+  // only checks existence) keeps the install flows' managed-child provisioning
+  // at the "present (path)" tier — without it, every new prompt-policy dep
+  // (gaussdb-data-mcp was the first to trip this) asks its y/N confirm on the
+  // scripted PTYs whose feed never carries that answer, hanging the run.
+  const fakeBin = join(home, 'fake-bin');
+  mkdirSync(fakeBin, { recursive: true });
+  const uvx = join(fakeBin, process.platform === 'win32' ? 'uvx.exe' : 'uvx');
+  if (!existsSync(uvx)) {
+    writeFileSync(uvx, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
+    if (process.platform !== 'win32') chmodSync(uvx, 0o755);
+  }
+  const inheritedPath = process.env.PATH ?? '';
   const env: Record<string, string | undefined> = {
     ...process.env,
     USERPROFILE: home,
@@ -23,6 +36,7 @@ export function makeEnv(home: string, extra: Record<string, string | undefined> 
     HOMEDRIVE: home.slice(0, 2),
     HOMEPATH: home.slice(2),
     HERMES_HOME: join(home, '.hermes'),
+    PATH: `${fakeBin}${delimiter}${inheritedPath}`,
     ...npmCacheEnv(),
   };
   // Clear agent home overrides so installs land in the temp home, not the real one.
