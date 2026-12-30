@@ -12,20 +12,20 @@ The devkit proxies the official `mcp_server_gaussdb_data` server as a local chil
 
 The child inherits the MCP server's environment. Required in the operator's env:
 
-| Variable | Notes |
-| --- | --- |
+| Variable                            | Notes                                                                                                                                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GAUSSDB_DATA_MCP_CREDENTIALS_FILE` | path to credentials.json (0600): `ak`/`sk` (control-plane), `region` (localized names like `"北京四"` auto-map), `default_instance`, and per-instance entries `{das_connection_id, dbname, schema, user, password}` |
-| `GAUSSDB_DATA_MCP_DRIVER` | set `das` to enable the DAS track |
+| `GAUSSDB_DATA_MCP_DRIVER`           | set `das` to enable the DAS track                                                                                                                                                                                   |
 
 Posture variables (server defaults in parentheses): `GAUSSDB_DATA_MCP_READ_ONLY` (`true` — blocks WRITE/DANGEROUS), `GAUSSDB_DATA_MCP_ENABLE_DDL` (`false`), `GAUSSDB_DATA_MCP_AUDIT_FILE` (audit JSONL), `GAUSSDB_DATA_MCP_MAX_ROWS` (200). `project_id` needs no configuration (IAM auto-lookup). Multi-instance: several `instances` entries; every execution tool accepts an optional `instance` parameter. credentials.json hot-reloads — editing `dbname` takes effect on the next call.
 
 ## Tools (11, three channels)
 
-| Channel | Tools | Notes |
-| --- | --- | --- |
-| READ | `gaussdb_execute_sql`, `gaussdb_explain_sql`, `gaussdb_list_schemas`, `gaussdb_list_tables`, `gaussdb_describe_table`, `gaussdb_is_database_connected`, `gaussdb_get_connection_info`, `gaussdb_list_user_databases` | forward immediately; describe includes column comments |
-| WRITE | `gaussdb_execute_sql_write` (DML), `gaussdb_register_das_connection` | blocked by `READ_ONLY=true` (default) |
-| DANGEROUS | `gaussdb_execute_sql_dangerous` (DDL) | needs `ENABLE_DDL=true` + a confirmation envelope; CREATE/DROP DATABASE responses carry a `verified` field (pg_database re-checked — a DAS "accepted" does not mean executed) |
+| Channel   | Tools                                                                                                                                                                                                                | Notes                                                                                                                                                                         |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| READ      | `gaussdb_execute_sql`, `gaussdb_explain_sql`, `gaussdb_list_schemas`, `gaussdb_list_tables`, `gaussdb_describe_table`, `gaussdb_is_database_connected`, `gaussdb_get_connection_info`, `gaussdb_list_user_databases` | forward immediately; describe includes column comments                                                                                                                        |
+| WRITE     | `gaussdb_execute_sql_write` (DML), `gaussdb_register_das_connection`                                                                                                                                                 | blocked by `READ_ONLY=true` (default)                                                                                                                                         |
+| DANGEROUS | `gaussdb_execute_sql_dangerous` (DDL)                                                                                                                                                                                | needs `ENABLE_DDL=true` + a confirmation envelope; CREATE/DROP DATABASE responses carry a `verified` field (pg_database re-checked — a DAS "accepted" does not mean executed) |
 
 Exactly one statement per call; multi-statement, UTILITY, and dangerous functions are rejected server-side.
 
@@ -43,13 +43,13 @@ DAS enforces per-connection call-rate protection that manifests as **silent hang
 
 ## Traps
 
-| Trap | Why |
-| --- | --- |
-| First call is slow | uvx may fetch the package on first spawn (up to ~30s); later calls are warm. |
+| Trap                         | Why                                                                                                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First call is slow           | uvx may fetch the package on first spawn (up to ~30s); later calls are warm.                                                                                                                 |
 | Config errors name variables | No credentials file configured → the server's error names `GAUSSDB_DATA_MCP_CREDENTIALS_FILE`; fix the operator env, then `huaweicloud_gaussdb_data_restart` only if the env itself changed. |
-| Channel mismatch is rejected | A DML sent to the READ channel (or vice versa) is refused by the SQL whitelist — pick the tool matching the statement class. |
-| DDL is double-gated | `ENABLE_DDL=true` alone is not enough; the call carries its own confirmation envelope. Only pass it after the user approved this exact DDL. |
-| SQL errors fail fast | DAS swallows errors at the status layer; the server raises `GAUSSDB_DATA_MCP_SQL_ERROR` — do not treat a silent success as success without a result body. |
+| Channel mismatch is rejected | A DML sent to the READ channel (or vice versa) is refused by the SQL whitelist — pick the tool matching the statement class.                                                                 |
+| DDL is double-gated          | `ENABLE_DDL=true` alone is not enough; the call carries its own confirmation envelope. Only pass it after the user approved this exact DDL.                                                  |
+| SQL errors fail fast         | DAS swallows errors at the status layer; the server raises `GAUSSDB_DATA_MCP_SQL_ERROR` — do not treat a silent success as success without a result body.                                    |
 
 ## Cross-Skill References
 
