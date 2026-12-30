@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,6 +15,46 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const quote = (arg) => `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const runNpm = (args, options) =>
   execSync([npm, ...args.map((arg) => quote(arg))].join(' '), { stdio: 'ignore', ...options });
+
+// Closing stdin is the stdio shutdown signal and the server exits synchronously
+// on it, so a pipelined request written with spawnSync(..., { input }) can be
+// cut off before its async response reaches stdout. Keep stdin open until both
+// handshake and tools/list responses have arrived, then close and await exit.
+function probeMcpServer(script, input, expectedIds) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let closedStdin = false;
+    const timer = setTimeout(() => {
+      child.kill();
+      rejectPromise(new Error(`MCP probe for ${script} timed out: ${stdout}${stderr}`));
+    }, 30_000);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (!closedStdin && expectedIds.every((id) => stdout.includes(`"id":${id}`))) {
+        closedStdin = true;
+        child.stdin.end();
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectPromise(error);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        rejectPromise(new Error(`MCP probe for ${script} exited ${code}: ${stderr}`));
+        return;
+      }
+      resolvePromise({ stdout, stderr });
+    });
+    child.stdin.write(input);
+  });
+}
 
 // Synthetic runtime state: a fresh checkout has no telemetry/, __pycache__,
 // or staging dirs, so the exclusion assertions below would be vacuous in CI
@@ -199,11 +239,7 @@ try {
     ]
       .map((message) => frame(JSON.stringify(message)))
       .join('');
-    const serverRun = spawnSync(process.execPath, [join(installed, distServer)], {
-      input: framed,
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
+    const serverRun = await probeMcpServer(join(installed, distServer), framed, [1, 2]);
     assert.ok(
       serverRun.stdout.includes('"result"'),
       `Installed MCP server did not answer tools/list: ${serverRun.stdout}${serverRun.stderr}`,
@@ -220,11 +256,7 @@ try {
     );
     for (const server of Object.values(installedMcpJson.mcpServers ?? {})) {
       const declared = join(installed, 'plugins', 'huaweicloud-core', ...(server.args ?? []));
-      const declaredRun = spawnSync(process.execPath, [declared], {
-        input: framed,
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
+      const declaredRun = await probeMcpServer(declared, framed, [1, 2]);
       assert.ok(
         declaredRun.stdout.includes('"result"'),
         `.mcp.json server ${JSON.stringify(server.args)} did not answer tools/list: ${declaredRun.stderr}`,
