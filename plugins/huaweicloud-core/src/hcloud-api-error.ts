@@ -58,12 +58,23 @@ export function extractApiError(stdout: unknown): ApiErrorInfo | null {
 // check_cli/doctor keep their non-blocking semantics.
 
 export function redactOutput(output: unknown): string {
-  let text = stripKooCliUpdateBanner(asText(output || ''));
-  const bracketIdx = text.indexOf('{');
-  if (bracketIdx > 0) text = text.substring(bracketIdx);
+  const raw = stripKooCliUpdateBanner(asText(output || ''));
   try {
-    return JSON.stringify(redactSecrets(JSON.parse(text)), null, 2);
+    return JSON.stringify(redactSecrets(JSON.parse(raw)), null, 2);
   } catch {
-    return redactSecrets(text);
+    const objIdx = raw.indexOf('{');
+    const arrIdx = raw.indexOf('[');
+    const startIdx =
+      objIdx >= 0 && arrIdx >= 0
+        ? Math.min(objIdx, arrIdx)
+        : Math.max(objIdx, arrIdx);
+    if (startIdx > 0) {
+      try {
+        return JSON.stringify(redactSecrets(JSON.parse(raw.substring(startIdx))), null, 2);
+      } catch {
+        // Fall through to redacting the untouched raw text.
+      }
+    }
+    return redactSecrets(raw);
   }
 }
