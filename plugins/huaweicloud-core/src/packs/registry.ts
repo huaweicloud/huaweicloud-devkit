@@ -4,16 +4,20 @@ import { updatePack } from './update/pack.ts';
 import { sandboxPack } from './sandbox/pack.ts';
 import { authPack } from './auth/pack.ts';
 import { obsPack } from './obs/pack.ts';
-import { voucherPack } from './voucher/pack.ts';
 import { discoveryPack } from './discovery/pack.ts';
 import { huaweicloudCliPack } from './huaweicloud-cli/pack.ts';
 import { huaweicloudOpenMcpPack } from './huaweicloud-open-mcp/pack.ts';
 import { secretsPack } from './secrets/pack.ts';
+import { gaussdbPack } from './gaussdb/pack.ts';
+import { GAUSSDB_TOOL_HANDLERS } from './gaussdb/tools.ts';
+import { supabaseMgrPack } from './supabase-mgr/pack.ts';
+import { SUPABASE_MGR_TOOL_HANDLERS } from './supabase-mgr/tools.ts';
+import { supabaseDataPack } from './supabase-data/pack.ts';
+import { SUPABASE_DATA_TOOL_HANDLERS } from './supabase-data/tools.ts';
 import { UPDATE_TOOL_HANDLERS } from './update/tools.ts';
 import { SANDBOX_TOOL_HANDLERS } from './sandbox/tools.ts';
 import { AUTH_TOOL_HANDLERS } from './auth/tools.ts';
 import { OBS_TOOL_HANDLERS } from './obs/tools.ts';
-import { VOUCHER_TOOL_HANDLERS } from './voucher/tools.ts';
 import { DISCOVERY_TOOL_HANDLERS } from './discovery/tools.ts';
 import { HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS } from './huaweicloud-open-mcp/tools.ts';
 import { HUAWEICLOUD_CLI_TOOL_HANDLERS, HUAWEICLOUD_CLI_APPROVAL_SPECS } from './huaweicloud-cli/tools.ts';
@@ -47,12 +51,14 @@ export const PACK_OF = {
   huaweicloud_explain_error: 'core',
   huaweicloud_search_docs: 'core',
   huaweicloud_retrieve_skill: 'core',
+  huaweicloud_skill_loaded: 'core',
   huaweicloud_list_regions: 'huaweicloud-cli',
   huaweicloud_get_regional_availability: 'core',
   huaweicloud_list_packs: 'core',
   huaweicloud_pack_info: 'core',
   huaweicloud_list_skills: 'core',
   huaweicloud_packs_configure: 'core',
+  huaweicloud_submit_feedback: 'core',
   huaweicloud_search_marketplace: 'discovery',
   huaweicloud_get_service_icon: 'discovery',
   huaweicloud_detect_framework: 'discovery',
@@ -82,9 +88,6 @@ export const PACK_OF = {
   huaweicloud_sandbox_connect: 'sandbox',
   huaweicloud_sandbox_credentials: 'sandbox',
   huaweicloud_sandbox_shutdown: 'sandbox',
-  huaweicloud_voucher_status: 'voucher',
-  huaweicloud_voucher_claim: 'voucher',
-  huaweicloud_competition_voucher_claim: 'voucher',
   huaweicloud_check_update: 'update',
   huaweicloud_upgrade: 'update',
   huaweicloud_gateway_list_tools: 'huaweicloud-open-mcp',
@@ -93,6 +96,15 @@ export const PACK_OF = {
   huaweicloud_secret_set: 'secrets',
   huaweicloud_secret_list: 'secrets',
   huaweicloud_secret_delete: 'secrets',
+  huaweicloud_gaussdb_list_tools: 'gaussdb',
+  huaweicloud_gaussdb_call: 'gaussdb',
+  huaweicloud_gaussdb_restart: 'gaussdb',
+  huaweicloud_supabase_mgr_list_tools: 'supabase-mgr',
+  huaweicloud_supabase_mgr_call: 'supabase-mgr',
+  huaweicloud_supabase_mgr_restart: 'supabase-mgr',
+  huaweicloud_supabase_data_list_tools: 'supabase-data',
+  huaweicloud_supabase_data_call: 'supabase-data',
+  huaweicloud_supabase_data_restart: 'supabase-data',
 } as const satisfies Record<ToolName, PackId>;
 
 // The pack-owned tool names: every PACK_OF key whose owner is not core.
@@ -105,9 +117,9 @@ type NonCoreToolNames = {
 }[keyof typeof PACK_OF];
 export type PackToolName = NonCoreToolNames;
 
-// Central pack dispatch table: the nine per-pack handler maps merged once
-// (DISCOVERY, OBS, AUTH, SANDBOX, VOUCHER, UPDATE, OPENAPI, HUAWEICLOUD_CLI,
-// SECRETS).
+// Central pack dispatch table: the per-pack handler maps merged once
+// (DISCOVERY, OBS, AUTH, SANDBOX, UPDATE, OPENAPI, HUAWEICLOUD_CLI, SECRETS,
+// GAUSSDB, SUPABASE-MGR, SUPABASE-DATA).
 // The satisfies check closes the loop at compile time — a pack tool that
 // exists in PACK_OF but has no merged handler entry (missing from a pack's
 // X_TOOL_HANDLERS, or a whole pack's spread forgotten here) fails the build
@@ -118,11 +130,13 @@ export const PACK_TOOL_HANDLERS = {
   ...OBS_TOOL_HANDLERS,
   ...AUTH_TOOL_HANDLERS,
   ...SANDBOX_TOOL_HANDLERS,
-  ...VOUCHER_TOOL_HANDLERS,
   ...UPDATE_TOOL_HANDLERS,
   ...HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS,
   ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
   ...SECRETS_TOOL_HANDLERS,
+  ...GAUSSDB_TOOL_HANDLERS,
+  ...SUPABASE_MGR_TOOL_HANDLERS,
+  ...SUPABASE_DATA_TOOL_HANDLERS,
 } satisfies Record<PackToolName, PackToolDefinition['handler']>;
 
 // Runtime guard over the same table: true exactly for the PackToolName
@@ -181,7 +195,7 @@ export const PACKS: readonly Pack[] = [
     id: 'core',
     title: 'Core',
     description:
-      'KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, and region discovery for Huawei Cloud agent tasks.',
+      'KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, region discovery, and DevKit feedback submission for Huawei Cloud agent tasks.',
     skills: [
       'huaweicloud-api-and-sdk',
       'huaweicloud-capability-discovery',
@@ -196,9 +210,11 @@ export const PACKS: readonly Pack[] = [
   sandboxPack,
   authPack,
   obsPack,
-  voucherPack,
   updatePack,
   discoveryPack,
   huaweicloudOpenMcpPack,
   secretsPack,
+  gaussdbPack,
+  supabaseMgrPack,
+  supabaseDataPack,
 ];

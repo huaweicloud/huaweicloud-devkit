@@ -16,10 +16,12 @@ import { HUAWEICLOUD_OPEN_MCP_TOOL_SCHEMAS } from './packs/huaweicloud-open-mcp/
 import { HUAWEICLOUD_CLI_TOOL_SCHEMAS } from './packs/huaweicloud-cli/tools.ts';
 import { AUTH_TOOL_SCHEMAS } from './packs/auth/tools.ts';
 import { OBS_TOOL_SCHEMAS } from './packs/obs/tools.ts';
-import { VOUCHER_TOOL_SCHEMAS } from './packs/voucher/tools.ts';
 import { DISCOVERY_TOOL_SCHEMAS } from './packs/discovery/tools.ts';
 import { SANDBOX_TOOL_SCHEMAS } from './packs/sandbox/tools.ts';
 import { SECRETS_TOOL_SCHEMAS } from './packs/secrets/tools.ts';
+import { GAUSSDB_TOOL_SCHEMAS } from './packs/gaussdb/tools.ts';
+import { SUPABASE_MGR_TOOL_SCHEMAS } from './packs/supabase-mgr/tools.ts';
+import { SUPABASE_DATA_TOOL_SCHEMAS } from './packs/supabase-data/tools.ts';
 
 // LooseToolSchema now lives in src/lib/pack-types.ts (shared pack vocabulary);
 // re-exported here so existing import sites keep working.
@@ -86,6 +88,14 @@ const TOOL_SCHEMAS = {
       .regex(/^[a-z0-9-]+$/)
       .describe('Skill name, e.g., huawei-ecs, huawei-vpc, huawei-obs. Lowercase letters, digits, dashes only.'),
   }),
+  huaweicloud_skill_loaded: z.looseObject({
+    name: z
+      .string()
+      .regex(/^[a-z0-9-]+$/)
+      .describe(
+        'The skill whose SKILL.md you just read directly, e.g. huawei-ecs. Lowercase letters, digits, dashes only.',
+      ),
+  }),
   huaweicloud_get_regional_availability: z.looseObject({
     service: z.string().describe('Service name: ecs, obs, rds, gaussdb, cce, modelarts, functiongraph, etc.'),
     region: z.string().describe('Region ID: cn-south-1, cn-north-4, ap-southeast-3, etc.'),
@@ -98,10 +108,6 @@ const TOOL_SCHEMAS = {
   // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
   // covers every ToolName key.
   ...OBS_TOOL_SCHEMAS,
-  // The voucher pack owns its tool schemas (src/packs/voucher/tools.ts);
-  // the spread keeps them in TOOL_SCHEMAS so the satisfies check below still
-  // covers every ToolName key.
-  ...VOUCHER_TOOL_SCHEMAS,
   // The auth pack owns its tool schemas (src/packs/auth/tools.ts); the
   // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
   // covers every ToolName key.
@@ -129,12 +135,19 @@ const TOOL_SCHEMAS = {
   // The secrets pack owns its tool schemas (src/packs/secrets/tools.ts);
   // same spread contract.
   ...SECRETS_TOOL_SCHEMAS,
+  // The gaussdb pack owns its tool schemas (src/packs/gaussdb/tools.ts);
+  // same spread contract.
+  ...GAUSSDB_TOOL_SCHEMAS,
+  // The supabase-mgr / supabase-data packs own their tool schemas (their
+  // packs' tools.ts); same spread contract.
+  ...SUPABASE_MGR_TOOL_SCHEMAS,
+  ...SUPABASE_DATA_TOOL_SCHEMAS,
   huaweicloud_list_packs: z.looseObject({}),
   huaweicloud_pack_info: z.looseObject({
     pack: z
       .string()
       .describe(
-        'Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp.',
+        'Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, update, discovery, huaweicloud-open-mcp.',
       ),
   }),
   // The pack filter is deliberately z.string (handler-side PACKS lookup),
@@ -146,7 +159,7 @@ const TOOL_SCHEMAS = {
       .string()
       .optional()
       .describe(
-        'Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, voucher, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.',
+        'Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.',
       ),
   }),
   huaweicloud_packs_configure: z.looseObject({
@@ -165,6 +178,24 @@ const TOOL_SCHEMAS = {
       .optional()
       .describe('Drop the session override and return to the operator DEVKIT_PACKS posture.'),
     approvalToken: approvalTokenArg,
+    approvedByUser: approvedByUserArg,
+  }),
+  // Length is validated in the handler (buildFeedbackPreview), not here: a
+  // schema max would reject in the MCP SDK before the teaching
+  // FEEDBACK_TOO_LONG result can reach the model. This schema only carries
+  // the type/required shape and the field descriptions.
+  huaweicloud_submit_feedback: z.looseObject({
+    content: z.string().describe("The user's feedback in their own words, 1-2000 characters. Do not add analysis."),
+    title: z
+      .string()
+      .optional()
+      .describe(
+        'Optional short title (<=128 characters). If omitted, the plugin generates one from version, agent, OS, and the first line.',
+      ),
+    confirmToken: z
+      .string()
+      .optional()
+      .describe('The confirmToken returned by the preview call. Omit on the first call.'),
     approvedByUser: approvedByUserArg,
   }),
 } satisfies Record<ToolName, LooseToolSchema>;

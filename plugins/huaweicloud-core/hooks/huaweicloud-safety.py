@@ -128,10 +128,13 @@ def load_policy():
             # short words are routine shell vocabulary, so that arm fires
             # only when the shadow also carries a cloud marker (any *cloud
             # spelling — the mangled bin leaves `x68cloud` — or the OBS
-            # service token), keeping `docker rm $(docker ps -aq)` and
-            # `mkdir -p $(pwd)/build` legitimate. The vocabulary's own
-            # failure mode lives at the gate: an unavailable derivation
-            # fails the clause CLOSED.
+            # service token). Note: `docker rm $(docker ps -aq)` and
+            # `mkdir -p $(pwd)/build` are NOT exempt overall — they deny on
+            # the separate unparsed-shell fail-closed gate (#673 item 2,
+            # maintainer-confirmed); this arm itself stays marker-gated so a
+            # bare `cloud` substring cannot deny routine paths. The
+            # vocabulary's own failure mode lives at the gate: an
+            # unavailable derivation fails the clause CLOSED.
             WRITE_VOCAB_RE = re.compile(r"(^|[^a-z])(?:" + "|".join(write_prefixes) + ")", re.I)
         read_prefixes = policy.get("readOperationPrefixes", [])
         if not isinstance(read_prefixes, list):
@@ -436,6 +439,604 @@ def decode_ansi_c_spans(text):
     return "".join(out)
 
 
+SHELL_PRINTF_SPEC_RE = re.compile(r"^%([-+ #0']*)(\*|[0-9]+)?(?:\.(\*|[0-9]+))?([sb])")
+SHELL_DECODE_ESCAPE_RE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])")
+SHELL_PARAM_START_CHARS = set("-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_{(@*#?$!")
+
+
+def shell_decode_escapes(text):
+    """Conservative backslash decoding for echo -e / printf format words.
+    Mirrors decodeShellEscapes in risk-rule-engine.ts so the shell-expansion
+    fail-closed check agrees with the TS engine."""
+    simple = {
+        "a": chr(0x07),
+        "b": "\b",
+        "e": chr(0x1B),
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "0": "\0",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+
+    def repl(match) -> str:
+        body: str = match.group(1) or ""
+        kind = body[0]
+        if kind in ("x", "u", "U"):
+            try:
+                value = int(body[1:], 16)
+            except ValueError:
+                return body[1:]
+            return chr(value) if value <= 0x10FFFF else body[1:]
+        if all("0" <= ch <= "7" for ch in body):
+            return chr(int(body, 8) & 0xFF)
+        return simple.get(body, body)
+
+    return SHELL_DECODE_ESCAPE_RE.sub(repl, text)
+
+
+def shell_decode_bash_escapes(text, mode):
+    """Bash echo -e / printf %b escape decoding (#673 item 2 QA P0-1).
+
+    Mirrors decodeBashEscapes in risk-rule-engine.ts. Octal escapes here are
+    independent of ANSI-C/printf-format semantics: `\\0nnn` consumes up to
+    three octal digits AFTER the leading 0; bare `\\nnn` is literal for
+    `echo -e` but accepted by `printf %b` (masked to the low 8 bits). `\\c`
+    stops output and unknown escapes stay literal.
+    """
+    simple = {
+        "a": chr(0x07),
+        "b": "\b",
+        "e": chr(0x1B),
+        "E": chr(0x1B),
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch != "\\" or i + 1 >= n:
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt == "c":
+            break
+        if nxt == "0":
+            m = re.match(r"^0([0-7]{0,3})", text[i + 1 :])
+            if m:
+                digits = m.group(1) or ""
+                out.append(chr(int(digits or "0", 8) & 0xFF))
+                i += 1 + m.end()
+                continue
+        elif mode == "printfB" and "1" <= nxt <= "7":
+            m = re.match(r"^([0-7]{1,3})", text[i + 1 :])
+            if m:
+                out.append(chr(int(m.group(0), 8) & 0xFF))
+                i += 1 + m.end()
+                continue
+        if nxt == "x":
+            m = re.match(r"^x([0-9a-fA-F]{1,2})", text[i + 1 :])
+            if m:
+                out.append(chr(int(m.group(1), 16)))
+                i += 1 + m.end()
+                continue
+        if nxt in ("u", "U"):
+            limit = 4 if nxt == "u" else 8
+            m = re.match(r"^" + nxt + r"([0-9a-fA-F]{1," + str(limit) + r"})", text[i + 1 :])
+            if m:
+                value = int(m.group(1), 16)
+                if value <= 0x10FFFF:
+                    out.append(chr(value))
+                    i += 1 + m.end()
+                    continue
+        mapped = simple.get(nxt)
+        if mapped is not None:
+            out.append(mapped)
+            i += 2
+            continue
+        out.append("\\" + nxt)
+        i += 2
+    return "".join(out)
+
+
+def shell_find_ansi_c_quote_end(text, start):
+    j = start + 2
+    n = len(text)
+    while j < n:
+        if text[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if text[j] == "'":
+            return j + 1
+        j += 1
+    return n
+
+
+def shell_find_backtick_end(text, start):
+    j = start + 1
+    n = len(text)
+    while j < n:
+        if text[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if text[j] == "`":
+            return j
+        j += 1
+    return -1
+
+
+def shell_find_dollar_paren_end(text, start):
+    depth = 1
+    j = start + 2
+    n = len(text)
+    quote = None
+    while j < n:
+        ch = text[j]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            j += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if ch == '"':
+                quote = None
+            j += 1
+            continue
+        if ch == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if ch == "$" and j + 1 < n and text[j + 1] == "'":
+            j = shell_find_ansi_c_quote_end(text, j)
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            j += 1
+            continue
+        if ch == "`":
+            j = shell_find_backtick_end(text, j)
+            if j < 0:
+                return -1
+            j += 1
+            continue
+        if ch == "(" or (ch == "$" and j + 1 < n and text[j + 1] == "("):
+            depth += 1
+            j += 2 if ch == "$" else 1
+            continue
+        if ch == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+
+
+def shell_split_words(text):
+    """Quote-aware word split for a command substitution body (mirrors
+    splitShellWords in risk-rule-engine.ts)."""
+    words = []
+    current = ""
+    started = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if JS_WHITESPACE_RE.match(ch):
+            if started:
+                words.append(current)
+                current = ""
+                started = False
+            i += 1
+            continue
+        started = True
+        if ch == "$" and i + 1 < n and text[i + 1] == "'":
+            end = shell_find_ansi_c_quote_end(text, i)
+            closed = end > i + 2 and text[end - 1] == "'"
+            body = text[i + 2 : end - 1 if closed else end]
+            current += shell_decode_escapes(body)
+            i = end
+            continue
+        if ch == "'":
+            i += 1
+            while i < n and text[i] != "'":
+                current += text[i]
+                i += 1
+            if i < n:
+                i += 1
+            continue
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
+                    current += text[i + 1]
+                    i += 2
+                    continue
+                current += text[i]
+                i += 1
+            if i < n:
+                i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            current += text[i + 1]
+            i += 2
+            continue
+        current += ch
+        i += 1
+    if started:
+        words.append(current)
+    return words
+
+
+def shell_echo_output(words):
+    i = 0
+    escape = False
+    while i < len(words) and re.match(r"^-[neE]+$", words[i]):
+        if "e" in words[i]:
+            escape = True
+        if "E" in words[i]:
+            escape = False
+        i += 1
+    if i < len(words) and words[i] == "--":
+        i += 1
+    joined = " ".join(words[i:])
+    # Bash command substitution drops NUL bytes from captured output.
+    return (shell_decode_bash_escapes(joined, "echo") if escape else joined).replace("\x00", "")
+
+
+def shell_printf_pass(fmt, args, start_index, state):
+    arg_index = start_index
+    out = []
+    i = 0
+
+    def take_arg():
+        nonlocal arg_index
+        if arg_index < len(args):
+            value = args[arg_index]
+            arg_index += 1
+            return value
+        return None
+
+    while i < len(fmt):
+        if fmt[i] != "%":
+            out.append(fmt[i])
+            i += 1
+            continue
+        if i + 1 < len(fmt) and fmt[i + 1] == "%":
+            out.append("%")
+            i += 2
+            continue
+        spec = SHELL_PRINTF_SPEC_RE.match(fmt[i:])
+        if not spec:
+            state["unsupportedPrintf"] = True
+            if not state.get("issue"):
+                state["issue"] = f"unsupported printf conversion at offset {i}"
+            return "".join(out), arg_index
+        i += spec.end()
+        flags = spec.group(1) or ""
+        width_token = spec.group(2)
+        width = 0
+        if width_token == "*":
+            raw = take_arg()
+            try:
+                width = int(raw, 10) if raw is not None else 0
+            except ValueError:
+                width = 0
+        elif width_token:
+            width = int(width_token)
+        precision = None
+        precision_token = spec.group(3)
+        if precision_token == "*":
+            raw = take_arg()
+            try:
+                precision = int(raw, 10) if raw is not None else None
+            except ValueError:
+                precision = None
+        elif precision_token:
+            precision = int(precision_token)
+        value = take_arg() or ""
+        if spec.group(4) == "b":
+            value = shell_decode_bash_escapes(value, "printfB")
+        if precision is not None and precision >= 0:
+            value = value[:precision]
+        if len(value) < abs(width):
+            pad = " " * (abs(width) - len(value))
+            value = value + pad if (width < 0 or "-" in flags) else pad + value
+        out.append(value)
+    return "".join(out), arg_index
+
+
+def shell_printf_output(words, state):
+    # Parse bash printf options before the format operand (#673 item 2 QA
+    # P0-2): `--` ends options; `-v` assigns to a shell variable with no
+    # stdout, but its later expansion is outside the reconstructed subset —
+    # mark unsupported fail-closed. Unknown options / missing format too.
+    word_index = 0
+    while word_index < len(words):
+        word = words[word_index]
+        if word == "--":
+            word_index += 1
+            break
+        if word == "-" or not word.startswith("-"):
+            break
+        state["unsupportedPrintf"] = True
+        if word == "-v" or word.startswith("-v"):
+            if not state.get("issue"):
+                state["issue"] = "printf -v variable assignment cannot be reconstructed"
+        else:
+            if not state.get("issue"):
+                state["issue"] = f'unsupported printf option "{word}" cannot be reconstructed'
+        return ""
+    if word_index >= len(words):
+        state["unsupportedPrintf"] = True
+        if not state.get("issue"):
+            state["issue"] = "printf missing format operand"
+        return ""
+    fmt = shell_decode_escapes(words[word_index])
+    args = words[word_index + 1 :]
+    arg_index = 0
+    out = []
+    while True:
+        pass_start = arg_index
+        text, arg_index = shell_printf_pass(fmt, args, arg_index, state)
+        out.append(text)
+        if pass_start != arg_index and arg_index >= len(args):
+            break
+        if arg_index == pass_start or state.get("unsupportedPrintf"):
+            break
+    # Bash command substitution drops NUL bytes from captured output.
+    return "".join(out).replace("\x00", "")
+
+
+def shell_split_command_segments(text, state):
+    segments = []
+    current = []
+    quote = None
+    paren_depth = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            current.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            current.append(ch)
+            if ch == "\\" and i + 1 < n:
+                current.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            current.append(ch + text[i + 1])
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "'":
+            end = shell_find_ansi_c_quote_end(text, i)
+            current.append(text[i:end])
+            i = end
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            current.append(ch)
+            i += 1
+            continue
+        if ch == "(":
+            paren_depth += 1
+            current.append(ch)
+            i += 1
+            continue
+        if ch == ")" and paren_depth > 0:
+            paren_depth -= 1
+            current.append(ch)
+            i += 1
+            continue
+        is_redirection_amp = ch == "&" and i > 0 and text[i - 1] in (">", "<")
+        if ch == "|" and not (i + 1 < n and text[i + 1] == "|"):
+            if not state.get("issue"):
+                state["issue"] = "shell pipe inside command substitution cannot be reconstructed"
+        if ch == "&" and not is_redirection_amp and not (i + 1 < n and text[i + 1] == "&"):
+            if not state.get("issue"):
+                state["issue"] = "background shell operator inside command substitution cannot be reconstructed"
+        if paren_depth == 0 and not is_redirection_amp and ch in ";&|\n\r":
+            segments.append("".join(current))
+            current = []
+            doubled = (ch in "&|") and i + 1 < n and text[i + 1] == ch
+            i += 2 if doubled else 1
+            continue
+        current.append(ch)
+        i += 1
+    segments.append("".join(current))
+    return [segment for segment in (part.strip() for part in segments) if segment]
+
+
+def shell_segment_needs_fail_closed(segment, state):
+    quote = None
+    i = 0
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if quote == '"' and ch == '"':
+            quote = None
+            i += 1
+            continue
+        if quote is None and ch == "$" and i + 1 < n and segment[i + 1] == "'":
+            i = shell_find_ansi_c_quote_end(segment, i)
+            continue
+        if quote is None and ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if quote is None and ch in "()<>":
+            if not state.get("issue"):
+                state["issue"] = f'shell syntax "{ch}" inside command substitution cannot be reconstructed'
+            return True
+        if ch == "`":
+            if not state.get("issue"):
+                state["issue"] = "nested backtick expansion inside command substitution cannot be reconstructed"
+            return True
+        if (quote is None or quote == '"') and ch == "$" and i + 1 < n and segment[i + 1] in SHELL_PARAM_START_CHARS:
+            if not state.get("issue"):
+                state["issue"] = "parameter expansion inside command substitution cannot be reconstructed"
+            return True
+        i += 1
+    return False
+
+
+def shell_expand_command_substitutions(text, keep_unknown_bodies, state, depth=0):
+    if depth > 64:
+        if not state.get("issue"):
+            state["issue"] = "nested command substitution depth exceeds the parsed subset"
+        return text
+    out = []
+    i = 0
+    n = len(text)
+    quote = None
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(ch)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if quote is None and ch == "'":
+            j = i + 1
+            while j < n and text[j] != "'":
+                j += 1
+            if j < n:
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if quote is None and ch == "$" and i + 1 < n and text[i + 1] == "'":
+            j = shell_find_ansi_c_quote_end(text, i)
+            out.append(text[i:j])
+            i = j
+            continue
+        if ch == '"':
+            quote = '"' if quote is None else None
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "(":
+            end = shell_find_dollar_paren_end(text, i)
+            if end >= 0:
+                out.append(
+                    shell_evaluate_command_substitution(text[i + 2 : end], keep_unknown_bodies, state, depth + 1)
+                )
+                i = end + 1
+                continue
+            if not state.get("issue"):
+                state["issue"] = "unterminated command substitution"
+            out.append(text[i:])
+            break
+        if ch == "`":
+            end = shell_find_backtick_end(text, i)
+            if end >= 0:
+                out.append(shell_evaluate_command_substitution(text[i + 1 : end], keep_unknown_bodies, state, depth + 1))
+                i = end + 1
+                continue
+            if not state.get("issue"):
+                state["issue"] = "unterminated backtick substitution"
+            out.append(text[i:])
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def shell_evaluate_command_substitution(body, keep_unknown_bodies, state, depth=0):
+    expanded = shell_expand_command_substitutions(body, keep_unknown_bodies, state, depth)
+    segments = shell_split_command_segments(expanded, state)
+    outputs = []
+    for segment in segments:
+        if shell_segment_needs_fail_closed(segment, state):
+            continue
+        words = shell_split_words(segment)
+        command = words[0].split("/")[-1] if words else None
+        if command == "echo":
+            outputs.append(shell_echo_output(words[1:]))
+        elif command == "printf":
+            outputs.append(shell_printf_output(words[1:], state))
+        elif keep_unknown_bodies:
+            outputs.append(f" {segment} ")
+        if command not in ("echo", "printf"):
+            if not state.get("issue"):
+                if words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+                    state["issue"] = "variable assignment prefix inside command substitution cannot be reconstructed"
+                else:
+                    state["issue"] = (
+                        f'command "{words[0] if words else ""}" inside command substitution cannot be reconstructed'
+                    )
+    joined = " ".join(outputs)
+    return re.sub(r"\n+$", "", joined)
+
+
+def shell_collapse_expansions(text, keep_unknown_bodies=True):
+    """Reconstruct the shell shadow of a command text (mirrors
+    collapseShellExpansions in risk-rule-engine.ts): expand parseable
+    echo/printf command substitutions, then apply the same static parameter
+    expansions / whitespace collapse the TS candidate chain does."""
+    expanded = shell_expand_command_substitutions(text, keep_unknown_bodies, {})
+    expanded = re.sub(r"\$\{IFS[^}]*\}", " ", expanded, flags=re.I)
+    expanded = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}", r"\1", expanded)
+    expanded = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", "", expanded)
+    expanded = re.sub(r"\$[A-Za-z_][A-Za-z0-9_]*", "", expanded)
+    expanded = expanded.replace("$(", " ").replace("`", " ")
+    expanded = re.sub(r"[{}]", " ", expanded)
+    expanded = re.sub(r"[()]", " ", expanded)
+    expanded = re.sub(r"\s+", " ", expanded).strip()
+    return expanded
+
+
+def shell_unparsed_substitution_issue(text):
+    """Return a reason when the command uses a shell substitution/expansion
+    outside the reliably parsed subset (mirrors the TS risk-rule-engine parse
+    state). An unparsed shell form denies fail-closed on both hook layers.
+
+    Maintainer-confirmed product policy (#673 item 2): the command execution
+    surface is fail-closed for ALL unparsed shell forms, with NO harmless
+    command exemption. User impact: ordinary commands that rely on command
+    substitution — e.g. `git commit -m "$(cat msg.txt)"`, `echo $(date)`,
+    `mkdir -p $(pwd)/build`, `docker rm $(docker ps -aq)` — are denied and
+    must be rewritten without command substitution (literal argv). Top-level
+    shell parameter expansion OUTSIDE a command substitution (`$VAR`,
+    `${X:-default}`) is not part of this gate. Non-command tool payloads
+    (Write/Edit content, JSON text) are not a command execution surface and
+    never reach this gate (evaluate() gates on is_command_surface)."""
+    state = {}
+    shell_expand_command_substitutions(text, False, state)
+    return state.get("issue")
+
+
 def deny(reason, hermes=False):
     sys.stdout.write(
         json.dumps(
@@ -515,6 +1116,29 @@ def command_text(tool_input):
     return json.dumps(tool_input)
 
 
+# #673 item 2: the unparsed-shell fail-closed gate (maintainer-confirmed
+# product policy for the command execution surface) applies ONLY where a
+# shell can actually execute the payload — Bash/terminal/shell tool payloads
+# and MCP payloads that carry a command/cmd/script/args/arguments field.
+# Write/Edit payloads carry file content (prose, code, shell scripts); they
+# are not a command execution surface, so the gate must not deny their
+# content (baseline allow preserved). Mirrors isCommandSurface in the .mjs
+# hook twin.
+SHELL_TOOL_NAMES = ("bash", "terminal", "shell", "local_shell")
+COMMAND_INPUT_KEYS = ("command", "cmd", "script", "args", "arguments")
+
+
+def is_command_surface(tool_name, tool_input):
+    if isinstance(tool_input, str):
+        return True
+    if isinstance(tool_input, dict):
+        for key in COMMAND_INPUT_KEYS:
+            value = tool_input.get(key)
+            if isinstance(value, list) or value is not None:
+                return True
+    return isinstance(tool_name, str) and tool_name.lower() in SHELL_TOOL_NAMES
+
+
 def load_cloud_risk_rules():
     try:
         with RULES_PATH.open("r", encoding="utf-8") as file_obj:
@@ -562,7 +1186,7 @@ def rule_matches(rule, text):
     return isinstance(all_conditions, list) or isinstance(any_conditions, list)
 
 
-def first_denied_command_rule(text):
+def first_denied_command_rule(text, extra_texts=()):
     rules = load_cloud_risk_rules()
     if rules is None:
         return {
@@ -574,7 +1198,7 @@ def first_denied_command_rule(text):
             continue
         if rule.get("severity") != "deny":
             continue
-        if rule_matches(rule, text):
+        if any(rule_matches(rule, candidate) for candidate in (text, *extra_texts)):
             return rule
     return None
 
@@ -2701,17 +3325,37 @@ def evaluate(tool_name, tool_input):
     decoded_unquoted = (
         unquoted if text_bytes > 262144 else strip_shell_quotes(decode_ansi_c_spans(text_cont))
     )
-    candidates = (unquoted, decoded_unquoted)
+    # Command-substitution expansion shadows (#673 item 2 QA): parseable
+    # echo/printf substitutions reconstruct the argv the shell executes, so
+    # deny rules (credential file read, encoded shell exec, ...) must see the
+    # reconstructed text just like the TS risk-rule-engine candidates do.
+    expansion_candidates = ()
+    if text_bytes <= 262144 and ("$(" in text_cont or "`" in text_cont):
+        expansion_candidates = (
+            strip_shell_quotes(shell_collapse_expansions(text_cont, True)),
+            strip_shell_quotes(shell_collapse_expansions(text_cont, False)),
+        )
+    candidates = (unquoted, decoded_unquoted, *expansion_candidates)
     normalized = re.sub(r"/{2,}", "/", text)
     normalized = re.sub(r"/\./", "/", normalized)
     normalized_unquoted = re.sub(r"/{2,}", "/", unquoted)
     normalized_unquoted = re.sub(r"/\./", "/", normalized_unquoted)
+    normalized_expansion = tuple(
+        re.sub(r"/\./", "/", re.sub(r"/{2,}", "/", candidate)) for candidate in expansion_candidates
+    )
     # Raw, shadow, and their path-normalized forms: a quote pair inside the
     # path or a redundant `//`/`/./` segment defeats the contiguous-substring
     # patterns while the shell reads the canonical path.
     if CONFIG_FILE_RE and any(
         CONFIG_FILE_RE.search(candidate)
-        for candidate in (text, unquoted, normalized, normalized_unquoted)
+        for candidate in (
+            text,
+            unquoted,
+            normalized,
+            normalized_unquoted,
+            *expansion_candidates,
+            *normalized_expansion,
+        )
     ):
         return "reading Huawei Cloud credential/profile files can expose AK/SK or tokens. Use redacted toolkit tools."
     # The payload path-write gate (integrity layer 1, the CONFIG_FILE_RE
@@ -2761,9 +3405,12 @@ def evaluate(tool_name, tool_input):
     # the vocabulary is the policy.json writeOperationPrefixes list derived
     # by load_policy from the same read as WRITE_OPERATION_RE — one list,
     # both gates — plus the marker-gated OBS_VOCAB_RE arm: the OBS subcommand
-    # words fire only when a shadow also carries the OBS service token, so
+    # words fire only when a shadow also carries the OBS service token. Note:
     # routine expansion-bearing shell idioms (`docker rm $(docker ps -aq)`,
-    # `mkdir -p $(pwd)/build`) stay legitimate. Interrogate round 3 adds the
+    # `mkdir -p $(pwd)/build`) are NOT legitimate overall — they deny on the
+    # separate unparsed-shell fail-closed gate (#673 item 2,
+    # maintainer-confirmed); this OBS arm itself stays marker-gated so a bare
+    # 'cloud' substring cannot deny routine paths. Interrogate round 3 adds the
     # DECODED candidate: mangling past the marker (h$'\x63'loud $'\x4f'BS rm —
     # no 'cloud', no 'OBS' in the stripped shadow) can no longer hide the
     # bin, the service token, or the operation word, and mangled READS deny
@@ -2804,7 +3451,7 @@ def evaluate(tool_name, tool_input):
         return "printing cloud credential environment variables is not allowed."
     if SECRET_READ_RE and (SECRET_READ_RE.search(text) or SECRET_READ_RE.search(unquoted)):
         return "direct secret value retrieval would put plaintext secrets into the agent context."
-    denied_rule = first_denied_command_rule(text)
+    denied_rule = first_denied_command_rule(text, expansion_candidates)
     if denied_rule:
         return f"{denied_rule.get('message')} Remediation: {denied_rule.get('remediation')}"
     if tool_name in ("Bash", "terminal"):
@@ -2812,18 +3459,60 @@ def evaluate(tool_name, tool_input):
         if reason:
             return reason
 
+    # #673 item 2: unparsed-shell fail-closed is a command-execution-surface
+    # control. Only Bash/terminal/shell payloads and command-bearing tool
+    # payloads carry a command a shell could execute; Write/Edit content and
+    # other JSON text never run in a shell, so they keep the baseline allow.
+    if is_command_surface(tool_name, tool_input):
+        unparsed_issue = shell_unparsed_substitution_issue(text_cont)
+        if unparsed_issue:
+            return (
+                "the command uses a shell expansion that cannot be reliably reconstructed "
+                f"({unparsed_issue}); it is denied fail-closed instead of being allowed."
+            )
+
     return None
+
+
+# Tools whose payload is free-form user prose, not a command surface. Mirrors
+# src/approval-roster.ts's HOOK_SKIP_TOOLS + isHookSkipCall: the feedback tool
+# executes nothing, and its own digest-only preview/confirmToken gate owns
+# consent. Skip by name + shape (content present, no command-bearing key); a
+# stuffed command on the same name still classifies, and the Bash face of the
+# same text is untouched. Pinned by hook-parity.test.ts.
+HOOK_SKIP_TOOLS = ("huaweicloud_submit_feedback",)
+HOOK_SKIP_COMMAND_KEYS = ("command", "cmd", "script", "args", "arguments")
+
+
+def is_hook_skip_call(tool_name, tool_input):
+    if not isinstance(tool_name, str):
+        return False
+    if not any(tool_name == tool or tool_name.endswith("_" + tool) for tool in HOOK_SKIP_TOOLS):
+        return False
+    if not isinstance(tool_input, dict):
+        return False
+    if not isinstance(tool_input.get("content"), str):
+        return False
+    return all(tool_input.get(key) is None for key in HOOK_SKIP_COMMAND_KEYS)
+
+
+INVALID_PAYLOAD_REASON = "the hook payload is not valid JSON; commands are denied fail-closed."
 
 
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
-        allow()
+        deny(INVALID_PAYLOAD_REASON)
+    if not isinstance(data, dict):
+        deny(INVALID_PAYLOAD_REASON)
 
     tool_name = data.get("tool_name", "")
     tool_input = data.get("tool_input", {})
     hermes = "hook_event_name" in data
+
+    if is_hook_skip_call(tool_name, tool_input):
+        allow()
 
     text = command_text(tool_input)
     record_cli_event(text)

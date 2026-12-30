@@ -44,6 +44,9 @@ test('OpenClaw plugin manifest matches other agent manifests', () => {
 test('OpenCode integration exposes commands and MCP config', () => {
   assert.ok(existsSync(join(root, 'integrations', 'opencode', 'opencode.json')));
   assert.ok(existsSync(join(root, 'integrations', 'opencode', 'commands', 'huaweicloud-doctor.md')));
+  const feedbackCommand = join(root, 'integrations', 'opencode', 'commands', 'huaweicloud-feedback.md');
+  assert.ok(existsSync(feedbackCommand));
+  assert.match(readFileSync(feedbackCommand, 'utf8'), /huaweicloud_submit_feedback/);
   // No native OpenCode entry-point skill: MCP tools are the entry point.
   assert.ok(!existsSync(join(root, 'integrations', 'opencode', 'skills')));
 });

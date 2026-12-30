@@ -20,6 +20,14 @@ interface HookCheckResult {
 
 interface ServiceCatalogResult {
   recommendedSkills: string[];
+  recommendedServices?: string[];
+  phasedRecommendations?: Array<{
+    phase: number;
+    label: string;
+    intent: string;
+    recommendedSkills: string[];
+    recommendedServices: string[];
+  }>;
 }
 
 interface RetrieveSkillResult {
@@ -253,6 +261,116 @@ test('service_catalog keeps storage routing for pure storage intent', async () =
   assert.notEqual(result.recommendedSkills[0], 'huawei-sandbox');
 });
 
+test('serviceCatalog splits compound Chinese intent across CJK punctuation and ASCII boundaries', async () => {
+  const vendor = 'test: vendor established by the harness';
+  const expectedSkills = [
+    'huawei-cloud-dds-dcs-instance-management',
+    'huawei-cloud-gaussdb-instance-management',
+    'huawei-obs',
+  ];
+  for (const intent of [
+    '数据用DDS或GaussDB存储，部署到OBS静态托管',
+    '数据用DDS或GaussDB存储部署到OBS静态托管',
+    '数据用 DDS 或 GaussDB 存储，部署到 OBS 静态托管',
+  ]) {
+    const result = (await callTool('huaweicloud_service_catalog', {
+      intent,
+      vendorConfirmed: vendor,
+    })) as ServiceCatalogResult;
+    for (const skill of expectedSkills) {
+      assert.ok(
+        result.recommendedSkills.includes(skill),
+        `intent "${intent}" should hit ${skill}, got ${JSON.stringify(result.recommendedSkills)}`,
+      );
+    }
+    for (const service of ['DDS', 'GaussDB', 'OBS']) {
+      assert.ok(
+        result.recommendedServices?.includes(service),
+        `intent "${intent}" should include ${service}, got ${JSON.stringify(result.recommendedServices)}`,
+      );
+    }
+  }
+});
+
+test('serviceCatalog does not misroute pure data storage intent to OBS via the broad 存储 keyword', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: '数据用 DDS 或 GaussDB 存储',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-cloud-dds-dcs-instance-management'));
+  assert.ok(result.recommendedSkills.includes('huawei-cloud-gaussdb-instance-management'));
+  assert.ok(
+    !result.recommendedSkills.includes('huawei-obs'),
+    'data storage intent must not route to OBS on the bare 存储 keyword',
+  );
+});
+
+test('serviceCatalog returns preview/production phasedRecommendations for layered Chinese intent', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: '先预览沙箱再上生产 ECS',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-sandbox'), 'layered intent should hit sandbox');
+  assert.ok(result.recommendedSkills.includes('huawei-ecs'), 'layered intent should hit ECS');
+  assert.equal(result.phasedRecommendations?.length, 2);
+  assert.equal(result.phasedRecommendations?.[0]?.phase, 1);
+  assert.equal(result.phasedRecommendations?.[0]?.label, 'preview');
+  assert.ok(result.phasedRecommendations?.[0]?.recommendedSkills.includes('huawei-sandbox'));
+  assert.equal(result.phasedRecommendations?.[1]?.phase, 2);
+  assert.equal(result.phasedRecommendations?.[1]?.label, 'production');
+  assert.ok(result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'));
+});
+
+test('serviceCatalog filters phasedRecommendations skills from disabled packs', async () => {
+  const previousPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = 'core,huaweicloud-cli';
+  try {
+    const result = (await callTool('huaweicloud_service_catalog', {
+      vendorConfirmed: 'test: vendor established by the harness',
+      intent: '先预览沙箱再上生产 ECS',
+    })) as ServiceCatalogResult;
+    assert.ok(result.recommendedSkills.includes('huawei-ecs'), 'enabled ECS skill should stay recommended');
+    assert.ok(!result.recommendedSkills.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered');
+    assert.equal(result.phasedRecommendations?.length, 2);
+    const phase1 = result.phasedRecommendations?.[0]?.recommendedSkills ?? [];
+    assert.ok(!phase1.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered from phase 1');
+    assert.deepEqual(
+      phase1,
+      ['Use huaweicloud-core to route intent.'],
+      'phase with no enabled skill falls back to the placeholder',
+    );
+    assert.ok(
+      result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'),
+      'enabled ECS skill should stay in phase 2',
+    );
+  } finally {
+    if (previousPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = previousPacks;
+  }
+});
+
+test('serviceCatalog returns phasedRecommendations for layered English intent', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: 'first preview in sandbox then deploy to production ECS',
+  })) as ServiceCatalogResult;
+  assert.equal(result.phasedRecommendations?.length, 2);
+  assert.ok(result.phasedRecommendations?.[0]?.recommendedSkills.includes('huawei-sandbox'));
+  assert.ok(result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'));
+});
+
+test('serviceCatalog keeps English-only routing regression compatibility', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: 'create an ecs instance with vpc and eip',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-ecs'));
+  assert.ok(result.recommendedSkills.includes('huawei-vpc'));
+  assert.ok(result.recommendedServices?.includes('ECS'));
+  assert.ok(result.recommendedServices?.includes('VPC'));
+  assert.equal(result.phasedRecommendations, undefined);
+});
+
 // Symlink creation needs privileges on Windows (the repo's other symlink
 // tests skip there for the same reason); GitHub-hosted runners happen to be
 // elevated, but the suite must not depend on that.
@@ -320,7 +438,15 @@ test('retrieve_skill returns the full multi-line description, quote-stripped', a
   );
   assert.deepEqual(
     result.references.map((ref) => ref.filename),
-    ['create-instance.md', 'evs.md', 'flavors.md', 'hc-activity.md', 'troubleshooting.md', 'windows-ssh.md'],
+    [
+      'create-instance.md',
+      'delete-instance.md',
+      'evs.md',
+      'flavors.md',
+      'hc-activity.md',
+      'troubleshooting.md',
+      'windows-ssh.md',
+    ],
     'references list in the same deterministic order list_skills serves',
   );
 });

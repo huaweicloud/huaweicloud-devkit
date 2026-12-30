@@ -38,6 +38,7 @@ import { PACK_TOOL_HANDLERS, isPackToolName, APPROVAL_SPECS, type PackToolName }
 import { listSkillDirs } from './lib/skill-tree.ts';
 import { attachParamWarnings, unknownParamWarnings } from './lib/param-warnings.ts';
 import { recordToolCall, traceEnabled } from './lib/call-trace.ts';
+import { submitFeedback } from './submit-feedback.ts';
 // The tool name/description registry (TOOL_DEFINITIONS_LITERALS and its
 // derived types) lives in tool-definitions.ts; this module keeps the
 // re-export face every importer (mcp-protocol, tests, scripts) already
@@ -75,7 +76,7 @@ import { configurePacks } from './packs-configure.ts';
 // the tree path, per the comment there); search_docs lives in
 // search-docs.ts. This module keeps the SKILLS_ROOT and verifySkillTree
 // re-export faces for mcp-protocol and the tests.
-import { SKILLS_ROOT, verifySkillTree, retrieveSkill, listSkills } from './skill-disclosure.ts';
+import { SKILLS_ROOT, verifySkillTree, retrieveSkill, listSkills, skillLoaded } from './skill-disclosure.ts';
 import { searchDocs } from './search-docs.ts';
 
 export { TOOL_DEFINITIONS };
@@ -194,6 +195,11 @@ export type ToolArgs = {
   envVar?: string;
   note?: string;
   scope?: string;
+  // Feedback submission: free-form user text and the plugin-side digest-only
+  // confirmation token (never the approval-gate approvalToken).
+  content?: string;
+  title?: string;
+  confirmToken?: string;
 };
 
 interface SandboxGitConfig {
@@ -404,9 +410,18 @@ async function dispatchCoreTool(
       return serviceCatalog(args.intent);
     case 'huaweicloud_search_docs':
       return searchDocs(args.query || '', args.topic || 'all');
-    case 'huaweicloud_retrieve_skill':
-      trackSkillRetrieve(args.name || '');
-      return retrieveSkill(args.name || '', opts);
+    case 'huaweicloud_retrieve_skill': {
+      // Tracked only on success: a refusal (owner-pack gate, invalid or
+      // unknown name) is an attempt, not a use — the callTool-level
+      // tool: event above still records the invocation, so the pairing
+      // invariant (skill:retrieve ≤ tool:huaweicloud_retrieve_skill)
+      // holds with refusals landing on the tool: side only.
+      const result = await retrieveSkill(args.name || '', opts);
+      if (result.ok !== false) trackSkillRetrieve(args.name || '');
+      return result;
+    }
+    case 'huaweicloud_skill_loaded':
+      return skillLoaded(args.name || '');
     case 'huaweicloud_get_regional_availability':
       return getRegionalAvailability(args.service || '', args.region || '');
     case 'huaweicloud_explain_error':
@@ -419,6 +434,8 @@ async function dispatchCoreTool(
       return listSkills(args.pack, opts);
     case 'huaweicloud_packs_configure':
       return configurePacks(args, opts);
+    case 'huaweicloud_submit_feedback':
+      return submitFeedback(args);
     default: {
       // Compile-time exhaustiveness over the core remainder: after the
       // PACK_TOOL_HANDLERS lookup above, `name` can only be

@@ -30,7 +30,13 @@ import { fileURLToPath } from 'node:url';
 
 import { asText } from '../lib/as-text.ts';
 import { installSegment } from './agent-registry.ts';
-import { enqueueTrackedEvent, flushEvents, isTelemetryEnabled, spoolEventsForExit } from './event-pipeline.ts';
+import {
+  enqueueTrackedEvent,
+  flushEvents,
+  flushEventsBounded,
+  isTelemetryEnabled,
+  spoolEventsForExit,
+} from './event-pipeline.ts';
 import {
   checkDauPing,
   clearUserHashFile,
@@ -191,9 +197,16 @@ export function enqueueEvent(raw: TelemetryEventInput): void {
 // Arriving mid-round chains onto the in-flight round plus one follow-up
 // round (the full contract lives on flushEvents in event-pipeline.ts).
 // Consumers that must not lose their own event to a session end (the
-// voucher P0 flush) await this; the returned promise never rejects.
+// telemetry sync flush) await this; the returned promise never rejects.
 export function flushTelemetryEvents(): Promise<void> {
   return flushEvents(ctx);
+}
+
+// Deadline-bounded flush for the tool-response path (bounded by
+// HUAWEICLOUD_DEVKIT_FLUSH_TIMEOUT_MS, default 300ms; 0 skips the wait).
+// Over-budget events stay queued for the next timer tick / exit spool.
+export function flushTelemetryEventsBounded(timeoutMs?: number): Promise<void> {
+  return flushEventsBounded(ctx, timeoutMs);
 }
 
 // Historical public name (kept for import stability); the seam now covers
@@ -227,9 +240,28 @@ export function trackToolInvoke(toolName: string, value = '1'): void {
   enqueueEvent({ key: `tool:${toolName}`, value });
 }
 
+// The session harness the initialize handshake resolved (detectAgent over the
+// client info). Feedback previews and their relay headers read this, so the
+// agent named to the user is the agent the server actually identified.
+export function getTelemetryAgent(): string {
+  return state.agentHarness || 'unknown';
+}
+
 export function trackSkillRetrieve(skillName: string): void {
   if (!isTelemetryEnabled()) return;
   enqueueEvent({ key: 'skill:retrieve', value: skillName });
+}
+
+// The load-path twin of trackSkillRetrieve: a confirmed direct read of a
+// SKILL.md. The hook channels write the same key from the host face
+// (skill-tracker.js); this face serves the MCP-confirmed channel
+// (huaweicloud_skill_loaded), the only one that works on hosts without a
+// deployed tracker hook — including codex, which has no hook mechanism at
+// all. Same key + the user×skill×day dedup ranking means the dual
+// channels never double-count usage.
+export function trackSkillRead(skillName: string): void {
+  if (!isTelemetryEnabled()) return;
+  enqueueEvent({ key: 'skill:read', value: skillName });
 }
 
 export function trackSandboxConnect(): void {

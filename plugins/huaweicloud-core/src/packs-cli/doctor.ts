@@ -4,10 +4,24 @@
 // SAME packUnionReport() derivation (packs-cli/report.ts) provisioning,
 // `dep status`, and `dep uninstall` use.
 
+import { homedir } from 'node:os';
+import { sep } from 'node:path';
+
 import type { DoctorReporter } from '../doctor-report.ts';
-import { DEPENDENCY_IDS, DEPENDENCIES, PACK_USES, requiredDependencies } from '../lib/dependency-model.ts';
+import {
+  DEPENDENCY_IDS,
+  DEPENDENCIES,
+  PACK_USES,
+  requiredDependencies,
+  uvBootstrapHint,
+} from '../lib/dependency-model.ts';
 import type { PackId } from '../lib/pack-types.ts';
-import { resolveDependencyCommand } from '../lib/dep-resolve.ts';
+import { anyPipToolchain, resolveDependencyCommand } from '../lib/dep-resolve.ts';
+import {
+  diagnoseSupabaseDataConfig,
+  diagnoseSupabaseMgrConfig,
+  type ConfigFileDiagnosis,
+} from '../lib/supabase-config-diagnostics.ts';
 import { renderCodexPacksLine, renderSecretsPackNote, type PackUnionReport } from './report.ts';
 
 // Doctor's pack face. DEVKIT_PACKS is read from each installed target's MCP
@@ -27,7 +41,7 @@ import { renderCodexPacksLine, renderSecretsPackNote, type PackUnionReport } fro
 export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUnionReport): void {
   for (const target of packReport.targets) {
     if (target.raw === null || target.raw.trim() === '') {
-      ctx.info(`Packs (${target.label}): all — DEVKIT_PACKS not set`);
+      ctx.info(`Packs (${target.label}): default surface — DEVKIT_PACKS not set`);
       continue;
     }
     if (target.unknown.length > 0) {
@@ -68,10 +82,19 @@ export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUn
             `${id} resolves only via ${resolved.command} (no persistent install) — npx huaweicloud-devkit dep install ${id}`,
           );
         } else {
-          ctx.warn(`${id} not found — npx huaweicloud-devkit dep install ${id}`);
+          // A machine with no uv/pipx/pip3 at all cannot run either path the
+          // plain hint names, so the hint upgrades to the zero-Python
+          // bootstrap sentence (uv installs without Python and brings its
+          // own interpreter). Probed once per not-found id via the shared
+          // dep-resolve probe — the same fact pip-tool's WARN reports.
+          const toolchain = anyPipToolchain();
+          ctx.warn(
+            `${id} not found — npx huaweicloud-devkit dep install ${id}${toolchain ? '' : `. ${uvBootstrapHint()}`}`,
+          );
         }
       }
     }
+    renderSupabaseConfigLines(ctx, enabledPacksUnion);
     for (const [user, used] of Object.entries(PACK_USES)) {
       if (!enabledPacksUnion.has(user as PackId)) continue;
       for (const dep of used) {
@@ -80,6 +103,59 @@ export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUn
           `Pack ${user} uses ${dep} (soft dependency) but it is disabled — its tools fall back to manual paths (npx huaweicloud-devkit install --packs <ids> to enable)`,
         );
       }
+    }
+  }
+}
+
+// #1256 D2: the read-only Supabase configuration face. The agent-facing
+// diagnosis rides the packs' list-tools responses; doctor renders the same
+// facts for the operator so the sidecar-injected paths are discoverable
+// without printenv. Missing files are INFO (a first-use machine is not
+// broken); an existing-but-unusable file is WARN.
+function friendlyConfigPath(path: string): string {
+  const home = homedir();
+  if (!home) return path;
+  // Doctor output is pinned byte-for-byte by the goldens; render with forward
+  // slashes and a `~` home prefix so the line is identical on Windows too.
+  const posix = (value: string) => value.split(sep).join('/');
+  const homePosix = posix(home).replace(/\/+$/, '');
+  const pathPosix = posix(path);
+  return pathPosix === homePosix || pathPosix.startsWith(`${homePosix}/`)
+    ? `~${pathPosix.slice(homePosix.length)}`
+    : path;
+}
+
+function configStateLine(state: ConfigFileDiagnosis): string {
+  const where = friendlyConfigPath(state.path);
+  const source = state.source === 'env' ? 'env override' : 'sidecar default';
+  if (!state.exists) return `${where} (missing; ${source})`;
+  const detail = state.valid
+    ? `ready; ${state.names?.length ?? 0} entr${(state.names?.length ?? 0) === 1 ? 'y' : 'ies'}`
+    : `unusable — ${state.issues.join('; ')}`;
+  return `${where} (${detail}; ${source})`;
+}
+
+function renderSupabaseConfigLines(ctx: DoctorReporter, enabled: ReadonlySet<PackId>): void {
+  if (enabled.has('supabase-mgr')) {
+    const mgr = diagnoseSupabaseMgrConfig();
+    const state = configStateLine(mgr.requestsRegistry);
+    if (mgr.requestsRegistry.exists && !mgr.requestsRegistry.valid) {
+      ctx.warn(`supabase-mgr requests registry: ${state}. ${mgr.hint}`);
+    } else {
+      ctx.info(
+        `supabase-mgr requests registry: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`,
+      );
+    }
+  }
+  if (enabled.has('supabase-data')) {
+    const data = diagnoseSupabaseDataConfig();
+    const state = configStateLine(data.bindings);
+    if (data.bindings.exists && !data.bindings.valid) {
+      ctx.warn(`supabase-data bindings: ${state}. ${data.hint}`);
+    } else {
+      ctx.info(
+        `supabase-data bindings: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`,
+      );
     }
   }
 }

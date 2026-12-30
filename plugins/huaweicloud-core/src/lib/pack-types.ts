@@ -56,11 +56,13 @@ export const PACK_IDS = [
   'sandbox',
   'auth',
   'obs',
-  'voucher',
   'update',
   'discovery',
   'huaweicloud-open-mcp',
   'secrets',
+  'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
 ] as const;
 export type PackId = (typeof PACK_IDS)[number];
 

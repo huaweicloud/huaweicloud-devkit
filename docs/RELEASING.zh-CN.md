@@ -3,6 +3,20 @@
 本文档定义 `huaweicloud-devkit` 的版本号规则、变更与版本号升级的对应关系，
 以及版本如何发布到 npm。它是所有发布决策的唯一依据。
 
+## 0. 当前分支布局（2026-12）
+
+| 分支   | 角色                                                                                               |
+| ------ | -------------------------------------------------------------------------------------------------- |
+| `dev`  | 当前 v2 开发线（`2.0.x`）；预发布与正式版的 bump 都是手工 release commit                           |
+| `main` | 最新已发布 v2 正式版的镜像；默认分支与 GitCode 镜像来源（每次正式版发布后由 `dev` 开同步 PR 更新） |
+| `v2`   | 冻结于 `2.0.3`                                                                                     |
+| `v1`   | 已退役的 v1 开发线（最后一个 v1 正式版 `1.1.19` 保留在切换前的 `main` 历史中）                     |
+
+- 发布流程（预发布 / 正式版）：在 `dev` 上手工 bump 9 个版本文件（`package.json`、`package-lock.json` 两处、根 `plugin.json`、5 个 agent `plugin.json`、`openclaw.plugin.json`）→ PR 到 `dev` → 合并 → 仅打 tag 的 `release.yml` 在合并提交上创建缺失的 `v<版本>` → 触发 `npm-publish.yml --ref v<版本>`（`-next.N` → `next`，正式版 → `latest`）。
+- 正式版发布后开同步 PR `main` ← `dev`（需 1 人 review）；合并即更新 `main` 并触发 GitCode 镜像同步（`sync-to-gitcode.yml`）。
+- `.release-please-manifest.json`、`.version-override` 与 README beta 徽章在 v2 树上刻意保持 v2.0.0 基线，bump 提交不要改动它们。
+- 下文第 4-7 节描述历史 v1 流程，以上分支布局与流程为准。
+
 ## 1. 语义化版本号（SemVer）
 
 所有版本遵循 [SemVer](https://semver.org)：`主版本.次版本.修订号`。

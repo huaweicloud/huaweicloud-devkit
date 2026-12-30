@@ -15,11 +15,13 @@ const PACK_IDS: readonly PackId[] = [
   'sandbox',
   'auth',
   'obs',
-  'voucher',
   'update',
   'discovery',
   'huaweicloud-open-mcp',
   'secrets',
+  'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
 ];
 
 interface ListPacksPayload {
@@ -70,10 +72,10 @@ interface ClientToolResult {
   isError?: boolean;
 }
 
-test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 17 tool names', async () => {
+test('huaweicloud_list_packs returns all 12 packs, sandbox carries exactly 17 tool names', async () => {
   const result = (await callTool('huaweicloud_list_packs', {})) as ListPacksPayload;
   assert.equal(result.ok, true);
-  assert.equal(result.count, 10);
+  assert.equal(result.count, 12);
   assert.deepEqual(
     result.packs.map((pack) => pack.id),
     PACK_IDS,
@@ -81,7 +83,16 @@ test('huaweicloud_list_packs returns all 10 packs, sandbox carries exactly 17 to
   for (const pack of result.packs) {
     assert.equal(typeof pack.title, 'string');
     assert.equal(typeof pack.description, 'string');
-    assert.equal(pack.enabled, true);
+    if (pack.id === 'huaweicloud-open-mcp') {
+      // DEFAULT_OFF_PACKS: unset DEVKIT_PACKS keeps the gateway pack off; an
+      // explicit DEVKIT_PACKS naming it opts in (pack-enable covers that).
+      // gaussdb and the supabase packs are default-on since the default
+      // posture flip — lazy managed children, uvx fallback, zero install
+      // cost until first use.
+      assert.equal(pack.enabled, false);
+    } else {
+      assert.equal(pack.enabled, true);
+    }
     assert.ok(Array.isArray(pack.tools) && pack.tools.length > 0, `${pack.id} must list tools`);
   }
   const cliPack = result.packs.find((pack) => pack.id === 'huaweicloud-cli');
@@ -165,6 +176,7 @@ test('huaweicloud_list_skills catalogs the enabled non-core skills with parsed d
   assert.ok(ecs.description.includes('HC活动场景'), 'the multi-line second paragraph must survive the parse');
   assert.deepEqual(ecs.references, [
     'create-instance.md',
+    'delete-instance.md',
     'evs.md',
     'flavors.md',
     'hc-activity.md',
@@ -351,7 +363,12 @@ test('retrieve_skill rejects traversal-shaped names at the MCP schema boundary',
 test('pack_info schema output matches the tools/list rendering after stripping ignored keys', async () => {
   // The SDK renders tools/list through its draft-7 layer while pack_info uses
   // z.toJSONSchema (2020-12); SCHEMA_DRIFT_IGNORED_KEYS is the only
-  // normalization needed for the two to compare equal.
+  // normalization needed for the two to compare equal. Every registered tool
+  // must be compared, so this test pins the full explicit surface: the
+  // default (unset) surface keeps huaweicloud-open-mcp off and pack_info
+  // would answer its refusal instead of a schema listing.
+  const savedPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = PACK_IDS.join(',');
   const { server, transport } = await createLinkedDevkitServers();
   const client = new Client({ name: 'pack-meta-test', version: '0.0.0' });
   try {
@@ -371,12 +388,16 @@ test('pack_info schema output matches the tools/list rendering after stripping i
       }
     }
     // Every registered tool except huaweicloud_packs_configure (pack_info
-    // filters it from core's listing on non-session surfaces): 59 registry
-    // tools - 1 = 58, including the async-exec claim protocol's exec_poll,
-    // the port-pr6 shutdown, and the async-expose expose_poll.
-    assert.equal(compared, 58, 'every registered tool must be compared');
+    // filters it from core's listing on non-session surfaces): 67 registry
+    // tools - 1 = 66, including the async-exec claim protocol's exec_poll,
+    // the port-pr6 shutdown, the async-expose expose_poll, the gaussdb
+    // proxy trio, the skill_loaded confirm channel, the feedback submit
+    // tool, and the two supabase proxy trios.
+    assert.equal(compared, 66, 'every registered tool must be compared');
   } finally {
     await client.close();
     await server.close();
+    if (savedPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = savedPacks;
   }
 });

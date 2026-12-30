@@ -1,4 +1,4 @@
-// The doctor golden harness, shared by scripts/doctor-golden.mjs (capture and
+﻿// The doctor golden harness, shared by scripts/doctor-golden.mjs (capture and
 // regenerate) and test/doctor-golden.test.ts (the permanent byte-exact pin).
 // It exists so both faces run doctor under the SAME deterministic
 // environment: any drift between the capture env and the test env would make
@@ -7,11 +7,11 @@
 // Determinism contract (everything the doctor output can see is pinned):
 //   HOME/USERPROFILE      fake home per fixture (doctorEnv pattern)
 //   HCLOUD_BIN            node itself, with HCLOUD_BIN_ARGS_JSON pointing at
-//                         test/fixtures/doctor-golden/fake-hcloud.mjs — the
+//                         test/fixtures/doctor-golden/fake-hcloud.mjs 鈥?the
 //                         version probe runs the shim; the credentials check
 //                         runs `node configure list` against this directory's
 //                         extensionless `configure` entry (cwd is pinned here)
-//   PATH                  this directory ONLY — python3 (Hermes SDK probe),
+//   PATH                  this directory ONLY 鈥?python3 (Hermes SDK probe),
 //                         codex (pack-union probe), and uvx (gateway
 //                         fallback) all resolve to "not found", which pins
 //                         the Hermes SDK FAIL, the absent Codex attribution,
@@ -21,12 +21,10 @@
 //                         custody resolver short-circuits on it and never
 //                         probes the host keychain, so the vault check prints
 //                         the deterministic PASS "(env custody, 0 secret(s))"
-//   HUAWEICLOUD_OPENCODE_PERMISSION_SEAM=on for both install and doctor —
-//                         the seam rules are written at install time and
+//   HUAWEICLOUD_OPENCODE_PERMISSION_SEAM=on for both install and doctor 鈥?//                         the seam rules are written at install time and
 //                         verified byte-stably at doctor time regardless of
 //                         the host's opencode version
-//   HUAWEICLOUD_OPENCODE_SAFETY_GATE=on for both install and doctor —
-//                         same determinism contract for the evaluate-hook
+//   HUAWEICLOUD_OPENCODE_SAFETY_GATE=on for both install and doctor 鈥?//                         same determinism contract for the evaluate-hook
 //                         adapter file (the golden host has no opencode on
 //                         PATH, so the natural probe would skip)
 //
@@ -102,11 +100,11 @@ export function doctorGoldenEnv(home, extra = {}) {
 // The install-run env for fixture (b): the seam override must be present at
 // install time too (the rules are only written when the gate is on), but the
 // install needs the real PATH (installRuntimeDeps spawns npm) and must not
-// inherit the doctor-only pins — none of them affect the installed files.
+// inherit the doctor-only pins 鈥?none of them affect the installed files.
 // npm_config_cache pins the undici fetch's cache to one stable dir so the
 // cold-registry fetch happens once per machine, not once per capture.
 // prefer_offline lets a warm cache satisfy the fetch without a registry
-// round-trip — the golden install still needs the network on a cold cache,
+// round-trip 鈥?the golden install still needs the network on a cold cache,
 // and this lane is the full layer, so that is fine.
 export function installGoldenEnv(home) {
   const env = baseEnv(home, {
@@ -188,24 +186,34 @@ export function stageHermesOfficeaceMarkers(home) {
   return { OFFICE_CLAW_CONFIG_ROOT: clawDir };
 }
 
-// The documented normalization list — the only golden diffs that are not
+// The documented normalization list 鈥?the only golden diffs that are not
 // defects. (1) ANSI color escapes (the fromCharCode idiom; eslint's
 // no-control-regex rightly flags the literal). (2) The banner version line:
 // pkgVersion changes width-dependent padding with it, so the version token
-// AND the run of padding before the closing rule are collapsed — a
+// AND the run of padding before the closing rule are collapsed 鈥?a
 // width-preserving replacement kept each side's own padding and diverged on
-// every version-width change (2.0.0 → 2.0.0-next.0; the first release that
+// every version-width change (2.0.0 鈫?2.0.0-next.0; the first release that
 // hit it). (3) The hcloud `Version:` line: the shim mirrors kooCliVersion,
 // which bumps independently of doctor behavior.
 const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 const BANNER_VERSION_RE = /^(\u2551\s+HuaweiCloud DevKit )v\S+\s*(\u2551)$/;
 const Hcloud_VERSION_RE = /^(\s*Version: )\S+.*$/;
+// The uv bootstrap hint carries a PLATFORM-SPECIFIC install command
+// (winget/irm on win32, the curl script elsewhere); the committed goldens
+// must not fork per OS, so the whole sentence is canonicalized to the
+// harness's own platform marker.
+const UvHint_RE = /(Install it with `)[^`]+(`, then run: npx huaweicloud-devkit dep install <ids>)/;
 
 export function normalizeGoldenOutput(text) {
   return text
     .replace(ANSI_RE, '')
     .split('\n')
-    .map((line) => line.replace(BANNER_VERSION_RE, '$1<version> $2').replace(Hcloud_VERSION_RE, '$1<hcloud-version>'))
+    .map((line) =>
+      line
+        .replace(BANNER_VERSION_RE, '$1<version> $2')
+        .replace(Hcloud_VERSION_RE, '$1<hcloud-version>')
+        .replace(UvHint_RE, '$1<uv-install-command>$2'),
+    )
     .join('\n');
 }
 

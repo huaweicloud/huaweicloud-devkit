@@ -20,8 +20,8 @@ export function stripTerminalEscapes(text: unknown): string {
   const raw = typeof text === 'string' ? text : '';
   const ESC = '\x1b';
   // CSI: parameter bytes 0x30-0x3F (digits ; : < = > ? — `?` for private modes
-  // like \x1b[?2026h, `>` for device attributes), then intermediate bytes
-  // 0x20-0x2F (e.g. `\x1b[0 q`), then a letter final. A digits-;-only class
+  // like ESC[?2026h, `>` for device attributes), then intermediate bytes
+  // 0x20-0x2F (e.g. ESC[0 q), then a letter final. A digits-;-only class
   // leaves ?-prefixed sequences intact, blinding the anchored ^KEY= lookups.
   // Known edge: a malformed/truncated CSI followed by data lets the
   // intermediate class consume one leading data char — fail-closed corruption

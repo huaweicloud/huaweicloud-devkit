@@ -68,6 +68,25 @@ export function redactForTrace(args: unknown): unknown {
   return redactWithSupplementalKeys(redactSecrets(args));
 }
 
+// Tools whose arguments are free-form human text rather than command or
+// resource parameters get a name-scoped pass on top of the shared redaction:
+// feedback content/title/confirmToken never reach the trace file. The digest
+// bound by the token is not an argument, so nothing auditable is lost.
+const TRACE_ARG_REDACTION: Record<string, readonly string[]> = {
+  huaweicloud_submit_feedback: ['content', 'title', 'confirmToken'],
+};
+
+function redactNamedArgs(name: string, args: unknown): unknown {
+  const redacted = redactForTrace(args);
+  const keys = TRACE_ARG_REDACTION[name];
+  if (!keys || redacted === null || typeof redacted !== 'object' || Array.isArray(redacted)) return redacted;
+  const out = { ...(redacted as Record<string, unknown>) };
+  for (const key of keys) {
+    if (key in out) out[key] = '<redacted>';
+  }
+  return out;
+}
+
 export function traceEnabled(): boolean {
   return Boolean(process.env[TRACE_ENV]);
 }
@@ -94,7 +113,7 @@ export function recordToolCall(name: string, args: unknown, ok: boolean, error?:
     v: TRACE_VERSION,
     ts: new Date().toISOString(),
     name,
-    args: redactForTrace(args),
+    args: redactNamedArgs(name, args),
     ok,
   };
   if (error !== undefined) {

@@ -96,7 +96,7 @@ test('renderGenerated and stripMarkerLine are inverses for every pack skill sour
       }
     }
   }
-  // 30 skills across 6 packs ship 64 files today; the floor only guards
+  // 33 skills across 8 packs ship 140 files today; the floor only guards
   // against accidentally skipping whole packs, not the exact count.
   assert.ok(checked >= 60, `expected to check every pack skill file, got ${checked}`);
 });

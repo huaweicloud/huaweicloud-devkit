@@ -68,7 +68,7 @@ export function withCodeArtsHome(fn: (home: string) => void): void {
   }
 }
 
-export function withTempHome(fn: (home: string) => void): void {
+export function withTempHome(fn: (home: string) => void | Promise<void>): void | Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'huaweicloud-auth-'));
   const previous = {
     HUAWEICLOUD_HOME: process.env.HUAWEICLOUD_HOME,
@@ -96,13 +96,23 @@ export function withTempHome(fn: (home: string) => void): void {
   delete process.env.HCLOUD_BIN;
   delete process.env.HCLOUD_BIN_ARGS_JSON;
   delete process.env.HCLOUD_FAKE_LOG;
-  try {
-    return fn(dir);
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
+  const cleanup = () => {
+    for (const key of Object.keys(previous) as Array<keyof typeof previous>) {
+      const value = previous[key];
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
     rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    const result = fn(dir);
+    if (result && typeof result.then === 'function') {
+      return Promise.resolve(result).finally(cleanup);
+    }
+    cleanup();
+    return result;
+  } catch (error) {
+    cleanup();
+    throw error;
   }
 }

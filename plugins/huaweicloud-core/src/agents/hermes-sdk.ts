@@ -12,13 +12,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { hermesConfigFile } from '../targets.ts';
 import { errorMessage } from '../install-payload.ts';
 import type { DoctorReporter } from '../doctor-report.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function ensureHermesMcpSdk(): boolean {
   const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
   try {
     const r = spawnSync(pythonBin, ['-c', 'import mcp; print("ok")'], { encoding: 'utf8', timeout: 5000 });
     if (r.status === 0 && r.stdout.trim() === 'ok') {
-      console.log('  MCP Python SDK: \x1b[32mAlready installed\x1b[0m');
+      console.log(`  MCP Python SDK: ${paintOut('32', `Already installed`)}`);
       return true;
     }
   } catch {
@@ -28,14 +29,14 @@ export function ensureHermesMcpSdk(): boolean {
   try {
     const pip = spawnSync(pythonBin, ['-m', 'pip', 'install', 'mcp', '--quiet'], { encoding: 'utf8', timeout: 60000 });
     if (pip.status === 0) {
-      console.log('  MCP Python SDK: \x1b[32mInstalled\x1b[0m');
+      console.log(`  MCP Python SDK: ${paintOut('32', `Installed`)}`);
       return true;
     }
-    console.log(`  MCP Python SDK: \x1b[33mInstall failed\x1b[0m`);
-    console.log(`  \x1b[33m  Run manually: ${pythonBin} -m pip install mcp\x1b[0m`);
+    console.log(`  MCP Python SDK: ${paintOut('33', `Install failed`)}`);
+    console.log(`  ${paintOut('33', `  Run manually: ${pythonBin} -m pip install mcp`)}`);
   } catch (error) {
-    console.log(`  MCP Python SDK: \x1b[33m${errorMessage(error)}\x1b[0m`);
-    console.log(`  \x1b[33m  Run manually: ${pythonBin} -m pip install mcp\x1b[0m`);
+    console.log(`  MCP Python SDK: ${paintOut('33', `${errorMessage(error)}`)}`);
+    console.log(`  ${paintOut('33', `  Run manually: ${pythonBin} -m pip install mcp`)}`);
   }
   return false;
 }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { asRecord } from './lib/as-record.ts';
 import { PACK_IDS } from './lib/pack-types.ts';
+import { paintOut } from './lib/color.ts';
 
 // The --packs install-time selection policy: how DEVKIT_PACKS is resolved
 // from the CLI flag, computed per config entry, and carried into wholesale
@@ -22,7 +23,10 @@ import { PACK_IDS } from './lib/pack-types.ts';
 //   --packs <ids>  write DEVKIT_PACKS=<ids> unless the config already carries
 //                  a value; a differing user-set value wins with a warning
 //                  (the mergeEnv contract, issue #615)
-//   --packs all    remove the DEVKIT_PACKS key (restore full enablement)
+//   --packs all    write the full explicit pack list (a true all-on
+//                  posture; the unset-key default surface — every pack
+//                  minus DEFAULT_OFF_PACKS — applies only when the key
+//                  is absent)
 //   (no flag)      never write or remove the key
 
 type PacksFlag = { kind: 'unset' } | { kind: 'all' } | { kind: 'ids'; value: string };
@@ -83,7 +87,7 @@ export function packsWriteValue(current: string | null): {
 } {
   const flag = resolvePacksFlag();
   if (flag.kind === 'unset') return { next: current, keptUserValue: false, requested: '' };
-  if (flag.kind === 'all') return { next: null, keptUserValue: false, requested: 'all' };
+  if (flag.kind === 'all') return { next: PACK_IDS.join(','), keptUserValue: false, requested: 'all' };
   if (current !== null && current !== flag.value) {
     return { next: current, keptUserValue: true, requested: flag.value };
   }
@@ -92,7 +96,7 @@ export function packsWriteValue(current: string | null): {
 
 export function warnPacksUserValueKept(label: string, current: string, requested: string): void {
   console.log(
-    `  \x1b[33m[WARN]\x1b[0m ${label}: config already sets DEVKIT_PACKS="${current}"; keeping it (--packs would set "${requested}"). Run with --packs all to clear it.`,
+    `  ${paintOut('33', `[WARN]`)} ${label}: config already sets DEVKIT_PACKS="${current}"; keeping it (--packs would set "${requested}"). Run with --packs all to clear it.`,
   );
 }
 

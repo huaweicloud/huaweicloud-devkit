@@ -1,12 +1,17 @@
 import { PACK_IDS, type PackId } from '../lib/pack-types.ts';
-import { parseDevkitPacks, type ParsedPacksEnv } from '../lib/dependency-model.ts';
+import { parseDevkitPacks, defaultEnabledPacks, type ParsedPacksEnv } from '../lib/dependency-model.ts';
 
 // Pack enablement, resolved from the DEVKIT_PACKS environment variable.
 //
-// Resolution: DEVKIT_PACKS > every pack enabled. The variable holds a
+// Resolution: DEVKIT_PACKS > the default surface. The variable holds a
 // comma-separated pack id list ("sandbox,auth"); items are trimmed and empty
-// items are dropped. An unset or blank value keeps the full default surface.
-// Unknown ids throw immediately (boot fail-fast): a typo'd id must not
+// items are dropped. An unset or blank value keeps the default surface:
+// every pack minus DEFAULT_OFF_PACKS (huaweicloud-open-mcp today), which
+// stays disabled by default but never removed — an operator opts in by
+// naming it explicitly (env, `packs enable`, or the session-scoped
+// huaweicloud_packs_configure), and `install --packs all` writes the full
+// explicit list for a true all-on posture. Unknown ids throw immediately
+// (boot fail-fast): a typo'd id must not
 // silently shrink the tool surface. The parse and closure now delegate to
 // src/lib/dependency-model.ts, the zod-free shared vocabulary, so doctor and
 // the boot path share one parse + closure instead of doctor hand-rolling its
@@ -79,7 +84,7 @@ export function runtimePacksOverride(): ParsedPacksEnv | null {
 export function resolveEnabledPacks(env: NodeJS.ProcessEnv = process.env): ReadonlySet<PackId> {
   if (runtimeOverride) return runtimeOverride.enabled;
   const raw = (env.DEVKIT_PACKS ?? '').trim();
-  if (!raw) return new Set(PACK_IDS);
+  if (!raw) return defaultEnabledPacks();
   const { unknown, enabled } = parseDevkitPacks(raw);
   if (unknown.length > 0) {
     throw new Error(

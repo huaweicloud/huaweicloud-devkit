@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { assertMalformedStdinDeny } from './hook-helpers.ts';
+
 const hookPath = join(process.cwd(), 'plugins', 'huaweicloud-core', 'hooks', 'huaweicloud-safety.mjs');
 
 interface HookPayload {
@@ -599,6 +601,30 @@ test('node hook allows safe commands with empty stdout', () => {
   assert.equal(result.stdout.trim(), '');
 });
 
+test('node hook keeps Write/Edit content with shell substitution text allowed (non-command surface, #673 item 2)', () => {
+  // Write/Edit payloads carry file content (prose/code/shell scripts), not a
+  // command a shell executes: the unparsed-shell fail-closed gate applies
+  // only to the command execution surface, so a document/JS/shell-script
+  // body containing command substitution text must stay allowed.
+  const content =
+    'doc example: run echo $(date), $(pwd), arithmetic $((1 + 2))\nconst rev = `git rev-parse --short HEAD`';
+  const payloads = [
+    { tool_name: 'Write', tool_input: { file_path: 'docs/note.md', content } },
+    { tool_name: 'Edit', tool_input: { file_path: 'src/a.js', old_string: 'x', new_string: content } },
+  ];
+  for (const payload of payloads) {
+    const out = runHook(payload);
+    assert.equal(out.status, 0, `${payload.tool_name}: ${out.stderr}`);
+    assert.equal(out.stdout.trim(), '', 'Write/Edit content must stay allowed on the node hook');
+  }
+  // Command execution surface: the same text still denies fail-closed.
+  const bashVerdict = JSON.parse(
+    runHook({ tool_name: 'Bash', tool_input: { command: 'echo $(date)' } }).stdout,
+  ).hookSpecificOutput;
+  assert.equal(bashVerdict.permissionDecision, 'deny');
+  assert.match(bashVerdict.permissionDecisionReason, /shell expansion that cannot be reliably reconstructed/);
+});
+
 test('node hook denies the approval CLI on the agent Bash face (the terminal confirm is the human channel)', () => {
   // The approve verb consumes the plan token the user is meant to confirm in
   // their own TTY (PIN-checked). An agent running it would drive the human's
@@ -758,6 +784,45 @@ test('node hook exempts the roster MCP call but still denies an unregistered MCP
   const bashDenied = runHook(bashPayload);
   assert.equal(bashDenied.status, 0, bashDenied.stderr);
   const bashOutput = JSON.parse(bashDenied.stdout);
+  assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
+});
+
+test('node hook skips feedback prose by name plus shape, and the shape guard keeps the deny faces', () => {
+  // Feedback is free-form user text, not a command surface. The skip is
+  // name+shape scoped: a content string with no command-bearing key passes
+  // even when the prose itself looks like a secret reveal; a command stuffed
+  // on the same name fails the shape and classifies; the Bash face of the
+  // same text is untouched.
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const feedback = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: secretProse, approvedByUser: true },
+  });
+  assert.equal(feedback.status, 0, feedback.stderr);
+  assert.equal(feedback.stdout.trim(), '', 'feedback prose must not be classified');
+
+  const bare = runHook({
+    tool_name: 'huaweicloud_submit_feedback',
+    tool_input: { content: 'user prose' },
+  });
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.stdout.trim(), '', 'the bare tool name skips identically');
+
+  const stuffed = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: 'x', command: secretProse },
+  });
+  assert.equal(stuffed.status, 0, stuffed.stderr);
+  const stuffedOutput = JSON.parse(stuffed.stdout);
+  assert.equal(
+    stuffedOutput.hookSpecificOutput.permissionDecision,
+    'deny',
+    'a command-bearing payload must not borrow the feedback skip',
+  );
+
+  const bash = runHook({ tool_name: 'Bash', tool_input: { command: secretProse } });
+  assert.equal(bash.status, 0, bash.stderr);
+  const bashOutput = JSON.parse(bash.stdout);
   assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
 });
 
@@ -967,5 +1032,12 @@ test('node hook keeps the credential-file hard deny for attributable roster call
     const output = JSON.parse(denied.stdout);
     assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
     assert.match(output.hookSpecificOutput.permissionDecisionReason, /credential|profile/i);
+  }
+});
+
+test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '']) {
+    const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+    assertMalformedStdinDeny(result, input);
   }
 });

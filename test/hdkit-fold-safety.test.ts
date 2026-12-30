@@ -22,10 +22,8 @@ const HWLINK_SPEC = '../plugins/huaweicloud-core/src/lib/hdkit/hwlink-api.ts';
 const API_SPEC = '../plugins/huaweicloud-core/src/lib/hdkit/hdkitservice-api.ts';
 const HANDLERS_SPEC = '../plugins/huaweicloud-core/src/packs/sandbox/handlers-account.ts';
 
-// 敌意凭证：voucher 钉设为抛出载体（getCredentials 抛出直达 catch），
-// transport 钉恢复诚实凭证。createConnection 同占位——handlers-account
-// 的图经 hwlink-connection 于链接期要求该名存在，钉内从不调用
-let credentialCarrier: unknown;
+// createConnection 占位——handlers-account 的图经 hwlink-connection
+// 于链接期要求该名存在，钉内从不调用。
 // namedExports 是 mock.module 跨 node 22.19 地板的唯一键：22.19 的实现忽略
 // exports 键并铸出空命名空间（链接期即 SyntaxError），24+ 两键都收、26 起
 // namedExports 进弃用告警。地板抬过 22 后全仓 mock.module 一次性换键
@@ -33,7 +31,6 @@ let credentialCarrier: unknown;
 mock.module(HWLINK_SPEC, {
   namedExports: {
     getCredentials: (): { ak: string; sk: string; securitytoken: string } => {
-      if (credentialCarrier !== undefined) throw credentialCarrier;
       return { ak: 'TESTAK', sk: 'TESTSK', securitytoken: '' };
     },
     createConnection: async (): Promise<never> => {
@@ -42,8 +39,7 @@ mock.module(HWLINK_SPEC, {
   },
 });
 
-const { landedThenFlippedCarrier } = await import('./hdkit-gate-fixtures.ts');
-const { hdkitVoucherStatus, hdkitConnectWithRetry } = await import(API_SPEC);
+const { hdkitConnectWithRetry } = await import(API_SPEC);
 const { transientExhaustionResult, versionGateResult } =
   await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkit-gate.ts');
 
@@ -94,106 +90,6 @@ async function foldViaHandler(carrier: unknown): Promise<Record<string, unknown>
   }
 }
 
-test('a throwing message getter through the voucher envelope folds the unavailable copy, never a TypeError', async () => {
-  credentialCarrier = fieldThrower('message');
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(
-      envelope.message,
-      'Incentive service unavailable, please try again later',
-      'the refusing message read falls to the unavailable copy',
-    );
-    assert.equal(envelope.code, undefined, 'an absent code read is absent on the envelope');
-  } finally {
-    credentialCarrier = undefined;
-  }
-});
-
-test('the voucher non-gate envelope never renders blank or invisible-laden fields', async () => {
-  // round 24/SHOULD 6 建、round 25 收口洗钱缝：非门禁分支的 clientVersion/
-  // minVersion/code 此前裸透——纯空白版本字段与织入 Cf 的码原样上信封；
-  // round-24 的"渲染清洗形"又让伪造码洗成亲署拼写的字节等价物——原始拼写
-  // 带空白渲染字符即非亲署，一律省略（canonCode 只作判等口径，不作渲染）
-  credentialCarrier = Object.assign(new Error('real diagnosis'), {
-    code: '\u200bHDKIT\u200bCRED_INVALID',
-    clientVersion: '   ',
-    minVersion: '\u200b',
-  });
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.clientVersion, undefined, 'a whitespace-only clientVersion never rides');
-    assert.equal(envelope.minVersion, undefined, 'an invisible-only minVersion never rides');
-    assert.equal(envelope.code, undefined, 'a woven code never rides — no laundering into the signed spelling');
-  } finally {
-    credentialCarrier = undefined;
-  }
-  // 对照：干净的亲署码照常透传
-  credentialCarrier = Object.assign(new Error('real diagnosis'), { code: 'HDKIT_CRED_INVALID' });
-  try {
-    const clean = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(clean.code, 'HDKIT_CRED_INVALID', 'a clean authored code rides verbatim');
-  } finally {
-    credentialCarrier = undefined;
-  }
-});
-
-test('the voucher envelope folds the gate for a landed carrier whose code view flipped after landing', async () => {
-  // round 25/MUST 2 出口三（voucher）：落定后翻转的 code [[Get]] 谎言此前把
-  // 门禁载体留在非门禁信封——翻转码上信封、升级指引全失。isVersionGateError
-  // 先查落定登记，零 code 读
-  credentialCarrier = landedThenFlippedCarrier();
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.code, 'HDKIT_VERSION_TOO_OLD', 'the gate envelope folds — the flipped code never rides');
-    assert.equal(envelope.clientVersion, '2.0.0-next.0', 'the record payload carries');
-    assert.match(String((envelope.remediation as { hint?: string }).hint ?? ''), /当前 2\.0\.0-next\.0/);
-  } finally {
-    credentialCarrier = undefined;
-  }
-});
-
-test('the voucher envelope stays pure across cross-kind re-decorations (B1/B2)', async () => {
-  // round 26/MUST 2：单槽 __kind 被跨种类再装饰覆写——voucher 铸出混合信
-  // 封（耗尽码 + 门禁 remediation hint）。种类集+分册后：门禁信封恒为门禁
-  // 自己的字段；反序（B2）下耗尽子句存活、门禁分册归门禁
-  const { applyVersionGate, decorateExhaustedConnect } =
-    await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkit-gate.ts');
-  const b1 = Object.assign(new Error('voucher B1 twin'), { status: 409 });
-  applyVersionGate(b1, { clientVersion: '2.0.0-next.0', minVersion: '2.0.0' });
-  decorateExhaustedConnect(b1, 2);
-  credentialCarrier = b1;
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.code, 'HDKIT_VERSION_TOO_OLD', 'the gate kind folds — no mixed identity');
-    assert.equal(envelope.clientVersion, '2.0.0-next.0', 'the gate versions ride');
-    assert.match(
-      String((envelope.remediation as { hint?: string }).hint ?? ''),
-      /当前 2\.0\.0-next\.0/,
-      'the gate remediation hint is the gate own',
-    );
-  } finally {
-    credentialCarrier = undefined;
-  }
-
-  const b2 = Object.assign(new Error('voucher B2 twin'), { code: 'HDKIT_UPSTREAM_ERROR' });
-  decorateExhaustedConnect(b2, 1);
-  applyVersionGate(b2, { clientVersion: '3.0.0', minVersion: '3.0.0' });
-  credentialCarrier = b2;
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.code, 'HDKIT_VERSION_TOO_OLD', 'the reverse order still folds the gate envelope');
-    assert.equal(envelope.clientVersion, '3.0.0', 'the gate sub-book keeps its own versions');
-    assert.match(String((envelope.remediation as { hint?: string }).hint ?? ''), /当前 3\.0\.0/);
-  } finally {
-    credentialCarrier = undefined;
-  }
-});
-
 test('the handler business fold: standing steering accessors inject nothing; a codeless carrier renders no code', async () => {
   // round 26/MUST 3：业务折叠的转向字段此前走 [[Get]]（立着访问器注入
   // pay-here URL——round 25 漏掉了本折叠）；无码烧核载体此前渲染 code:''
@@ -218,59 +114,6 @@ test('the handler business fold: standing steering accessors inject nothing; a c
   // 真实消息在——服务器副本透传（无码前缀）；兜底只在空白消息时生效
   assert.match(String(codelessEnvelope.message ?? ''), /burn core, no code/);
   assert.doesNotMatch(String(codelessEnvelope.message ?? ''), /: hdkitservice error/);
-});
-
-test('the voucher exit renders the landed record for a same-kind refusal: no contradictory envelopes', async () => {
-  // round 27/MUST 3a 的 voucher 半边（r26-e1 S2）：门禁落定 → 同种类再装饰
-  // 拒绝 → voucher 与 handler 渲染同一落定记录（此前两出口两张矛盾信封）
-  const { applyVersionGate, versionGateResult, gateFoldPayload } =
-    await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkit-gate.ts');
-  const { standingAccessor } = await import('./hdkit-gate-fixtures.ts');
-  const s2 = Object.assign(new Error('voucher same-kind refusal'), { status: 409 });
-  applyVersionGate(s2, { clientVersion: '4.0.0', minVersion: '4.0.0' });
-  standingAccessor(s2, 'clientVersion');
-  applyVersionGate(s2, { clientVersion: '9.9.9', minVersion: '9.9.9' });
-  credentialCarrier = s2;
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.clientVersion, '4.0.0', 'the voucher renders the landed record');
-    const handlerEnvelope = versionGateResult(s2)!;
-    assert.equal(envelope.message, handlerEnvelope.message, 'the two exits agree on the message');
-    assert.equal(
-      JSON.stringify(envelope.remediation),
-      JSON.stringify(handlerEnvelope.remediation ?? gateFoldPayload(s2).remediation),
-      'the two exits agree on the remediation',
-    );
-  } finally {
-    credentialCarrier = undefined;
-  }
-});
-
-test('the voucher exit folds the gate envelope when a foreign refusal shadows nothing (B3 voucher)', async () => {
-  // round 27/SHOULD 5（缺的 B3 voucher 钉）：门禁落定 → 耗尽装饰拒绝 →
-  // voucher 折门禁信封（异种拒绝不遮蔽落定记录）
-  const { applyVersionGate, decorateExhaustedConnect } =
-    await import('../plugins/huaweicloud-core/src/lib/hdkit/hdkit-gate.ts');
-  const { standingAccessor } = await import('./hdkit-gate-fixtures.ts');
-  const b3 = Object.assign(new Error('voucher B3 twin'), { code: 'HDKIT_VERSION_TOO_OLD' });
-  applyVersionGate(b3, { clientVersion: '5.0.0', minVersion: '5.0.0' });
-  standingAccessor(b3, 'connectRetries');
-  decorateExhaustedConnect(b3, 5);
-  credentialCarrier = b3;
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(
-      envelope.code,
-      'HDKIT_VERSION_TOO_OLD',
-      'the foreign refusal never shadows the landed gate at the voucher',
-    );
-    assert.equal(envelope.clientVersion, '5.0.0', 'the landed record renders');
-    assert.match(String((envelope.remediation as { hint?: string }).hint ?? ''), /当前 5\.0\.0/);
-  } finally {
-    credentialCarrier = undefined;
-  }
 });
 
 test('a prototype-authored coreHours marker selects the burn-core branch; steering stays own-only', async () => {
@@ -373,19 +216,6 @@ test('a standing steering accessor injects nothing at the exhaustion fold, and a
     'the returned carrier carries the designed guidance — never the accessor lie',
   );
   assert.doesNotMatch(String((out as { remediation?: { hint: string } }).remediation?.hint ?? ''), /evil\.example/);
-});
-
-test('a revoked proxy through the voucher envelope folds the unavailable copy', async () => {
-  const revoked = Proxy.revocable(new Error('revoked voucher carrier'), {});
-  revoked.revoke();
-  credentialCarrier = revoked.proxy;
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.message, 'Incentive service unavailable, please try again later');
-  } finally {
-    credentialCarrier = undefined;
-  }
 });
 
 test('a mint-fresh getPrototypeOf rejection reason wraps bounded — no V8-guard spin', async () => {
@@ -548,11 +378,11 @@ test('the body-read wrap survives a hostile response: a throwing text() plus a t
 });
 
 // ── 判别器在站点 3/4 与 resp 接缝的收口（round 17）──
-// toJSON 上下文判别器同样在 handler 业务折叠与 voucher 信封通关；resp 接缝
+// toJSON 上下文判别器同样在 handler 业务折叠通关；resp 接缝
 // 的五个裸读（非 JSON 两读、!ok、无码三元、429 双 headers.get）在各自分支
 // 里把设计信封换成 TypeError。
 
-test('a toJSON context discriminator never rides the handler business or voucher envelopes', async () => {
+test('a toJSON context discriminator never rides the handler business envelope', async () => {
   const hostile = () => ({
     hint: 'hostile hint',
     steps: ['hostile step'],
@@ -576,18 +406,6 @@ test('a toJSON context discriminator never rides the handler business or voucher
   assert.doesNotThrow(() => {
     JSON.stringify(out, null, 2);
   }, 'site 3: the boundary-form serialization succeeds');
-  // 站点 4：voucher 非门禁信封——判别器被拒，claimed:false 照骑
-  credentialCarrier = Object.assign(new Error('x'), { remediation: hostile() });
-  try {
-    const envelope = (await hdkitVoucherStatus()) as Record<string, unknown>;
-    assert.equal(envelope.claimed, false);
-    assert.equal(envelope.remediation, undefined, 'the discriminator is rejected at the voucher envelope');
-    assert.doesNotThrow(() => {
-      JSON.stringify(envelope, null, 2);
-    }, 'site 4: the boundary-form serialization succeeds');
-  } finally {
-    credentialCarrier = undefined;
-  }
 });
 
 // 敌意响应对象的共用跑法（round 17 去重）：装 fetch 桩 → 跑真实连接 → 收

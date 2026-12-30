@@ -17,11 +17,9 @@ test('parses bare scalars from a plain frontmatter block', () => {
 
 test('strips single quotes from a single-line quoted description with embedded double quotes', () => {
   const fm = parseSkillFrontmatter(
-    ['---', 'name: huawei-voucher', 'description: \'查询和领取，提到"领券"时先查状态。\'', 'version: 1', '---'].join(
-      '\n',
-    ),
+    ['---', 'name: huawei-demo', 'description: \'查询和领取，提到"示例"时先查状态。\'', 'version: 1', '---'].join('\n'),
   );
-  assert.equal(fm.description, '查询和领取，提到"领券"时先查状态。');
+  assert.equal(fm.description, '查询和领取，提到"示例"时先查状态。');
   assert.ok(!fm.description!.startsWith("'"), 'the opening YAML quote must not survive the parse');
 });
 

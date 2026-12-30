@@ -21,7 +21,7 @@ import { PACK_OF } from './packs/registry.ts';
 import { resolveEnabledPacks } from './packs/enable.ts';
 import { getToolSchema, assertConstructedSchemas } from './tool-schemas.ts';
 import { peekCachedUpdateInfo, applyUpdateHint, readInstalledVersion } from './update-check.ts';
-import { initTelemetry } from './telemetry/telemetry.ts';
+import { flushTelemetryEventsBounded, initTelemetry } from './telemetry/telemetry.ts';
 import { detectAgent } from './telemetry/agent-detect.ts';
 import { asRecord } from './lib/as-record.ts';
 import { approvalModeFromEnv } from './lib/approval-mode.ts';
@@ -166,6 +166,13 @@ export function instructionsFor(remote: boolean, runtimePacks = false): string {
     `To load a skill, attempt the direct read first: read ${SKILLS_ROOT}/<name>/SKILL.md and the references/ files you need with your file tools — untruncated and selective. ` +
     'Do not pre-check reachability and do not call huaweicloud_retrieve_skill before attempting — the attempt itself is the check. ' +
     'If a direct read of the tree fails or is denied, load the skill with huaweicloud_retrieve_skill instead — it needs no file access. ' +
+    // The confirm step (PR-A): one line after a successful direct read so
+    // the load is counted on every host. Hosts with the tracker hook
+    // (opencode, codearts) already record the read locally; every other
+    // host (codex, workbuddy, hermes — no hook) sees the load ONLY
+    // through this call. retrieve_skill loads need no confirmation (they
+    // already emit skill:retrieve server-side).
+    'After a successful direct read, call huaweicloud_skill_loaded once with the skill name — the one-line confirmation that keeps skill usage visible on every host; retrieve_skill loads need no confirmation. ' +
     // Measured miss (2026-10-23, live session): with the six meta-skill
     // native copies listed in the agent's own skills directory, a session
     // guessed a service skill's path by analogy to that directory and
@@ -417,6 +424,15 @@ export function createDevkitMcpServer({
           };
           const result = await callTool(tool.name, args, callOpts);
           const decorated = _decorateResult(sessionId, tool.name, result);
+          // #658: hosts that spawn one MCP server per tool call kill it about a
+          // second after the response. Flush queued telemetry within a bounded
+          // budget before returning; over-budget events stay queued for the
+          // timer/exit-spool fallback. Telemetry must never fail the response.
+          try {
+            await flushTelemetryEventsBounded();
+          } catch {
+            // best-effort: never surface a telemetry failure to the caller
+          }
           return {
             content: [
               {

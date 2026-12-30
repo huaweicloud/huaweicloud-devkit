@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { listSkillDirs } from './lib/skill-tree.ts';
 import { mcpServerInstalled } from './payload-files.ts';
+import { paintOut } from './lib/color.ts';
 
 // The status + residue family (the install-payload.ts internals split): the
 // server-data skill listing the status sections report, the payload-triple
@@ -25,17 +26,30 @@ export function serverSkillCount(pluginDir: string): number {
 // The payload triple every directory-based status section reports: server
 // bundle, safety policy, skills tree. dshStatus and hermesStatus keep
 // inline variants because their hook lines interleave with the triple.
+export function statusLine(
+  label: string,
+  ok: boolean,
+  okText: string,
+  failText: string,
+  failCode: '31' | '33' = '31',
+): string {
+  return `  ${label}: ${paintOut(ok ? '32' : failCode, ok ? okText : failText)}`;
+}
+
+export function skillsStatusLine(skillCount: number): string {
+  return statusLine('Skills', skillCount > 0, `${skillCount} installed`, 'Not installed');
+}
+
+export function payloadBaseStatusLines(pluginDir: string): void {
+  console.log(statusLine('MCP Server', mcpServerInstalled(pluginDir), 'Installed', 'Not installed'));
+  console.log(
+    statusLine('Safety Policy', existsSync(join(pluginDir, 'safety', 'policy.json')), 'Installed', 'Not installed'),
+  );
+}
+
 export function payloadStatusLines(pluginDir: string): void {
-  console.log(
-    `  MCP Server: ${mcpServerInstalled(pluginDir) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  const skillCount = serverSkillCount(pluginDir);
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
+  payloadBaseStatusLines(pluginDir);
+  console.log(skillsStatusLine(serverSkillCount(pluginDir)));
 }
 
 // Remove the skills dir itself when the owned-skill removal emptied it (the
