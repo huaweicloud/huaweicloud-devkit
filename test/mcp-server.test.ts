@@ -312,6 +312,19 @@ test('the stdio transport forwards client responses to server-initiated requests
   assert.match(written.join(''), /-32601/, 'the malformed message still earns a visible reply');
 });
 
+test('MCP server keeps the lifecycle locked after a malformed initialize (#1158 D9-12)', async () => {
+  const client = createClient();
+  try {
+    const malformed = await client.request('initialize', {});
+    assert.ok(malformed.error, 'a malformed initialize must be rejected by the SDK');
+    const listed = await client.request('tools/list');
+    assert.equal(listed.error?.code, -32002, 'a failed handshake must not unlock the session');
+    assert.equal(listed.result, undefined, 'no tool catalog may leak after a failed handshake');
+  } finally {
+    client.close();
+  }
+});
+
 test('MCP server rejects business requests before initialize with -32002 (#1158 D9-12)', async () => {
   const client = createClient();
   try {

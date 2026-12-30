@@ -7,6 +7,7 @@ import {
   runInitializeSideEffects,
   normalizeToolCallParams,
   markSessionInitialized,
+  clearSessionInitialized,
   sessionLifecycleError,
 } from './mcp-protocol.ts';
 import { detectAgent } from './telemetry/agent-detect.ts';
@@ -60,6 +61,16 @@ export class DevkitStdioTransport implements Transport {
   // SDK, so chain message handling to keep wire order: the SDK must see
   // initialize before any request that arrived behind it.
   private messageQueue: Promise<void> = Promise.resolve();
+  // #1158 D9-12: the lifecycle unlock waits for the SDK's initialize
+  // result. A malformed initialize (SDK answers with an error) must not
+  // open the session, and frames pipelined behind a valid handshake wait
+  // until its result is on the wire so they observe the unlocked state.
+  private pendingInitialize: {
+    id: unknown;
+    settled: boolean;
+    resolve: () => void;
+    timer: NodeJS.Timeout;
+  } | null = null;
 
   // Keep the event loop alive after stdin is closed (Windows Hermes
   // workaround). Node exits when no active handles remain; the stdin 'data'
@@ -100,6 +111,10 @@ export class DevkitStdioTransport implements Transport {
 
   async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
     if (this.closed) return;
+    const outbound = message as unknown as { id?: unknown; method?: unknown; result?: unknown; error?: unknown };
+    if (outbound.method === undefined && this.pendingInitialize && outbound.id === this.pendingInitialize.id) {
+      this.settleInitialize(outbound.error === undefined && outbound.result !== undefined);
+    }
     // Outbound-wire disclosure tracing (see lib/call-trace.ts contract):
     // the initialize result's instructions, tools/list results, and
     // tools/list_changed notifications.
@@ -115,6 +130,8 @@ export class DevkitStdioTransport implements Transport {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.pendingInitialize) this.settleInitialize(false);
+    clearSessionInitialized(STDIO_SESSION_ID);
     if (this.keepAlive) {
       clearInterval(this.keepAlive);
       this.keepAlive = null;
@@ -223,10 +240,9 @@ export class DevkitStdioTransport implements Transport {
     const message = raw as JsonRpcRequest;
 
     if (message.method === 'initialize') {
-      // #1158 D9-12: mark the handshake synchronously at receipt, before the
-      // best-effort side effects await — a client that pipelines initialize
-      // and its first request in one write must not race the state machine.
-      markSessionInitialized(STDIO_SESSION_ID);
+      // #1158 D9-12: best-effort side effects run before forwarding the
+      // handshake (pipelined clients need wire order), while the session
+      // unlocks only when the SDK writes a successful initialize result.
       try {
         await (this.options.initializeSideEffects ?? runInitializeSideEffects)(message.params);
       } catch {
@@ -269,7 +285,35 @@ export class DevkitStdioTransport implements Transport {
       return;
     }
 
+    // Register the response wait BEFORE handing the request to the SDK so a
+    // synchronous reply cannot miss it; awaiting after onmessage keeps the
+    // handshake before any pipelined business request in the queue.
+    const initializeResponse =
+      message.method === 'initialize' && Object.hasOwn(message, 'id') ? this.awaitInitializeResponse(message.id) : null;
     this.onmessage?.(normalizeToolCallParams(raw as JSONRPCMessage));
+    if (initializeResponse) await initializeResponse;
+  }
+
+  private awaitInitializeResponse(id: unknown): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        // The SDK never answered the handshake request; do not unlock and
+        // never stall the queue behind it.
+        this.settleInitialize(false);
+      }, 10_000);
+      timer.unref?.();
+      this.pendingInitialize = { id, settled: false, resolve, timer };
+    });
+  }
+
+  private settleInitialize(success: boolean): void {
+    const pending = this.pendingInitialize;
+    if (!pending || pending.settled) return;
+    pending.settled = true;
+    clearTimeout(pending.timer);
+    if (success) markSessionInitialized(STDIO_SESSION_ID);
+    this.pendingInitialize = null;
+    pending.resolve();
   }
 
   private writeMessage(message: JsonRpcResponse): void {

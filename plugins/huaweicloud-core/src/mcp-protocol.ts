@@ -49,6 +49,10 @@ export function markSessionInitialized(sessionId: string): void {
   initializedSessions.add(sessionId);
 }
 
+export function clearSessionInitialized(sessionId: string): void {
+  initializedSessions.delete(sessionId);
+}
+
 export function isSessionInitialized(sessionId: string): boolean {
   return initializedSessions.has(sessionId);
 }
