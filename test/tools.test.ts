@@ -590,6 +590,9 @@ test('serviceCatalog routes 云主机/云硬盘 intents to ECS and exposes EVS (
     ['云硬盘', '创建一块云硬盘并格式化'],
     ['磁盘', '挂载一块磁盘到机器'],
     ['硬盘', '买一块硬盘'],
+    // disk is the English alias the core skill's storage row advertises; like
+    // evs it rides the token path (no space/slash/CJK).
+    ['disk', 'attach a disk'],
     // evs rides the TOKEN path (the keyword carries no space/slash/CJK). The
     // tokenizer splits on whitespace/punctuation AND on CJK↔ASCII boundaries,
     // so the alias matches when it arrives as its own token, including the

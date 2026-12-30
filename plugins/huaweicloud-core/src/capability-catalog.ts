@@ -38,6 +38,7 @@ export function serviceCatalog(intent: string = '') {
         '云硬盘',
         '磁盘',
         '硬盘',
+        'disk',
         'evs',
       ],
       skills: ['huawei-ecs'],
