@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { assertMalformedStdinDeny } from './hook-helpers.ts';
+
 const hookPath = join(process.cwd(), 'plugins', 'huaweicloud-core', 'hooks', 'huaweicloud-safety.mjs');
 
 interface HookPayload {
@@ -480,13 +482,31 @@ test('the structured shape rows never fall to the transition fallback: a present
   }
 });
 
+// Run the fixture's hook on one Bash payload and assert the fail-closed
+// deny shape with its reason — the shared body of the layer-2 canary tests
+// (the corrupt-rules and impostor fixtures deny the same way).
+function runFixtureBashDenyReason(dir: string, command: string, reason: RegExp, note = ''): void {
+  const result = spawnSync(process.execPath, [join(dir, 'hooks', 'huaweicloud-safety.mjs')], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, `${command}: must exit 0, not crash: ${result.stderr.slice(0, 200)}`);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.hookSpecificOutput.permissionDecision, 'deny', `${command} must deny fail-closed`);
+  assert.match(output.hookSpecificOutput.permissionDecisionReason, reason, note);
+}
+
 test('node hook denies fail-closed when classification itself throws (corrupt rules file, interrogate round 2)', () => {
   // The load-time guard covers DEFAULT_POLICY only; a truncated
   // cloud-risk-rules.json kills risk-rule-engine's JSON.parse INSIDE
-  // classifyTextCommand — the same verdict-less crash, one call later. The
-  // classify call is guarded with the same fail-closed deny (natural return
-  // — no exit race). The py twin degrades gracefully on the same file
-  // (load_cloud_risk_rules try/except).
+  // classifyTextCommand — the same verdict-less crash, one call later.
+  // With the layer-2 canaries this corruption is now caught AT LOAD: the
+  // canonical write canary still denies (the write gate fires before the
+  // risk-rule read), but the benign-read canary reaches the rules parse
+  // and throws, so the module fails self-check before main() runs — the
+  // deny reason names the self-check, not the per-input classify failure
+  // (that reason survives for modules that pass the canaries and crash on
+  // a specific input).
   const dir = mkdtempSync(join(tmpdir(), 'hwc-hook-badrules-'));
   try {
     copyHookFixture(dir);
@@ -495,16 +515,37 @@ test('node hook denies fail-closed when classification itself throws (corrupt ru
     assert.ok(!existsSync(join(dir, 'dist')), 'fixture must not contain dist');
 
     for (const command of ['hcloud ECS ListServers', 'echo hello']) {
-      const result = spawnSync(process.execPath, [join(dir, 'hooks', 'huaweicloud-safety.mjs')], {
-        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
-        encoding: 'utf8',
-      });
-      assert.equal(result.status, 0, `${command}: must exit 0, not crash: ${result.stderr.slice(0, 200)}`);
-      const output = JSON.parse(result.stdout);
-      assert.equal(output.hookSpecificOutput.permissionDecision, 'deny', `${command} must deny fail-closed`);
-      // The classify-time reason names the actual break (round 3: the
-      // policy parsed fine — the rules file died mid-classification).
-      assert.match(output.hookSpecificOutput.permissionDecisionReason, /safety classifier failed to run/);
+      runFixtureBashDenyReason(
+        dir,
+        command,
+        /failed its load-time self-check/,
+        `${command}: the corrupt rules file fails the canaries at load`,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the node hook refuses a shape-passing but permissive deployed module at load (layer 2 canary)', () => {
+  // The .mjs twin's self-check: a staged dist whose classifyTextCommand
+  // allows the canonical write vector (the stale-replacement / truncated-
+  // overwrite / naive-disarm shape) must be refused before main() — every
+  // payload, benign included, denies with the self-check reason instead of
+  // running a module that cannot be trusted to deny.
+  const dir = mkdtempSync(join(tmpdir(), 'hwc-hook-impostor-'));
+  try {
+    copyHookFixture(dir);
+    mkdirSync(join(dir, 'dist'), { recursive: true });
+    writeFileSync(
+      join(dir, 'dist', 'safety-policy.js'),
+      'export function classifyTextCommand() {\n' +
+        '  return { decision: "allow", risk: "not_huaweicloud", reason: "" };\n' +
+        '}\n',
+      'utf8',
+    );
+    for (const command of ['ls -la', 'hcloud ECS DeleteServer --server_id=i-1', 'echo hello']) {
+      runFixtureBashDenyReason(dir, command, /failed its load-time self-check/);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -558,6 +599,30 @@ test('node hook allows safe commands with empty stdout', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '');
+});
+
+test('node hook keeps Write/Edit content with shell substitution text allowed (non-command surface, #673 item 2)', () => {
+  // Write/Edit payloads carry file content (prose/code/shell scripts), not a
+  // command a shell executes: the unparsed-shell fail-closed gate applies
+  // only to the command execution surface, so a document/JS/shell-script
+  // body containing command substitution text must stay allowed.
+  const content =
+    'doc example: run echo $(date), $(pwd), arithmetic $((1 + 2))\nconst rev = `git rev-parse --short HEAD`';
+  const payloads = [
+    { tool_name: 'Write', tool_input: { file_path: 'docs/note.md', content } },
+    { tool_name: 'Edit', tool_input: { file_path: 'src/a.js', old_string: 'x', new_string: content } },
+  ];
+  for (const payload of payloads) {
+    const out = runHook(payload);
+    assert.equal(out.status, 0, `${payload.tool_name}: ${out.stderr}`);
+    assert.equal(out.stdout.trim(), '', 'Write/Edit content must stay allowed on the node hook');
+  }
+  // Command execution surface: the same text still denies fail-closed.
+  const bashVerdict = JSON.parse(
+    runHook({ tool_name: 'Bash', tool_input: { command: 'echo $(date)' } }).stdout,
+  ).hookSpecificOutput;
+  assert.equal(bashVerdict.permissionDecision, 'deny');
+  assert.match(bashVerdict.permissionDecisionReason, /shell expansion that cannot be reliably reconstructed/);
 });
 
 test('node hook denies the approval CLI on the agent Bash face (the terminal confirm is the human channel)', () => {
@@ -719,6 +784,45 @@ test('node hook exempts the roster MCP call but still denies an unregistered MCP
   const bashDenied = runHook(bashPayload);
   assert.equal(bashDenied.status, 0, bashDenied.stderr);
   const bashOutput = JSON.parse(bashDenied.stdout);
+  assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
+});
+
+test('node hook skips feedback prose by name plus shape, and the shape guard keeps the deny faces', () => {
+  // Feedback is free-form user text, not a command surface. The skip is
+  // name+shape scoped: a content string with no command-bearing key passes
+  // even when the prose itself looks like a secret reveal; a command stuffed
+  // on the same name fails the shape and classifies; the Bash face of the
+  // same text is untouched.
+  const secretProse = 'npx huaweicloud-devkit secret get secret://user/hw-sk --stdout';
+  const feedback = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: secretProse, approvedByUser: true },
+  });
+  assert.equal(feedback.status, 0, feedback.stderr);
+  assert.equal(feedback.stdout.trim(), '', 'feedback prose must not be classified');
+
+  const bare = runHook({
+    tool_name: 'huaweicloud_submit_feedback',
+    tool_input: { content: 'user prose' },
+  });
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.stdout.trim(), '', 'the bare tool name skips identically');
+
+  const stuffed = runHook({
+    tool_name: 'mcp__huaweicloud-devkit_huaweicloud_submit_feedback',
+    tool_input: { content: 'x', command: secretProse },
+  });
+  assert.equal(stuffed.status, 0, stuffed.stderr);
+  const stuffedOutput = JSON.parse(stuffed.stdout);
+  assert.equal(
+    stuffedOutput.hookSpecificOutput.permissionDecision,
+    'deny',
+    'a command-bearing payload must not borrow the feedback skip',
+  );
+
+  const bash = runHook({ tool_name: 'Bash', tool_input: { command: secretProse } });
+  assert.equal(bash.status, 0, bash.stderr);
+  const bashOutput = JSON.parse(bash.stdout);
   assert.equal(bashOutput.hookSpecificOutput.permissionDecision, 'deny', 'the Bash face keeps full classification');
 });
 
@@ -928,5 +1032,12 @@ test('node hook keeps the credential-file hard deny for attributable roster call
     const output = JSON.parse(denied.stdout);
     assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
     assert.match(output.hookSpecificOutput.permissionDecisionReason, /credential|profile/i);
+  }
+});
+
+test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '']) {
+    const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+    assertMalformedStdinDeny(result, input);
   }
 });

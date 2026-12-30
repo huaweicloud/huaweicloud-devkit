@@ -6,7 +6,16 @@ import { stripShellQuotes } from './shell-text.ts';
 // policy.json are intentionally not surfaced through the type.
 export interface Policy {
   secretKeyNamePatterns: string[];
+  // Category subsets of the key vocabulary: exact names avoid embedded
+  // substring matching (a standalone token key never matches tokenizer),
+  // blob keys redact to end-of-line, xml tags carry tag-shaped values, and
+  // boundary names require a word boundary in string key=value matching.
+  exactSecretKeyNamePatterns: string[];
+  blobSecretKeyNamePatterns: string[];
+  xmlSecretTagPatterns: string[];
+  boundarySecretKeyNamePatterns: string[];
   credentialFilePatterns: string[];
+  protectedPayloadPathMarkers: string[];
   blockedConfigureSubcommands: string[];
   blockedSecretOperations: string[];
   blockedSecretCliPatterns: string[];
@@ -26,6 +35,13 @@ export interface ClassifyOptions {
   skipRiskRules?: boolean;
   _segmentDepth?: number;
   _narrowRouted?: boolean;
+  // Whether the classified text is a COMMAND EXECUTION SURFACE (a shell
+  // command or hcloud command args). Defaults to true: direct callers of
+  // classifyTextCommand classify commands. The PreToolUse hooks pass false
+  // for non-command tool payloads (Write/Edit content, JSON text) so the
+  // unparsed-shell fail-closed gate applies only where a shell could execute
+  // (#673 item 2).
+  commandSurface?: boolean;
 }
 
 // An absent field normalizes to [] (older policies). A field that is present
@@ -59,9 +75,25 @@ export function loadPolicy(path: string): Policy {
   if (raw.writeOperationPrefixes !== undefined && writeOperationPrefixes.length === 0) {
     throw new TypeError('safety policy field "writeOperationPrefixes" must not be empty');
   }
+  const protectedPayloadPathMarkers = toStringArray(raw.protectedPayloadPathMarkers, 'protectedPayloadPathMarkers');
+  // Same emptied-list doctrine as writeOperationPrefixes: a present-but-empty
+  // marker list silently disarms the payload path-write gate, so it fails
+  // LOUD at load. The py twin has no load-time throw (its load_policy catches
+  // everything) and normalizes the degraded shape to an unset gate — the
+  // recorded py fail-open posture for a hand-corrupted policy file, the same
+  // divergence class the write vocabulary carries (the .mjs face is the
+  // fail-closed one).
+  if (raw.protectedPayloadPathMarkers !== undefined && protectedPayloadPathMarkers.length === 0) {
+    throw new TypeError('safety policy field "protectedPayloadPathMarkers" must not be empty');
+  }
   return {
     secretKeyNamePatterns: toStringArray(raw.secretKeyNamePatterns, 'secretKeyNamePatterns'),
+    exactSecretKeyNamePatterns: toStringArray(raw.exactSecretKeyNamePatterns, 'exactSecretKeyNamePatterns'),
+    blobSecretKeyNamePatterns: toStringArray(raw.blobSecretKeyNamePatterns, 'blobSecretKeyNamePatterns'),
+    xmlSecretTagPatterns: toStringArray(raw.xmlSecretTagPatterns, 'xmlSecretTagPatterns'),
+    boundarySecretKeyNamePatterns: toStringArray(raw.boundarySecretKeyNamePatterns, 'boundarySecretKeyNamePatterns'),
     credentialFilePatterns: toStringArray(raw.credentialFilePatterns, 'credentialFilePatterns'),
+    protectedPayloadPathMarkers,
     blockedConfigureSubcommands: toStringArray(raw.blockedConfigureSubcommands, 'blockedConfigureSubcommands'),
     blockedSecretOperations: toStringArray(raw.blockedSecretOperations, 'blockedSecretOperations'),
     blockedSecretCliPatterns: toStringArray(raw.blockedSecretCliPatterns, 'blockedSecretCliPatterns'),

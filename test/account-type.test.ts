@@ -6,6 +6,18 @@ import {
   parseAuthDomains,
   judgeAccountType,
 } from '../plugins/huaweicloud-core/src/auth/account-type.ts';
+import { setRuntimeCredentials, clearRuntimeCredentials } from '../plugins/huaweicloud-core/src/auth/credentials.ts';
+
+function hcloudWrapperSource(scriptPath: string): string {
+  return `import { spawnSync } from 'node:child_process';
+const r = spawnSync(process.execPath, [${JSON.stringify(scriptPath)}, ...process.argv.slice(2)], {
+  stdio: ['ignore', 'pipe', 'inherit'],
+  encoding: 'utf8',
+});
+process.stdout.write(r.stdout ?? '');
+process.exit(r.status ?? 1);
+`;
+}
 
 // Real captured outputs from six live credentials (2026-10-19, issue #954):
 // primary accounts keco_1919aa / hid_vlibzrkg26pz1mx, sub-users dingchunlei / zhangranran.
@@ -172,18 +184,7 @@ if (op === 'GetCallerIdentity') {
   // Monkey-patching a module export is brittle; instead drive via the same
   // seam runHcloud honors: HCLOUD_BIN pointing at a wrapper script.
   const wrapper = join(dir, 'hcloud-wrapper.mjs');
-  writeFileSync(
-    wrapper,
-    `import { spawnSync } from 'node:child_process';
-const r = spawnSync(process.execPath, [${JSON.stringify(script)}, ...process.argv.slice(2)], {
-  stdio: ['ignore', 'pipe', 'inherit'],
-  encoding: 'utf8',
-});
-process.stdout.write(r.stdout ?? '');
-process.exit(r.status ?? 1);
-`,
-    'utf8',
-  );
+  writeFileSync(wrapper, hcloudWrapperSource(script), 'utf8');
   process.env.HCLOUD_BIN = process.execPath;
   process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([wrapper]);
   try {
@@ -198,5 +199,83 @@ process.exit(r.status ?? 1);
     delete process.env.HCLOUD_BIN;
     delete process.env.HCLOUD_BIN_ARGS_JSON;
     void realRunHcloud;
+  }
+});
+
+test('checkAccountType forwards runtime credentials to both read-only hcloud calls', async () => {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { fixtureDir } = await import('./fixture-dir.ts');
+  const dir = fixtureDir('account-type-runtime-');
+  const log = join(dir, 'hcloud-args.jsonl');
+  const script = join(dir, 'fake-hcloud.mjs');
+  writeFileSync(
+    script,
+    `import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+const op = args[1];
+if (op === 'GetCallerIdentity') {
+  console.log(${JSON.stringify(IDENTITY_SUB)});
+} else if (op === 'KeystoneListAuthDomains') {
+  console.log(${JSON.stringify(DOMAINS_SUB)});
+} else {
+  console.error('unexpected op: ' + op);
+  process.exit(1);
+}
+`,
+    'utf8',
+  );
+  const wrapper = join(dir, 'hcloud-wrapper.mjs');
+  writeFileSync(wrapper, hcloudWrapperSource(script), 'utf8');
+  process.env.HCLOUD_BIN = process.execPath;
+  process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([wrapper]);
+  const mod = await import('../plugins/huaweicloud-core/src/auth/account-type.ts');
+
+  const calls = (): string[][] =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as string[]);
+  const run = async (): Promise<void> => {
+    writeFileSync(log, '');
+    const result = (await mod.checkAccountType({ region: 'cn-north-4' })) as Record<string, unknown>;
+    assert.equal(result.ok, true);
+  };
+
+  try {
+    clearRuntimeCredentials();
+    await run();
+    const profileCalls = calls();
+    assert.equal(profileCalls.length, 2);
+    for (const args of profileCalls) {
+      assert.ok(!args.some((arg) => arg.startsWith('--cli-access-key=')));
+      assert.ok(!args.some((arg) => arg.startsWith('--cli-secret-key=')));
+    }
+
+    setRuntimeCredentials('AK-PERM', 'SK-PERM', undefined, 'cn-north-4');
+    await run();
+    const permCalls = calls();
+    assert.equal(permCalls.length, 2);
+    for (const args of permCalls) {
+      assert.ok(args.includes('--cli-access-key=AK-PERM'));
+      assert.ok(args.includes('--cli-secret-key=SK-PERM'));
+      assert.ok(!args.some((arg) => arg.startsWith('--cli-security-token=')));
+    }
+
+    setRuntimeCredentials('AK-STS', 'SK-STS', 'TOKEN-STS', 'cn-north-4');
+    await run();
+    const stsCalls = calls();
+    assert.equal(stsCalls.length, 2);
+    for (const args of stsCalls) {
+      assert.ok(args.includes('--cli-access-key=AK-STS'));
+      assert.ok(args.includes('--cli-secret-key=SK-STS'));
+      assert.ok(args.includes('--cli-security-token=TOKEN-STS'));
+    }
+  } finally {
+    clearRuntimeCredentials();
+    delete process.env.HCLOUD_BIN;
+    delete process.env.HCLOUD_BIN_ARGS_JSON;
   }
 });

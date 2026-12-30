@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   DEPENDENCIES,
+  DEFAULT_OFF_PACKS,
   DEPENDENCY_IDS,
   PACK_DEPENDENCIES,
   PACK_REQUIRES,
@@ -219,27 +220,43 @@ test('dependency model: requires/uses edges are legal and requires is acyclic', 
 
 test('closeEnablement closes transitively and reports pulledBy', () => {
   const closure = closeEnablement(['obs'], (id) =>
-    id === 'obs' ? ['auth', 'voucher'] : id === 'auth' ? ['discovery'] : [],
+    id === 'obs' ? ['auth', 'update'] : id === 'auth' ? ['discovery'] : [],
   );
   assert.deepEqual(
     [...closure.enabled].sort((a, b) => a.localeCompare(b)),
-    ['auth', 'discovery', 'obs', 'voucher'],
+    ['auth', 'discovery', 'obs', 'update'],
   );
   assert.deepEqual(closure.pulledBy.get('auth'), ['obs']);
-  assert.deepEqual(closure.pulledBy.get('voucher'), ['obs']);
+  assert.deepEqual(closure.pulledBy.get('update'), ['obs']);
   assert.deepEqual(closure.pulledBy.get('discovery'), ['auth']);
   assert.equal(closure.pulledBy.has('obs'), false);
-  const cyclic = closeEnablement(['auth'], (id) => (id === 'auth' ? ['voucher'] : id === 'voucher' ? ['auth'] : []));
+  const cyclic = closeEnablement(['auth'], (id) => (id === 'auth' ? ['update'] : id === 'update' ? ['auth'] : []));
   assert.deepEqual(
     [...cyclic.enabled].sort((a, b) => a.localeCompare(b)),
-    ['auth', 'voucher'],
+    ['auth', 'update'],
   );
 });
 
-test('parseDevkitPacks is tolerant and defaults blank to the full surface', () => {
+test('parseDevkitPacks accepts retired voucher pack id in legacy DEVKIT_PACKS', () => {
+  const parsed = parseDevkitPacks('voucher,obs');
+  assert.deepEqual(parsed.unknown, [], 'retired voucher id is not reported as unknown');
+  assert.deepEqual(
+    [...parsed.enabled].sort((a, b) => a.localeCompare(b)),
+    ['core', 'obs'],
+  );
+  const retiredOnly = parseDevkitPacks('voucher');
+  assert.deepEqual(retiredOnly.unknown, []);
+  assert.deepEqual([...retiredOnly.enabled], ['core']);
+});
+
+test('parseDevkitPacks is tolerant and defaults blank to the default surface', () => {
   for (const blank of [null, undefined, '', '   ']) {
     const parsed = parseDevkitPacks(blank);
-    assert.equal(parsed.enabled.size, PACK_IDS.length);
+    assert.equal(parsed.enabled.size, PACK_IDS.length - DEFAULT_OFF_PACKS.length);
+    for (const id of DEFAULT_OFF_PACKS) {
+      assert.ok(!parsed.enabled.has(id), `blank must keep ${id} off`);
+    }
+    assert.ok(parsed.enabled.has('core'), 'the default surface keeps core');
     assert.deepEqual(parsed.unknown, []);
   }
   const parsed = parseDevkitPacks(' sandbox , bogus ');

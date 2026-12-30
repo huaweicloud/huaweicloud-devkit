@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import { fixtureDir } from './fixture-dir.ts';
 
 // Deterministic-tier seam: disable the once-per-session first-assertion
 // vendor challenge (HUAWEICLOUD_VENDOR_CHALLENGE=off, the installer-override
@@ -51,17 +54,39 @@ let server: Server | undefined;
 let base: string;
 let startRemoteServer: StartRemoteServer;
 
+// A second instance started with --auth-password-file semantics: every RPC
+// needs the password, /health stays open. The first instance keeps running
+// without one — its existing tests above are the open-access regression
+// lock for the compatibility contract (auth is opt-in).
+const AUTH_PASSWORD = 'test-password-42';
+let authServer: Server | undefined;
+let authBase: string;
+let authDir: string;
+
 test.before(async () => {
   const mod = await import(pathToFileURL(join(srcDir, 'mcp-server-remote.ts')).href);
   startRemoteServer = mod.startRemoteServer;
   const started = await startRemoteServer({ port: 0 });
   server = started.server;
   base = `http://127.0.0.1:${started.port}`;
+
+  authDir = fixtureDir('hdk-remote-auth-');
+  const pwFile = join(authDir, '.auth-password');
+  writeFileSync(pwFile, `${AUTH_PASSWORD}\n`);
+  const startedAuth = await startRemoteServer({ port: 0, authPasswordFile: pwFile });
+  authServer = startedAuth.server;
+  authBase = `http://127.0.0.1:${startedAuth.port}`;
 });
 
 test.after(async () => {
   if (server) {
     await new Promise((resolve) => server!.close(resolve));
+  }
+  if (authServer) {
+    await new Promise((resolve) => authServer!.close(resolve));
+  }
+  if (authDir) {
+    rmSync(authDir, { recursive: true, force: true });
   }
 });
 
@@ -205,6 +230,84 @@ test('remote MCP server keeps GET as 405 via the shell method filter', async () 
   assert.equal(res.status, 405);
 });
 
+// ---------------------------------------------------------------------------
+// /health probe: unauthenticated on both the open and the auth-enabled face.
+// ---------------------------------------------------------------------------
+
+test('remote MCP server answers GET /health unauthenticated (liveness contract)', async () => {
+  const res = await fetch(`${base}/health`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).ok, true);
+  // Query strings are stripped so probes like /health?probe=1 keep working.
+  const queried = await fetch(`${base}/health?probe=1`);
+  assert.equal(queried.status, 200);
+  assert.equal((await queried.json()).ok, true);
+});
+
+// ---------------------------------------------------------------------------
+// Opt-in password auth (authPasswordFile): 401 without the password, 200
+// with Bearer or x-devkit-password, /health exempt, legacy GET 405 kept.
+// ---------------------------------------------------------------------------
+
+async function postAuth(
+  headers: Record<string, string>,
+  method = 'initialize',
+): Promise<{ status: number; body: { error?: string } & Record<string, unknown> }> {
+  const res = await fetch(`${authBase}/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: DUAL_ACCEPT, ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }),
+  });
+  return { status: res.status, body: (await res.json()) as { error?: string } & Record<string, unknown> };
+}
+
+test('auth-enabled remote server keeps /health open without the password', async () => {
+  const res = await fetch(`${authBase}/health`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).ok, true);
+});
+
+test('auth-enabled remote server rejects RPC without the password with 401', async () => {
+  const res = await postAuth({});
+  assert.equal(res.status, 401);
+  assert.equal(res.body.error, 'Unauthorized');
+});
+
+test('auth-enabled remote server accepts Authorization: Bearer', async () => {
+  const res = await postAuth({ Authorization: `Bearer ${AUTH_PASSWORD}` });
+  assert.equal(res.status, 200);
+});
+
+test('auth-enabled remote server accepts x-devkit-password', async () => {
+  const res = await postAuth({ 'x-devkit-password': AUTH_PASSWORD }, 'tools/list');
+  assert.equal(res.status, 200);
+});
+
+test('auth-enabled remote server rejects a wrong password', async () => {
+  const res = await postAuth({ Authorization: `Bearer ${AUTH_PASSWORD}-wrong` });
+  assert.equal(res.status, 401);
+});
+
+test('auth-enabled remote server answers unauthenticated non-health GET with 401, authenticated with 405', async () => {
+  // The auth gate runs before the shell method filter (v1 server-face
+  // parity): no password -> 401 even for GET; correct password -> the
+  // legacy 405 method-filter contract is preserved.
+  const denied = await fetch(`${authBase}/`, { method: 'GET', headers: { Accept: 'text/event-stream' } });
+  assert.equal(denied.status, 401);
+  const allowed = await fetch(`${authBase}/`, {
+    method: 'GET',
+    headers: { Accept: 'text/event-stream', Authorization: `Bearer ${AUTH_PASSWORD}` },
+  });
+  assert.equal(allowed.status, 405);
+});
+
+test('startRemoteServer fails closed on an unreadable auth password file', async () => {
+  await assert.rejects(
+    startRemoteServer({ port: 0, authPasswordFile: join(authDir, 'does-not-exist') }),
+    /ENOENT|no such file/i,
+  );
+});
+
 test('remote MCP server returns 406 when Accept lacks application/json (SDK semantics)', async () => {
   const res = await fetch(`${base}/`, {
     method: 'POST',
@@ -338,6 +441,31 @@ test('mcp-server.ts --transport remote honors --host and --port flags', async ()
     });
     const body = await res.json();
     assert.equal(body.result.serverInfo.name, 'huaweicloud-devkit');
+  } finally {
+    child.kill();
+  }
+});
+
+test('mcp-server.ts --transport remote honors --auth-password-file end to end', async () => {
+  const pwFile = join(authDir, 'spawn.auth-password');
+  writeFileSync(pwFile, `${AUTH_PASSWORD}\n`);
+  const { child, whenListening } = spawnRemote(['--host', '127.0.0.1', '--port', '0', '--auth-password-file', pwFile]);
+  try {
+    const addr = await whenListening;
+    const denied = await fetch(`http://127.0.0.1:${addr.port}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: DUAL_ACCEPT },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    assert.equal(denied.status, 401);
+    const allowed = await fetch(`http://127.0.0.1:${addr.port}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: DUAL_ACCEPT, Authorization: `Bearer ${AUTH_PASSWORD}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }),
+    });
+    assert.equal(allowed.status, 200);
+    const health = await fetch(`http://127.0.0.1:${addr.port}/health`);
+    assert.equal(health.status, 200);
   } finally {
     child.kill();
   }

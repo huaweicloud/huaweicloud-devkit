@@ -19,6 +19,7 @@ import { readJsonRecord, writeMcpSettingsFile } from '../mcp-config-io.ts';
 import {
   applySkillTreePermissionSeam,
   opencodeSeamVersionSupported,
+  payloadEditDenyGlobs,
   removeSkillTreePermissionSeam,
   skillTreePermissionGlobs,
 } from '../lib/opencode-permission-seam.ts';
@@ -33,6 +34,7 @@ import {
 } from '../lib/opencode-ask-rule.ts';
 import { asRecord } from '../lib/as-record.ts';
 import { devkitOwnedSkillNames, tryCoreSkillNames } from '../install-payload.ts';
+import { paintOut } from '../lib/color.ts';
 
 // The seam's version gate. HUAWEICLOUD_OPENCODE_PERMISSION_SEAM=on|off is
 // the deterministic override for the installer test suite (e2e strips it —
@@ -114,7 +116,8 @@ export function openCodeSeamGate(): 'on' | 'off' {
 // HUAWEICLOUD_OPENCODE_ASK_RULE is the deterministic override for the
 // installer test suite (e2e strips it — the runner's install relies on
 // the natural probe); unset runs the probe. Polarity:
-//   'off'      — neither half of the posture is written (token mode stays);
+//   'off'      — neither half of the posture is written (the env-unset
+//                ask default governs the server; no client yield rules);
 //                the legacy ask rules are still migrated away.
 //   'v1'/'v2'  — force the rule SHAPE (the deterministic test matrix; the
 //                env halves are identical across shapes).
@@ -137,6 +140,30 @@ export function openCodeAskGate(): OpenCodeAskGate {
   return forced === 'on' ? 'v2-array' : 'off';
 }
 
+// The safety gate's floor check: permission.hook("evaluate") is a V2
+// surface (G1 measured the event shape, the "shell" action naming, and the
+// deny semantics on 2.2.7; V1 named the action "bash" and had no evaluate
+// hook), so the floor is the 2.0 major. Unparsable or absent stays
+// unsupported — the caller's polarity is skip, never a guess.
+export function opencodeSafetyGateVersionSupported(version: string | null): boolean {
+  if (version === null) return false;
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  return match !== null && Number(match[1]) >= 2;
+}
+
+// The safety gate's version gate, same doctrine as the seam's:
+// HUAWEICLOUD_OPENCODE_SAFETY_GATE=on|off is the deterministic override for
+// the installer test suite (e2e strips it — the runner's install relies on
+// the natural probe); unset runs the probe against the 2.0 floor. A
+// below-floor, absent, or unparsable opencode gets no adapter file and a
+// doctor SKIP, never a FAIL — 1.x has no evaluate hook to register on, and a
+// later update heals the skip by deploying the file.
+export function openCodeSafetyGate(): 'on' | 'off' {
+  const forced = process.env.HUAWEICLOUD_OPENCODE_SAFETY_GATE;
+  if (forced === 'on' || forced === 'off') return forced;
+  return opencodeSafetyGateVersionSupported(probeOpencodeVersion()) ? 'on' : 'off';
+}
+
 // The server half of the ask posture: DEVKIT_APPROVAL_MODE=ask in the mcp
 // entry's environment (the field OpenCode reads — the applyPacksToEntry
 // 'environment' precedent). Ask mode now means the SERVER-RUN gate: the
@@ -157,7 +184,7 @@ function applyApprovalModeToEntry(entry: Record<string, unknown>): ApprovalModeO
   if (current !== undefined) {
     const shown = typeof current === 'string' ? current : JSON.stringify(current);
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m OpenCode mcp entry already sets DEVKIT_APPROVAL_MODE=${shown} — keeping the user's value, so no client allow rules are kept (devkit-written ones are removed; see README, Harness permission notes).`,
+      `  ${paintOut('33', `[WARN]`)} OpenCode mcp entry already sets DEVKIT_APPROVAL_MODE=${shown} — keeping the user's value, so no client allow rules are kept (devkit-written ones are removed; see README, Harness permission notes).`,
     );
     return 'user';
   }
@@ -183,7 +210,7 @@ export function updateOpenCodeConfig(pluginDir: string): void {
   const read = readJsonRecord(configPath);
   if (read.status === 'invalid') {
     console.log(
-      `  \x1b[33m[WARN]\x1b[0m Could not parse ${configPath} (jsonc comments?). Skipping MCP config write; ensure "mcp.huaweicloud-devkit" points to ${mcpPath}, and add the skills-tree permission rules manually (see README, Harness permission notes).`,
+      `  ${paintOut('33', `[WARN]`)} Could not parse ${configPath} (jsonc comments?). Skipping MCP config write; ensure "mcp.huaweicloud-devkit" points to ${mcpPath}, and add the skills-tree permission rules manually (see README, Harness permission notes).`,
     );
     return;
   }
@@ -198,11 +225,11 @@ export function updateOpenCodeConfig(pluginDir: string): void {
   // lib/opencode-permission-seam.ts), so the single write below carries it.
   let permChanged = false;
   if (openCodeSeamGate() === 'on') {
-    const seam = applySkillTreePermissionSeam(config, openCodeSeamGlobs(pluginDir));
+    const seam = applySkillTreePermissionSeam(config, openCodeSeamGlobs(pluginDir), payloadEditDenyGlobs(pluginDir));
     permChanged = seam.changed;
     for (const section of seam.skipped) {
       console.log(
-        `  \x1b[33m[WARN]\x1b[0m opencode permission${section === 'permission' ? '' : `.${section}`} is not object-shaped — keeping the user's value; add the skills-tree rules manually (see README, Harness permission notes).`,
+        `  ${paintOut('33', `[WARN]`)} opencode permission${section === 'permission' ? '' : `.${section}`} is not object-shaped — keeping the user's value; add the skills-tree rules manually (see README, Harness permission notes).`,
       );
     }
     if (permChanged) {
@@ -210,7 +237,7 @@ export function updateOpenCodeConfig(pluginDir: string): void {
     }
   } else {
     console.log(
-      '  \x1b[33m[INFO]\x1b[0m opencode not verifiably at or above the measured permission floor — skipping the skills-tree permission write; see README (Harness permission notes) if direct skill reads prompt for approval.',
+      `  ${paintOut('33', `[INFO]`)} opencode not verifiably at or above the measured permission floor — skipping the skills-tree permission write; see README (Harness permission notes) if direct skill reads prompt for approval.`,
     );
   }
   const askGate = openCodeAskGate();
@@ -268,7 +295,9 @@ export function updateOpenCodeConfig(pluginDir: string): void {
     // install wrote are removed value-exact, both shapes independently (a
     // config can carry both). Without this, the doctor's mixed-state WARN
     // could never heal — re-running install would reproduce it forever.
-    // After the removal the user's posture (token mode) is fully mechanical.
+    // After the removal the user's posture is fully mechanical — their own
+    // env value (token, or an explicit ask) owns the gate with no client
+    // rules layered on top.
     const removedV2 = removeAllowPermissionRules(config);
     const removedV1 = removeAllowPermissionRulesV1(config);
     clientRemoved = removedV2 || removedV1;
@@ -278,20 +307,20 @@ export function updateOpenCodeConfig(pluginDir: string): void {
     for (const action of applied.skipped) {
       console.log(
         askGate === 'v1-object'
-          ? `  \x1b[33m[WARN]\x1b[0m opencode permission already has the ${action} key — keeping it as the user's, so no allow rule is written for it (see README, Harness permission notes).`
-          : `  \x1b[33m[WARN]\x1b[0m opencode permissions already has an entry for ${action} — keeping it as the user's, so no allow rule is written for it (see README, Harness permission notes).`,
+          ? `  ${paintOut('33', `[WARN]`)} opencode permission already has the ${action} key — keeping it as the user's, so no allow rule is written for it (see README, Harness permission notes).`
+          : `  ${paintOut('33', `[WARN]`)} opencode permissions already has an entry for ${action} — keeping it as the user's, so no allow rule is written for it (see README, Harness permission notes).`,
       );
     }
     if (applied.shapeUnreadable) {
       console.log(
         askGate === 'v1-object'
-          ? `  \x1b[33m[WARN]\x1b[0m opencode permission is not object-shaped — keeping the user's global posture; add the client allow rules manually (see README, Harness permission notes).`
-          : `  \x1b[33m[WARN]\x1b[0m opencode permissions is not array-shaped — keeping the user's value; add the client allow rules manually (see README, Harness permission notes).`,
+          ? `  ${paintOut('33', `[WARN]`)} opencode permission is not object-shaped — keeping the user's global posture; add the client allow rules manually (see README, Harness permission notes).`
+          : `  ${paintOut('33', `[WARN]`)} opencode permissions is not array-shaped — keeping the user's value; add the client allow rules manually (see README, Harness permission notes).`,
       );
     }
   } else if (!askOn) {
     console.log(
-      '  \x1b[33m[INFO]\x1b[0m opencode not verifiably at or above 1.19.0 — keeping the terminal token approval gate; no client allow rules or DEVKIT_APPROVAL_MODE is written.',
+      `  ${paintOut('33', `[INFO]`)} opencode not verifiably at or above 1.19.0 — writing neither half of the ASK pair; the server still runs the env-unset ask default (the chat round-trip), and no client allow rules are written.`,
     );
   }
   if (rebuilt || entryChanged) {
@@ -340,8 +369,13 @@ export function removeOpenCodeConfig(): void {
   // hand. Globs derive from the stable XDG paths (the plugin dir may
   // already be gone) and the running package's own manifest;
   // value-exact deletion keeps user-modified rules (the ownership contract
-  // lives in lib/opencode-permission-seam.ts).
-  const permCleaned = removeSkillTreePermissionSeam(config, openCodeSeamGlobs(opencodePluginsDir()));
+  // lives in lib/opencode-permission-seam.ts). The edit-only payload
+  // class is removed under the same value-exact rule.
+  const permCleaned = removeSkillTreePermissionSeam(
+    config,
+    openCodeSeamGlobs(opencodePluginsDir()),
+    payloadEditDenyGlobs(opencodePluginsDir()),
+  );
   // The client-rule cleanup also runs unconditionally of the version gate: an
   // uninstall must remove what any past install wrote — the opencode that
   // gated the write may since have been upgraded, downgraded, or removed from

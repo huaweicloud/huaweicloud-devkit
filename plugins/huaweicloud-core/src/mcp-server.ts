@@ -16,6 +16,9 @@ const portIdx = process.argv.indexOf('--port');
 const remotePort = portIdx > -1 ? Number(process.argv[portIdx + 1]) : DEFAULT_PORT;
 const hostIdx = process.argv.indexOf('--host');
 const remoteHost = hostIdx > -1 && process.argv[hostIdx + 1] ? process.argv[hostIdx + 1] : DEFAULT_HOST;
+const authFileIdx = process.argv.indexOf('--auth-password-file');
+const authFileArg = authFileIdx > -1 ? process.argv[authFileIdx + 1] : undefined;
+const authPasswordFile = authFileArg ? resolve(authFileArg) : undefined;
 
 const projectDirIdx = process.argv.indexOf('--codearts-project-dir');
 if (projectDirIdx > -1 && process.argv[projectDirIdx + 1]) {
@@ -62,8 +65,12 @@ if (transport === 'remote') {
   // gate's elicitation form (or the T3 chat round-trip), and this stateless
   // remote face carries no session to ask in — no client capability record
   // and no in-band round-trip — so the env is forced back to the token gate,
-  // loudly, before any request handler resolves it. This is the only
-  // production entry to the remote surface.
+  // loudly, before any request handler resolves it. The token terminal gate
+  // is the remote transport's ONLY channel: ask's session state (the
+  // capability record, the shown-envelope memory) dies with the
+  // per-request server instance, while token state lives on disk and the
+  // terminal approve runs in another process against the same file. This
+  // is the only production entry to the remote surface.
   if (approvalModeFromEnv(process.env) === 'ask') {
     process.env.DEVKIT_APPROVAL_MODE = 'token';
     process.stderr.write(
@@ -71,7 +78,7 @@ if (transport === 'remote') {
     );
   }
   const { startRemoteServer } = await import('./mcp-server-remote.ts');
-  startRemoteServer({ port: remotePort, host: remoteHost }).catch((error: unknown) => {
+  startRemoteServer({ port: remotePort, host: remoteHost, authPasswordFile }).catch((error: unknown) => {
     process.stderr.write(
       `Failed to start MCP remote server: ${error instanceof Error ? error.message : String(error)}\n`,
     );

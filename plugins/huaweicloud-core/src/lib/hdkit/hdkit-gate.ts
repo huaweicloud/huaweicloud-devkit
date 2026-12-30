@@ -33,6 +33,8 @@ const ERROR_PROTOTYPE: object | undefined =
 
 export const VERSION_GATE_CODE = 'HDKIT_VERSION_TOO_OLD';
 
+export const SERVICE_SUSPENDED_CODE = 'HDKIT_SERVICE_SUSPENDED';
+
 /**
  * 装填被拒的诊断字段（round 19 建、round 20 降级为诊断）：中和后仍存活的
  * 装饰值/访问器——延迟谎言、陷阱 defineProperty、第三值访问器一并覆盖。
@@ -353,6 +355,8 @@ const NON_RETRYABLE_CLIENT_CODES: ReadonlySet<string> = new Set([
   'HDKIT_NOT_REALNAME',
   'HDKIT_NOT_AGREEMENT',
   'HDKIT_NOT_REALNAME_AND_AGREEMENT',
+  // 后端全量维护：维护窗口内重试不推进，且状态若被网关改写成 502/504 也不得退避重试。
+  SERVICE_SUSPENDED_CODE,
 ]);
 
 export function isNonRetryableBusinessError(error: unknown): boolean {
@@ -589,7 +593,7 @@ export interface GateFoldPayload {
  * 服务端字段——消息过 versionGateMessage 清洗口，remediation 缺失时就地铸出，
  * 版本字段同样清洗（纯不可见视同缺失）。无码 409 走未知版本兜底——body 不可读
  * 时消息用设计文案（传输噪声不冒充服务端话术，bodyUnreadable 标记），可读时
- * 透传服务端 copy。versionGateResult / voucherFallback / relay 折叠共用此份。
+ * 透传服务端 copy。versionGateResult / relay 折叠共用此份。
  */
 export function gateFoldPayload(error: unknown): GateFoldPayload {
   // 装填被拒的载体（round 19 建、round 20 收口裁决、round 22 身份先于读）：

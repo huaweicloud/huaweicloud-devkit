@@ -125,3 +125,23 @@ export const APPROVAL_MCP_SERVER = 'huaweicloud-devkit';
 export function approvalToolAction(tool: string): string {
   return `${APPROVAL_MCP_SERVER}_${tool}`;
 }
+
+// Tools the PreToolUse hook must not text-classify. Feedback carries free-form
+// user prose, not a command surface: the tool executes nothing, and the
+// plugin's own digest-only preview/confirmToken gate (not this roster) owns its
+// consent. The hook skips it by NAME plus payload SHAPE — a payload with a
+// content string and none of the command-bearing keys. A stuffed command or
+// args array on the same name fails the shape and keeps full classification,
+// and the Bash face of the same text is untouched (pinned by the hook tests).
+export const HOOK_SKIP_TOOLS = ['huaweicloud_submit_feedback'] as const;
+
+const COMMAND_BEARING_KEYS = ['command', 'cmd', 'script', 'args', 'arguments'] as const;
+
+export function isHookSkipCall(toolName: unknown, toolInput: unknown): boolean {
+  if (typeof toolName !== 'string') return false;
+  if (!HOOK_SKIP_TOOLS.some((tool) => toolName === tool || toolName.endsWith(`_${tool}`))) return false;
+  if (toolInput === null || typeof toolInput !== 'object' || Array.isArray(toolInput)) return false;
+  const args = toolInput as Record<string, unknown>;
+  if (typeof args.content !== 'string') return false;
+  return COMMAND_BEARING_KEYS.every((key) => args[key] === undefined);
+}

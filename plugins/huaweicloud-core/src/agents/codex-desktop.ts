@@ -26,6 +26,7 @@ import {
   type DeployMode,
 } from '../install-payload.ts';
 import { backupDeltaFromMcpServersFile, writeMcpJsonAndCodexManifest } from '../mcp-config-io.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the Codex Desktop MCP-configured candidate — the personal
 // marketplace registration under ~/.agents/plugins/marketplace.json. The
@@ -155,7 +156,7 @@ export async function deployCodexDesktop(mode: DeployMode): Promise<void> {
   ensureCodexMarketplaceEntry();
 
   if (mode === 'install') {
-    console.log('  \x1b[33m请到插件 → 个人 → HuaweiCloud DevKit → 安装\x1b[0m');
+    console.log(`  ${paintOut('33', `请到插件 → 个人 → HuaweiCloud DevKit → 安装`)}`);
 
     // Clean up old install locations from pre-marketplace era. Neither
     // ~/.agents/skills nor ~/.agents/commands is removed wholesale: OpenClaw

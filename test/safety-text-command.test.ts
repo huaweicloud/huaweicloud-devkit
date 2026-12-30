@@ -86,6 +86,34 @@ test('classifyTextCommand detects hcloud write commands in text', () => {
   assert.equal(result.risk, 'write');
 });
 
+test('classifyTextCommand denies Change* write operations (#671)', () => {
+  for (const cmd of [
+    'hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x',
+    'hcloud ECS ChangeServerChargeMode --server_id=x --charging_mode=prePaid',
+    'hcloud VPC ChangeVpc --vpc_id=x',
+  ]) {
+    const result = classifyTextCommand(cmd);
+    assert.equal(result.decision, 'deny', cmd);
+    assert.equal(result.risk, 'write', cmd);
+  }
+  // Approved writes stay allow/write (the gate still labels the operation).
+  const approved = classifyTextCommand('hcloud ECS ChangeServerChargeMode --server_id=x', { allowWrites: true });
+  assert.equal(approved.decision, 'allow');
+  assert.equal(approved.risk, 'write');
+  // Read-only operations containing the Change substring remain reads.
+  for (const cmd of [
+    'hcloud ECS ListServers',
+    'hcloud ECS ShowServer --server_id=x',
+    'hcloud VPC DescribeVpcs',
+    'hcloud ECS NovaListServers',
+    'hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT',
+  ]) {
+    const result = classifyTextCommand(cmd);
+    assert.equal(result.decision, 'allow', cmd);
+    assert.equal(result.risk, 'read_only', cmd);
+  }
+});
+
 test('classifyTextCommand blocks secret value patterns in shell commands', () => {
   assert.equal(classifyTextCommand('hcloud CSMS ShowSecretVersion --secret_name x').decision, 'deny');
   assert.equal(classifyTextCommand('GetSecretValue xxx').decision, 'deny');

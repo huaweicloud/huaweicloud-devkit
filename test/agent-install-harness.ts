@@ -94,7 +94,7 @@ export function fakeCodexEnv(
   writeFileSync(
     scriptPath,
     `
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 export const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(args) + '\\n');
 if (args[0] === '--version') {
@@ -103,7 +103,16 @@ if (args[0] === '--version') {
 }
 if (args[0] === 'plugin' && args[1] === 'list') {
   if (args.includes('--json')) {
-    console.log(process.env.FAKE_CODEX_LIST_JSON || '{"installed":[]}');
+    if (process.env.FAKE_CODEX_LIST_JSON) {
+      console.log(process.env.FAKE_CODEX_LIST_JSON);
+    } else {
+      const statePath = process.env.FAKE_CODEX_LOG + '.installed';
+      console.log(
+        existsSync(statePath)
+          ? JSON.stringify({ installed: [JSON.parse(readFileSync(statePath, 'utf8'))] })
+          : '{"installed":[]}',
+      );
+    }
   } else {
     console.log(process.env.FAKE_CODEX_LIST_OUTPUT || '');
   }
@@ -139,6 +148,15 @@ if (
 ) {
   console.error('fake marketplace remove failed');
   process.exit(1);
+}
+if (args[0] === 'plugin' && (args[1] === 'add' || args[1] === 'remove')) {
+  const statePath = process.env.FAKE_CODEX_LOG + '.installed';
+  if (args[1] === 'add') {
+    const pluginId = args[2] || '';
+    writeFileSync(statePath, JSON.stringify({ name: pluginId.split('@')[0], pluginId }), 'utf8');
+  } else if (existsSync(statePath)) {
+    unlinkSync(statePath);
+  }
 }
 process.exit(0);
 `,
@@ -373,4 +391,19 @@ export function seedProvisionedBinaries(home: string) {
   const fakeGateway = join(binDir, 'huaweicloud-open-mcp');
   writeFileSync(fakeGateway, '#!/bin/sh\n', 'utf8');
   chmodSync(fakeGateway, 0o755);
+  // The default-on proxy packs' binaries too: the harness contract is
+  // "host binaries are provisioned, exercise the install flow", not "also
+  // exercise the dep confirm prompts". Without these seeds the PTY installs
+  // hit provisionDependencies' tty confirm for the unresolved gaussdb/supabase
+  // ids and block on a stdin the scripted PTY never feeds (the 2026-12-10
+  // 20-minute ubuntu CI timeouts).
+  for (const fakeBin of [
+    'mcp_huaweicloud_gaussdb',
+    'mcp-huaweicloud-rds-supabase-mgr',
+    'mcp-huaweicloud-rds-supabase',
+  ]) {
+    const fake = join(binDir, fakeBin);
+    writeFileSync(fake, '#!/bin/sh\n', 'utf8');
+    chmodSync(fake, 0o755);
+  }
 }

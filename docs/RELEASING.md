@@ -4,6 +4,20 @@ This document defines how `huaweicloud-devkit` versions are numbered, how
 changes map to version bumps, and how releases flow to npm. It is the single
 source of truth for release decisions.
 
+## 0. Current Branch Layout (2026-12)
+
+| Branch | Role                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`  | Active v2 development line (`2.0.x`); preview and stable bumps are manual release commits here                                      |
+| `main` | Mirror of the latest released v2 stable; default branch and GitCode mirror source (updated after each stable publish via a sync PR) |
+| `v2`   | Frozen at `2.0.3`                                                                                                                   |
+| `v1`   | Retired v1 development line (last v1 stable `1.1.19` stays in the pre-switch `main` history)                                        |
+
+- Release flow (preview and stable): manually bump the 9 version files on `dev` (`package.json`, `package-lock.json` ×2, root `plugin.json`, the five agent `plugin.json` manifests, `openclaw.plugin.json`) → PR to `dev` → merge → the tag-only `release.yml` creates `v<version>` on the merge commit if missing → dispatch `npm-publish.yml --ref v<version>` (`-next.N` → `next`, stable → `latest`).
+- After a stable publish, open a sync PR `main` ← `dev` (needs 1 approving review); merging it updates `main` and triggers the GitCode mirror sync (`sync-to-gitcode.yml`).
+- `.release-please-manifest.json`, `.version-override` and the README beta badge are intentionally kept at the v2.0.0 base on the v2 tree — do not change them in bump commits.
+- Sections 4-7 below describe the historical v1 flow; the branch layout and flow above supersede them.
+
 ## 1. Semantic Versioning (SemVer)
 
 All versions follow [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.

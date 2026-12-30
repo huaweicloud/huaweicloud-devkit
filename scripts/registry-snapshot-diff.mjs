@@ -33,7 +33,6 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_secret_set',
   'huaweicloud_secret_list',
   'huaweicloud_secret_delete',
-  'huaweicloud_competition_voucher_claim',
   'huaweicloud_sandbox_expose_tunnel',
   'huaweicloud_obs_set_cors',
   'huaweicloud_check_account_type',
@@ -42,6 +41,17 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_sandbox_exec_poll',
   'huaweicloud_sandbox_expose_poll',
   'huaweicloud_sandbox_shutdown',
+  'huaweicloud_gaussdb_list_tools',
+  'huaweicloud_gaussdb_call',
+  'huaweicloud_gaussdb_restart',
+  'huaweicloud_skill_loaded',
+  'huaweicloud_supabase_mgr_list_tools',
+  'huaweicloud_supabase_mgr_call',
+  'huaweicloud_supabase_mgr_restart',
+  'huaweicloud_supabase_data_list_tools',
+  'huaweicloud_supabase_data_call',
+  'huaweicloud_supabase_data_restart',
+  'huaweicloud_submit_feedback',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the

@@ -10,14 +10,13 @@ import { cliCases } from './cli.ts';
 import { updateCases } from './update.ts';
 import { obsCases, discoveryCases } from './local-packs.ts';
 import { openMcpCases } from './open-mcp.ts';
-import { authCases, voucherCases, sandboxCases, wsSandboxCases } from './http-packs.ts';
+import { authCases, sandboxCases, wsSandboxCases } from './http-packs.ts';
 import type { E2eCase } from '../types.ts';
 
 export const ALL_CASES: E2eCase[] = [
   ...cliCases,
   ...coreCases,
   ...authCases,
-  ...voucherCases,
   ...sandboxCases,
   ...wsSandboxCases,
   ...openMcpCases,
