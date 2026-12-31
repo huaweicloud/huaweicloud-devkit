@@ -29,6 +29,9 @@ export interface RiskRuleMatch {
   all?: RiskRuleCondition[];
   any?: RiskRuleCondition[];
   none?: RiskRuleCondition[];
+  // Optional match scope: `block` evaluates the conditions against the whole
+  // text and each brace-balanced block inside it (#1158 D4-21).
+  scope?: 'block';
 }
 
 export interface RiskRule {
@@ -111,6 +114,7 @@ function toMatch(value: unknown): RiskRuleMatch {
     all: toConditionList(raw.all),
     any: toConditionList(raw.any),
     none: toConditionList(raw.none),
+    scope: raw.scope === 'block' ? 'block' : undefined,
   };
 }
 
@@ -930,8 +934,56 @@ function conditionMatches(condition: RiskRuleCondition, context: EvaluationConte
   return false;
 }
 
-function ruleMatches(rule: RiskRule, context: EvaluationContext): boolean {
-  const match = rule.match || {};
+// Block-scoped rules (#1158 D4-21): a whole-text `none` guard cannot tell an
+// explicit Deny in the SAME statement from one in a sibling statement, so a
+// policy that grants Allow * AND carries a separate Deny * had its P0 deny
+// demoted to the wildcard warn. A rule that opts in is evaluated against the
+// text AND each brace-balanced block inside it (JSON statement objects and
+// HCL `statement { … }` bodies); it matches when any scope satisfies the
+// positive conditions and carries no `none` hit. Rules without the opt-in
+// keep whole-text semantics (their `none` guards are intentionally global).
+const BLOCK_SCOPE_MAX_BLOCKS = 64;
+
+function collectBlocks(text: string, scopes: string[]): void {
+  const stack: number[] = [];
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!;
+    if (quote !== null) {
+      if (escaped) escaped = false;
+      else if (char === '\\' && quote === '"') escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '{') {
+      stack.push(index);
+      continue;
+    }
+    if (char !== '}' || stack.length === 0) continue;
+    const start = stack.pop()!;
+    if (scopes.length > BLOCK_SCOPE_MAX_BLOCKS) return;
+    scopes.push(text.slice(start, index + 1));
+  }
+}
+
+function balancedBlockScopes(text: string): string[] {
+  const scopes = [text];
+  if (!text.includes('{')) return scopes;
+  // Shell-transcribed policies arrive with `\"` escapes; the block grammar
+  // reads quotes, so scan the quote-unescaped shadow too (the same spelling
+  // normalization the condition matcher already applies).
+  const normalized = normalizeRuleText(text);
+  collectBlocks(text, scopes);
+  if (normalized !== text) collectBlocks(normalized, scopes);
+  return scopes;
+}
+
+function matchConditions(match: RiskRuleMatch, context: EvaluationContext): boolean {
   const all = match.all;
   const any = match.any;
   const none = match.none;
@@ -945,6 +997,14 @@ function ruleMatches(rule: RiskRule, context: EvaluationContext): boolean {
     return false;
   }
   return Array.isArray(all) || Array.isArray(any);
+}
+
+function ruleMatches(rule: RiskRule, context: EvaluationContext): boolean {
+  const match = rule.match || {};
+  if (match.scope !== 'block') return matchConditions(match, context);
+  return balancedBlockScopes(context.text).some((scope) =>
+    matchConditions(match, { ...context, text: scope, candidates: new Map<string, string[]>() }),
+  );
 }
 
 function excerpt(text: unknown): string {
