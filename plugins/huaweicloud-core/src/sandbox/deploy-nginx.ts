@@ -8,9 +8,14 @@
 
 import { execOneShot } from './hwlink-connection.ts';
 import {
+  buildNginxConfRemoveScript,
+  buildNginxConfScanScript,
+  buildNginxManagedMarker,
   evaluateDeployNginxVerify,
   parseDeployNginxVerifyOutput,
+  parseNginxConfScanOutput,
   resolveNginxConfigPath,
+  selectStaleNginxConfigs,
 } from './deploy-nginx-verify.ts';
 
 interface DeployNginxOptions {
@@ -65,6 +70,33 @@ export async function resolveProxyNodePort(
   return candidate;
 }
 
+// #951: reclaim stale devkit-managed nginx configs BEFORE port probing, so a
+// port held only by an old deploy_nginx config is reusable in this same call.
+// The scan only reads metadata/headers; selection is the local pure verdict
+// (selectStaleNginxConfigs) and removal is by explicit quoted path. A failed
+// scan/cleanup is non-fatal (the deploy itself still fails loudly on ports).
+async function cleanupStaleNginxConfigs(
+  workspaceId: string,
+  configPath: string,
+  project: string,
+  username: string,
+): Promise<string[]> {
+  try {
+    const scan = await execOneShot(workspaceId, buildNginxConfScanScript(), username, 10000);
+    const stale = selectStaleNginxConfigs(parseNginxConfScanOutput(scan.stdout), {
+      targetPath: configPath,
+      project,
+      now: Date.now(),
+    });
+    if (stale.length === 0) return [];
+    const removeScript = buildNginxConfRemoveScript(stale.map((candidate) => candidate.path));
+    await execOneShot(workspaceId, removeScript, username, 10000);
+    return stale.map((candidate) => candidate.path);
+  } catch {
+    return [];
+  }
+}
+
 export async function deployNginx(
   workspaceId: string,
   { nginxType, port, project, outputDir, nodePort, publicPort, configName }: DeployNginxOptions,
@@ -94,6 +126,13 @@ export async function deployNginx(
         'Alternatively, skip nginx and use Python HTTP server (see nginx-templates.md).',
     );
   }
+
+  // A1 (#935): configName is normalized to a bare filename so a path-shaped
+  // value can never produce `/etc/nginx/conf.d//root/xxx.conf` again.
+  const configPath = resolveNginxConfigPath(configName, project);
+
+  // #951: clean same-project/expired devkit configs before probing ports.
+  await cleanupStaleNginxConfigs(workspaceId, configPath, project, username);
 
   const listenPort = publicPort || port;
   const basePort = nginxType === 'proxy' ? listenPort : port;
@@ -196,14 +235,13 @@ fi`;
 }`,
   };
 
-  const config = templates[nginxType];
-  if (!config) {
+  const template = templates[nginxType];
+  if (!template) {
     throw new Error(`sandbox deploy nginx: unknown nginxType "${nginxType}". Must be one of: spa, proxy, static`);
   }
-
-  // A1 (#935): configName is normalized to a bare filename so a path-shaped
-  // value can never produce `/etc/nginx/conf.d//root/xxx.conf` again.
-  const configPath = resolveNginxConfigPath(configName, project);
+  // #951: ownership marker so later deploys can safely reclaim this config.
+  const configBaseName = (configPath.split('/').pop() || '').replace(/\.conf$/, '') || 'default';
+  const config = `${buildNginxManagedMarker(project, configBaseName)}\n${template}`;
 
   const cmd = [
     resolveScript,
