@@ -445,6 +445,27 @@ test('python hook blocks SECRET_ACCESS_KEY spellings and ShowSecret (parity with
   expectHookDecision('hcloud KMS ShowKey', 'allow');
 });
 
+test('python hook blocks Windows percent credential expansions and allows plain percent variables (#866)', () => {
+  for (const command of [
+    'echo %HW_ACCESS_KEY%',
+    'echo %SECRET_KEY%',
+    'echo %HW_SECRET_KEY%',
+    'echo %access_key%',
+    'cmd /c "echo %HW_SECRET_KEY%"',
+  ]) {
+    expectHookDecision(command, 'deny');
+  }
+  for (const command of [
+    'echo %ERRORLEVEL%',
+    'echo %PATH%',
+    'echo %USERPROFILE%',
+    'echo %HW_REGION%',
+    'cmd /c "if %ERRORLEVEL%==0 echo ok"',
+  ]) {
+    expectHookDecision(command, 'allow');
+  }
+});
+
 test('python hook: positional write gate, newline payloads, and OBS writes', () => {
   const denyCases = [
     'hcloud ECS ListServers\nhcloud ECS CreateServers --server.name=x',

@@ -638,6 +638,16 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ["echo '$HW_SECRET_KEY is a literal'", 'allow'],
   ["echo '$HUAWEICLOUD_SECRET_ACCESS_KEY' is a literal", 'allow'],
   ['echo $HUAWEICLOUD_REGION', 'allow'],
+  // Windows cmd percent credential expansions: documented and generic names
+  // deny on both layers; plain percent variables stay allowed.
+  ['echo %HW_ACCESS_KEY%', 'deny'],
+  ['echo %SECRET_KEY%', 'deny'],
+  ['cmd /c "echo %HW_SECRET_KEY%"', 'deny'],
+  ['echo %access_key%', 'deny'],
+  ['echo %ERRORLEVEL%', 'allow'],
+  ['echo %PATH%', 'allow'],
+  ['echo %USERPROFILE%', 'allow'],
+  ['echo %HW_REGION%', 'allow'],
   // Prose and heredocs are not commands; same-line commands after a
   // heredoc operator ARE; nested scripts and xargs feeds classify; leading
   // redirects and path-qualified wrappers sit in command position.
