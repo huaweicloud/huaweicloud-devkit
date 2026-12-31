@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { fixtureDir } from './fixture-dir.ts';
+import { deployNginx, type DeployNginxExec } from '../plugins/huaweicloud-core/src/sandbox/deploy-nginx.ts';
 import {
   buildNginxConfRemoveScript,
   buildNginxConfScanScript,
@@ -185,70 +186,174 @@ test('buildNginxConfRemoveScript refuses unsafe paths and never emits a wildcard
   assert.doesNotMatch(script, /rm\s+[^\n]*\*/, 'removal must never use a shell wildcard');
 });
 
-test('scan → parse → select → remove works end-to-end on a real conf dir fixture (#951)', () => {
-  const confDir = fixtureDir('nginx-conf');
-  const target = join(confDir, 'myapp.conf');
-  const oldSameProject = join(confDir, 'myapp-old.conf');
-  const expiredOther = join(confDir, 'other-expired.conf');
-  const freshOther = join(confDir, 'other-fresh.conf');
-  const userOwned = join(confDir, 'user-owned.conf');
-  const malformed = join(confDir, 'malformed.conf');
-  const dirEntry = join(confDir, 'dir.conf');
-  const outsideDir = fixtureDir('nginx-outside');
-  const outsideTarget = join(outsideDir, 'outside.conf');
-  const symlinkEntry = join(confDir, 'link.conf');
+test(
+  'scan → parse → select → remove works end-to-end on a real conf dir fixture (#951)',
+  { skip: process.platform === 'win32' },
+  () => {
+    const confDir = fixtureDir('nginx-conf');
+    const target = join(confDir, 'myapp.conf');
+    const oldSameProject = join(confDir, 'myapp-old.conf');
+    const expiredOther = join(confDir, 'other-expired.conf');
+    const freshOther = join(confDir, 'other-fresh.conf');
+    const userOwned = join(confDir, 'user-owned.conf');
+    const malformed = join(confDir, 'malformed.conf');
+    const dirEntry = join(confDir, 'dir.conf');
+    const outsideDir = fixtureDir('nginx-outside');
+    const outsideTarget = join(outsideDir, 'outside.conf');
+    const symlinkEntry = join(confDir, 'link.conf');
 
-  writeFileSync(target, `${marker('myapp', 'myapp', new Date(NOW.getTime() - 30 * HOUR))}\nserver { listen 8080; }\n`);
-  writeFileSync(oldSameProject, `${marker('myapp', 'myapp-old', new Date(NOW.getTime() - 2 * HOUR))}\nserver {}\n`);
-  writeFileSync(expiredOther, `${marker('other', 'other-expired', new Date(NOW.getTime() - 30 * HOUR))}\nserver {}\n`);
-  writeFileSync(freshOther, `${marker('other', 'other-fresh', new Date(NOW.getTime() - HOUR))}\nserver {}\n`);
-  writeFileSync(userOwned, 'server { listen 9090; }\n');
-  writeFileSync(malformed, `${NGINX_MANAGED_MARKER_PREFIX} broken marker\n`);
-  mkdirSync(dirEntry);
-  writeFileSync(outsideTarget, `${marker('myapp', 'outside', new Date(NOW.getTime() - 30 * HOUR))}\n`);
-  symlinkSync(outsideTarget, symlinkEntry);
+    writeFileSync(
+      target,
+      `${marker('myapp', 'myapp', new Date(NOW.getTime() - 30 * HOUR))}\nserver { listen 8080; }\n`,
+    );
+    writeFileSync(oldSameProject, `${marker('myapp', 'myapp-old', new Date(NOW.getTime() - 2 * HOUR))}\nserver {}\n`);
+    writeFileSync(
+      expiredOther,
+      `${marker('other', 'other-expired', new Date(NOW.getTime() - 30 * HOUR))}\nserver {}\n`,
+    );
+    writeFileSync(freshOther, `${marker('other', 'other-fresh', new Date(NOW.getTime() - HOUR))}\nserver {}\n`);
+    writeFileSync(userOwned, 'server { listen 9090; }\n');
+    writeFileSync(malformed, `${NGINX_MANAGED_MARKER_PREFIX} broken marker\n`);
+    mkdirSync(dirEntry);
+    writeFileSync(outsideTarget, `${marker('myapp', 'outside', new Date(NOW.getTime() - 30 * HOUR))}\n`);
+    symlinkSync(outsideTarget, symlinkEntry);
 
-  const scan = spawnSync('bash', ['-c', buildNginxConfScanScript({ confDir, sudo: false })], { encoding: 'utf8' });
-  assert.equal(scan.status, 0, scan.stderr);
-  const parsed = parseNginxConfScanOutput(scan.stdout);
-  const byName = new Map(parsed.map((c) => [c.path.slice(confDir.length + 1), c]));
-  assert.equal(byName.get('myapp.conf')?.kind, 'file');
-  assert.equal(byName.get('link.conf')?.kind, 'symlink');
-  assert.equal(byName.get('dir.conf')?.kind, 'directory');
-  assert.match(byName.get('myapp-old.conf')?.header ?? '', /^# managed-by: huaweicloud-devkit deploy_nginx /);
+    const scan = spawnSync('bash', ['-c', buildNginxConfScanScript({ confDir, sudo: false })], { encoding: 'utf8' });
+    assert.equal(scan.status, 0, scan.stderr);
+    const parsed = parseNginxConfScanOutput(scan.stdout);
+    const byName = new Map(parsed.map((c) => [c.path.slice(confDir.length + 1), c]));
+    assert.equal(byName.get('myapp.conf')?.kind, 'file');
+    assert.equal(byName.get('link.conf')?.kind, 'symlink');
+    assert.equal(byName.get('dir.conf')?.kind, 'directory');
+    assert.match(byName.get('myapp-old.conf')?.header ?? '', /^# managed-by: huaweicloud-devkit deploy_nginx /);
 
-  // Selection is driven by the caller clock: exactly the same-project and
-  // expired regular files are chosen; the target itself is excluded.
-  const selected = selectStaleNginxConfigs(parsed, { targetPath: target, project: 'myapp', now: NOW, confDir });
-  assert.deepEqual(
-    selected.map((c) => c.path).sort((a, b) => a.localeCompare(b)),
-    [expiredOther, oldSameProject].sort((a, b) => a.localeCompare(b)),
+    // Selection is driven by the caller clock: exactly the same-project and
+    // expired regular files are chosen; the target itself is excluded.
+    const selected = selectStaleNginxConfigs(parsed, { targetPath: target, project: 'myapp', now: NOW, confDir });
+    assert.deepEqual(
+      selected.map((c) => c.path).sort((a, b) => a.localeCompare(b)),
+      [expiredOther, oldSameProject].sort((a, b) => a.localeCompare(b)),
+    );
+
+    const remove = spawnSync(
+      'bash',
+      [
+        '-c',
+        buildNginxConfRemoveScript(
+          selected.map((c) => c.path),
+          { confDir, sudo: false },
+        ),
+      ],
+      {
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(remove.status, 0, remove.stderr);
+    assert.equal(existsSync(oldSameProject), false);
+    assert.equal(existsSync(expiredOther), false);
+    // Everything else survives.
+    assert.equal(existsSync(target), true);
+    assert.equal(existsSync(freshOther), true);
+    assert.equal(existsSync(userOwned), true);
+    assert.equal(existsSync(malformed), true);
+    assert.equal(existsSync(dirEntry), true);
+    assert.equal(existsSync(outsideTarget), true);
+    assert.equal(lstatSync(symlinkEntry).isSymbolicLink(), true);
+    assert.equal(readlinkSync(symlinkEntry), outsideTarget);
+    assert.match(readFileSync(target, 'utf8'), /^# managed-by: huaweicloud-devkit deploy_nginx /);
+  },
+);
+
+function scanRecord(kind: string, path: string, header?: string): string[] {
+  const lines = [`DB_NGINX_CONF_KIND=${kind}`, `DB_NGINX_CONF_PATH_B64=${Buffer.from(path).toString('base64')}`];
+  if (header !== undefined) {
+    lines.push(`DB_NGINX_CONF_HEADER_B64=${Buffer.from(header).toString('base64')}`);
+  }
+  return lines;
+}
+
+test('deployNginx cleans stale configs and reloads nginx before port probing so the port is reusable in the same call (#951)', async () => {
+  const targetPath = `${NGINX_CONF_DIR}/myapp.conf`;
+  const oldPath = `${NGINX_CONF_DIR}/myapp-old.conf`;
+  const scanStdout = [
+    ...scanRecord('file', targetPath, marker('myapp', 'myapp', new Date(Date.now() - 2 * HOUR))),
+    ...scanRecord('file', oldPath, marker('myapp', 'myapp-old', new Date(Date.now() - 2 * HOUR))),
+  ].join('\n');
+  let portOccupied = true;
+  const calls: Array<{ kind: string; command: string }> = [];
+  const fakeExec: DeployNginxExec = async (_workspaceId, command) => {
+    if (command.includes('command -v nginx')) {
+      calls.push({ kind: 'nginx-check', command });
+      return { stdout: 'INSTALLED', exitCode: 0 };
+    }
+    if (command.startsWith('CONF_DIR=')) {
+      calls.push({ kind: 'scan', command });
+      return { stdout: scanStdout, exitCode: 0 };
+    }
+    if (command.includes('rm --')) {
+      calls.push({ kind: 'remove', command });
+      portOccupied = false;
+      return { stdout: '', exitCode: 0 };
+    }
+    if (command.includes('ss -tlnp')) {
+      calls.push({ kind: 'port-probe', command });
+      const inUse = portOccupied && command.includes(':8080 ');
+      return { stdout: inUse ? 'IN_USE' : 'FREE', exitCode: 0 };
+    }
+    if (command.includes('NGINX_EOF')) {
+      calls.push({ kind: 'deploy', command });
+      return { stdout: 'DB_NGINX_CONFIG_OK=1\nDB_NGINX_T=PASS\n', exitCode: 0 };
+    }
+    calls.push({ kind: 'tunnel-check', command });
+    return { stdout: 'INACTIVE', exitCode: 0 };
+  };
+
+  const result = await deployNginx(
+    'ws-1',
+    { nginxType: 'spa', port: 8080, project: 'myapp', outputDir: 'dist' },
+    'root',
+    60000,
+    fakeExec,
   );
 
-  const remove = spawnSync(
-    'bash',
-    [
-      '-c',
-      buildNginxConfRemoveScript(
-        selected.map((c) => c.path),
-        { confDir, sudo: false },
+  const kinds = calls.map((c) => c.kind);
+  const scanIndex = kinds.indexOf('scan');
+  const removeIndex = kinds.indexOf('remove');
+  const probeIndex = kinds.indexOf('port-probe');
+  assert.ok(scanIndex >= 0 && removeIndex > scanIndex, 'cleanup scan must run and be followed by removal');
+  assert.ok(probeIndex > removeIndex, 'cleanup + reload must finish before the first port probe');
+  assert.equal(result.ok, true);
+  assert.equal(result.port, 8080, 'the port held by the stale config must be reclaimed in this same call');
+
+  const removeCommand = calls[removeIndex]!.command;
+  assert.match(removeCommand, /rm -- '\/etc\/nginx\/conf\.d\/myapp-old\.conf'/);
+  assert.doesNotMatch(removeCommand, /myapp\.conf/);
+  assert.doesNotMatch(removeCommand, /rm\s+[^\n]*\*/);
+  assert.match(removeCommand, /nginx -s reload/);
+
+  const deployCommand = calls[kinds.indexOf('deploy')]!.command;
+  assert.match(
+    deployCommand,
+    /^# managed-by: huaweicloud-devkit deploy_nginx project=myapp config=myapp written-at=\d{4}-\d{2}-\d{2}T[\d:.]+Z$/m,
+  );
+});
+
+test('deployNginx rejects an unknown nginxType before scanning, removing, or probing ports (#951)', async () => {
+  const calls: string[] = [];
+  const fakeExec: DeployNginxExec = async (_workspaceId, command) => {
+    calls.push(command);
+    return { stdout: 'INSTALLED', exitCode: 0 };
+  };
+  await assert.rejects(
+    () =>
+      deployNginx(
+        'ws-1',
+        { nginxType: 'bogus', port: 8080, project: 'myapp', outputDir: 'dist' },
+        'root',
+        60000,
+        fakeExec,
       ),
-    ],
-    {
-      encoding: 'utf8',
-    },
+    /unknown nginxType "bogus"/,
   );
-  assert.equal(remove.status, 0, remove.stderr);
-  assert.equal(existsSync(oldSameProject), false);
-  assert.equal(existsSync(expiredOther), false);
-  // Everything else survives.
-  assert.equal(existsSync(target), true);
-  assert.equal(existsSync(freshOther), true);
-  assert.equal(existsSync(userOwned), true);
-  assert.equal(existsSync(malformed), true);
-  assert.equal(existsSync(dirEntry), true);
-  assert.equal(existsSync(outsideTarget), true);
-  assert.equal(lstatSync(symlinkEntry).isSymbolicLink(), true);
-  assert.equal(readlinkSync(symlinkEntry), outsideTarget);
-  assert.match(readFileSync(target, 'utf8'), /^# managed-by: huaweicloud-devkit deploy_nginx /);
+  assert.deepEqual(calls, []);
 });
