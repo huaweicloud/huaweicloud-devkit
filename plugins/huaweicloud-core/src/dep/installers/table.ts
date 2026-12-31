@@ -1,6 +1,7 @@
 ﻿import { HCLOUD_ESCAPE_HATCH, installKooCli, printKooCliManualInstructions, uninstallHcloud } from './hcloud.ts';
 import { GATEWAY_ESCAPE_HATCH, installGatewayTool, uninstallGateway } from './gateway.ts';
 import { GAUSSDB_ESCAPE_HATCH, installGaussdbTool, uninstallGaussdb } from './gaussdb.ts';
+import { GAUSSDB_DATA_ESCAPE_HATCH, installGaussdbDataTool, uninstallGaussdbData } from './gaussdb-data.ts';
 import { SUPABASE_MGR_ESCAPE_HATCH, installSupabaseMgrTool, uninstallSupabaseMgr } from './supabase-mgr.ts';
 import { SUPABASE_DATA_ESCAPE_HATCH, installSupabaseDataTool, uninstallSupabaseData } from './supabase-data.ts';
 import { probeHcloud } from '../../hcloud-probe.ts';
@@ -33,7 +34,7 @@ import { DEPENDENCIES, type DependencyId } from '../../lib/dependency-model.ts';
 
 export type Log = (_line: string) => void;
 
-// The shared confirm-prompt suffix for the four uv/pipx/pip-family
+// The shared confirm-prompt suffix for the uv/pipx/pip-family
 // managed-child installers. One copy (not per-entry literals): the
 // expectation-setting is the installer family's contract 鈥?the prompt tells
 // the user how long the install takes and that skipping is safe, because
@@ -130,6 +131,13 @@ export const DEP_INSTALLERS: { [K in DependencyId]: InstallerFor<K> } = {
     confirmPromptSuffix: MANAGED_CHILD_CONFIRM_SUFFIX,
     escapeHatch: GAUSSDB_ESCAPE_HATCH,
     uninstall: uninstallGaussdb,
+  },
+  'gaussdb-data-mcp': {
+    kind: 'managed-child',
+    install: installGaussdbDataTool,
+    confirmPromptSuffix: MANAGED_CHILD_CONFIRM_SUFFIX,
+    escapeHatch: GAUSSDB_DATA_ESCAPE_HATCH,
+    uninstall: uninstallGaussdbData,
   },
   'supabase-mgr-mcp': {
     kind: 'managed-child',

@@ -4,6 +4,7 @@
 // SAME packUnionReport() derivation (packs-cli/report.ts) provisioning,
 // `dep status`, and `dep uninstall` use.
 
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { sep } from 'node:path';
 
@@ -95,6 +96,7 @@ export function renderPacksDoctorSection(ctx: DoctorReporter, packReport: PackUn
       }
     }
     renderSupabaseConfigLines(ctx, enabledPacksUnion);
+    renderGaussdbDataConfigLine(ctx, enabledPacksUnion);
     for (const [user, used] of Object.entries(PACK_USES)) {
       if (!enabledPacksUnion.has(user as PackId)) continue;
       for (const dep of used) {
@@ -157,5 +159,30 @@ function renderSupabaseConfigLines(ctx: DoctorReporter, enabled: ReadonlySet<Pac
         `supabase-data bindings: ${state}. Paths are injected by the sidecar — do not probe them with printenv.`,
       );
     }
+  }
+}
+
+// The gaussdb-data face's operator-credentials hint, following the Supabase
+// precedent: the pack injects nothing (the child inherits the server env),
+// so the only configuration surface is the operator's own environment.
+// Doctor reads the doctor process's env — the same semantics the MCP server
+// process sees when the operator exports the vars shell-wide; an
+// MCP-config-only environment block is invisible here and renders as the
+// not-set INFO, which is why a missing file is INFO (first-use machine, not
+// broken) and only a set-but-missing file warns.
+function renderGaussdbDataConfigLine(ctx: DoctorReporter, enabled: ReadonlySet<PackId>): void {
+  if (!enabled.has('gaussdb-data')) return;
+  const file = process.env.GAUSSDB_DATA_MCP_CREDENTIALS_FILE;
+  if (!file) {
+    ctx.info(
+      'gaussdb-data credentials: GAUSSDB_DATA_MCP_CREDENTIALS_FILE is not set in this shell — set it (plus GAUSSDB_DATA_MCP_DRIVER=das) in the operator env or the MCP config environment block before first use.',
+    );
+    return;
+  }
+  const state = `${friendlyConfigPath(file)} (env override)`;
+  if (existsSync(file)) {
+    ctx.info(`gaussdb-data credentials: ${state}`);
+  } else {
+    ctx.warn(`gaussdb-data credentials: ${state} does not exist`);
   }
 }

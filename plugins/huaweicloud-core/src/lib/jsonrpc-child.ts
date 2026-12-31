@@ -552,8 +552,8 @@ export function extractProxiedToolArgs(
 
 // ── Source-mode resolution + the proxy handler factories ─────────────────
 //
-// Two things the generic proxy packs (gaussdb, supabase-mgr, supabase-data)
-// share beyond the singleton family:
+// Two things the generic proxy packs (gaussdb, gaussdb-data, supabase-mgr,
+// supabase-data) share beyond the singleton family:
 //
 // 1. SOURCE-MODE command resolution: a pack whose child runs from a local
 //    checkout (the operator decision for supabase: the PyPI package lags the
