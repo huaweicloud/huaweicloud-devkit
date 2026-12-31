@@ -1048,7 +1048,9 @@ export function classifyTextCommand(command: unknown, options: ClassifyOptions =
   // HW_SECURITY_TOKEN), cloud environments also expose the AWS-style
   // HUAWEICLOUD_SECRET_ACCESS_KEY spelling (#770), and `echo $HW_SECRET_KEY` /
   // `printenv HW_ACCESS_KEY`
-  // previously fell through to allow (#650 D4-2).
+  // previously fell through to allow (#650 D4-2). Windows cmd percent
+  // expansions (`echo %HW_ACCESS_KEY%`, `%SECRET_KEY%`, `%access_key%`) are the
+  // same dump class (#866).
   //
   // The negative lookbehind exempts literal-NAME references — backslash-escaped
   // (`\$HW_*`) or single-quoted (`'$HW_*'`, which the shell never expands) —
@@ -1062,15 +1064,20 @@ export function classifyTextCommand(command: unknown, options: ClassifyOptions =
   // Single-quoted spans are removed before the expansion test: the shell
   // never expands inside them, but a CLOSING quote before an unquoted $HW_
   // (`echo 'a'$HW_SECRET_KEY`) still expands — a char-level lookbehind
-  // wrongly exempted that.
+  // wrongly exempted that. Windows %...% runs on RAW text: cmd does not grant
+  // single quotes any quoting semantics, so stripping them would wrongly
+  // exempt a real expansion in a cmd payload.
+  const percentCredentialExpansion =
+    /%(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?(?:access[_-]?key|key)|security[_-]?token|api[_-]?key))%/i;
+  const printenvCredentialExpansion =
+    /(?:^|\s)printenv\s+.*(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|%(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?(?:access[_-]?key|key)|security[_-]?token|api[_-]?key))%)/i;
   const unSingleQuoted = text.replace(/'[^']*'/g, '');
   if (
+    percentCredentialExpansion.test(text) ||
     /(?<!['\\])\$\{?(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)/i.test(
       unSingleQuoted,
     ) ||
-    /(?:^|\s)printenv\s+.*(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)/i.test(
-      shadowText,
-    )
+    printenvCredentialExpansion.test(shadowText)
   ) {
     return {
       decision: 'deny',

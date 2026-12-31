@@ -308,10 +308,17 @@ CRED_EXPANSION_RE = re.compile(
     r"(?<!['\\])\$\{?(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)",
     re.I,
 )
+# Windows cmd percent expansions (#866): documented cloud credential names and
+# generic credential names between percent signs. Runs on RAW text because cmd
+# does not give single quotes quoting semantics.
+CRED_PERCENT_RE = re.compile(
+    r"%(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?(?:access[_-]?key|key)|security[_-]?token|api[_-]?key))%",
+    re.I,
+)
 # printenv with a bare credential name: a command-name gate, so it runs on
 # the quote-stripped shadow (quoting a command name does not stop it).
 PRINTENV_CRED_RE = re.compile(
-    r"(^|\s)printenv\s+.*(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)",
+    r"(^|\s)printenv\s+.*(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|%(?:(?:HUAWEICLOUD|HWC|HW|OS)_(?:ACCESS_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SECURITY_TOKEN|API_KEY|VAULT_MASTER_KEY)|(?:access[_-]?key(?:[_-]?(?:id|secret))?|secret[_-]?(?:access[_-]?key|key)|security[_-]?token|api[_-]?key))%)",
     re.I,
 )
 
@@ -3500,7 +3507,11 @@ def evaluate(tool_name, tool_input):
     # expands inside them, but a CLOSING quote before an unquoted $HW_ still
     # expands (`echo 'a'$HW_SECRET_KEY`).
     un_single_quoted = re.sub(r"'[^']*'", "", text)
-    if CRED_EXPANSION_RE.search(un_single_quoted) or PRINTENV_CRED_RE.search(unquoted):
+    if (
+        CRED_EXPANSION_RE.search(un_single_quoted)
+        or CRED_PERCENT_RE.search(text)
+        or PRINTENV_CRED_RE.search(unquoted)
+    ):
         return "printing cloud credential environment variables is not allowed."
     if SECRET_READ_RE and (SECRET_READ_RE.search(text) or SECRET_READ_RE.search(unquoted)):
         return "direct secret value retrieval would put plaintext secrets into the agent context."
