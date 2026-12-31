@@ -82,14 +82,16 @@ test('queryDistTags 在 HUAWEICLOUD_NPM_REGISTRY 设置时委托 fetch 路径(�
   }
 });
 
-test('queryDistTagsSync 失败时在 DEBUG 下输出日志而非静默', () => {
+// 失败路径探针：指向不可达 registry 的 npm view 会失败（fast，避免慢网拖长），
+// 返回 console.error 捕获到的日志（debugValue=undefined 表示不设置该变量）。
+function captureDistTagsSyncFailureLogs(debugValue: string | undefined): string[] {
   const prev = process.env.HUAWEICLOUD_DEVKIT_DEBUG;
   const logs: string[] = [];
   const origErr = console.error;
   console.error = (msg: unknown) => logs.push(String(msg));
-  process.env.HUAWEICLOUD_DEVKIT_DEBUG = '1';
+  if (debugValue === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
+  else process.env.HUAWEICLOUD_DEVKIT_DEBUG = debugValue;
   try {
-    // 指向不可达 registry 的 npm view 会失败（fast，避免慢网拖长）
     const result = queryDistTagsSync({
       timeoutMs: 2000,
       cwd: '/nonexistent-dir-to-force-failure',
@@ -100,10 +102,26 @@ test('queryDistTagsSync 失败时在 DEBUG 下输出日志而非静默', () => {
     if (prev === undefined) delete process.env.HUAWEICLOUD_DEVKIT_DEBUG;
     else process.env.HUAWEICLOUD_DEVKIT_DEBUG = prev;
   }
+  return logs;
+}
+
+test('queryDistTagsSync 失败时在 DEBUG 下输出日志而非静默', () => {
+  const logs = captureDistTagsSyncFailureLogs('1');
   assert.ok(
     logs.some((l) => l.includes('[debug] queryDistTagsSync')),
     `expected debug log, got: ${logs}`,
   );
+});
+
+test('queryDistTagsSync 失败时在 DEBUG 未设置/非匹配值下静默 (#754)', () => {
+  for (const value of [undefined, '', '0', 'false', 'TRUE']) {
+    const logs = captureDistTagsSyncFailureLogs(value);
+    assert.equal(
+      logs.filter((l) => l.includes('[debug]')).length,
+      0,
+      `value=${String(value)}: expected silence, got: ${logs}`,
+    );
+  }
 });
 
 test('getCachedUpdateInfo 单飞: 并发只查一次', async () => {

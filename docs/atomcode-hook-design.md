@@ -148,7 +148,7 @@ Hook 进程运行时，AtomCode 注入以下环境变量：
 | **复用基础设施** | 正则表达式 `HCLOUD_RE`、`READ_VERBS`、`WRITE_VERBS` 与现有四平台严格一致 |
 | **兼容占位 CLI** | `hcloud` 可能在 PATH 也可能是 `hcloud.exe`，正则同时匹配                 |
 | **Node.js 实现** | 无需额外依赖，复用 `fs.appendFileSync` 写文件                            |
-| **DEBUG 开关**   | `HUAWEICLOUD_DEVKIT_DEBUG=true` 时输出调试日志                           |
+| **DEBUG 开关**   | `HUAWEICLOUD_DEVKIT_DEBUG` 为 `true` 或 `1` 时输出调试日志               |
 
 ## 9. 与其他平台对比总结
 
