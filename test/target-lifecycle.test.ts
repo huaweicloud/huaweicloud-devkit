@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { stageFakeUvx } from './fake-uvx.ts';
 import { fixtureDir } from './fixture-dir.ts';
 import { npmCacheEnv } from './npm-cache.ts';
 
@@ -20,17 +21,12 @@ const setupCli = join(root, 'bin', 'setup.cjs');
 // every one of these green without edits.
 
 function makeEnv(home: string) {
-  // Fake uvx on PATH (existence is all resolveDependencyCommand's path tier
-  // needs): keeps install flows' managed-child provisioning at "present
-  // (path)" so the new prompt-policy dep never blocks on a y/N confirm the
-  // scripted PTY feed does not carry (the CI hang of the gaussdb-data PR).
-  const fakeBin = join(home, 'fake-bin');
-  mkdirSync(fakeBin, { recursive: true });
-  const uvx = join(fakeBin, process.platform === 'win32' ? 'uvx.exe' : 'uvx');
-  if (!existsSync(uvx)) {
-    writeFileSync(uvx, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
-    if (process.platform !== 'win32') chmodSync(uvx, 0o755);
-  }
+  // Fake uvx on PATH keeps the managed-child ids' fallback tier resolvable
+  // (the exact semantics and the PTY-hang story live in test/fake-uvx.ts:
+  // the fallback tier is not "present" — this file's flows answer the
+  // prompt-policy confirm through their staged feeds and the candidate
+  // seeds, not through uvx).
+  const fakeBin = stageFakeUvx(home);
   const env: Record<string, string | undefined> = {
     ...process.env,
     USERPROFILE: home,

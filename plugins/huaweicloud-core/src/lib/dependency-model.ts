@@ -347,7 +347,8 @@ export interface ParsedPacksEnv {
 // confirm=true on write/dangerous tools plus audit; supabase-mgr: two-phase
 // plan confirmation; supabase-data: server-side READ/WRITE model plus
 // guardrails, with the service-role key confined to a local binding
-// profile). gaussdb and the two supabase packs spawn a Python child but
+// profile). gaussdb, gaussdb-data, and the two supabase packs spawn a
+// Python child but
 // only lazily on the first tool call, and their binaries resolve through
 // the uvx fallback when no persistent install exists — enabling them by
 // default costs zero install time and zero processes until first use, and
