@@ -5,9 +5,9 @@ and the subsequent dev merges into `dev`. Scope is converged against
 `dev@436f069b`: hunks already covered there are dropped and the remaining
 unique gaps are kept.
 
-| ID            | Defect                                                        | Fix                                                                                                                                                     |
-| ------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D4-2          | `env \| grep access_key` / `secret_key` fell through to allow | the env-dump family accepts the vendor-neutral credential keys in the rule catalog, the TS text classifier, and its Python hook twin (parity preserved) |
+| ID            | Defect                                                          | Fix                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D4-2          | `env \| grep access_key` / `secret_key` fell through to allow   | the env-dump family accepts the vendor-neutral credential keys in the rule catalog, the TS text classifier, and its Python hook twin (parity preserved) |
 | D4-6 (stages) | `--admin-pass` / `--admin_pass` never surfaced at command stage | `hwc-command-adminpass-exposure` stages add `command`; regex adds the hyphenated form while placeholder values stay exempt                              |
 
 Already covered on `dev@436f069b` and intentionally not duplicated here:
