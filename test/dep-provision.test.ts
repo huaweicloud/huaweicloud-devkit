@@ -262,7 +262,7 @@ test('dep install with a bogus id errors and names the valid ids', () => {
   assert.match(res.stderr, /Unknown dependency id: bogus/);
   assert.match(
     res.stderr,
-    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
+    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, gaussdb-data-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
   );
 });
 
@@ -280,7 +280,7 @@ test('dep install validates every id upfront and refuses a mixed list without pa
   assert.match(res.stderr, /Unknown dependency id: bogus/);
   assert.match(
     res.stderr,
-    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
+    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, gaussdb-data-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
   );
   assert.doesNotMatch(res.stderr, /ships inside the cloud sandbox/);
 });
@@ -298,7 +298,7 @@ test('dep uninstall with a bogus id errors and names the valid ids', () => {
   assert.match(res.stderr, /Unknown dependency id: bogus/);
   assert.match(
     res.stderr,
-    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
+    /Valid dependency ids: hcloud, open-mcp-gateway, gaussdb-mcp, gaussdb-data-mcp, supabase-mgr-mcp, supabase-data-mcp, devbridge/,
   );
 });
 

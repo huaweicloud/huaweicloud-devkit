@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { stageFakeUvx } from './fake-uvx.ts';
 import { fixtureDir } from './fixture-dir.ts';
 import { npmCacheEnv } from './npm-cache.ts';
 
@@ -20,6 +21,12 @@ const setupCli = join(root, 'bin', 'setup.cjs');
 // every one of these green without edits.
 
 function makeEnv(home: string) {
+  // Fake uvx on PATH keeps the managed-child ids' fallback tier resolvable
+  // (the exact semantics and the PTY-hang story live in test/fake-uvx.ts:
+  // the fallback tier is not "present" — this file's flows answer the
+  // prompt-policy confirm through their staged feeds and the candidate
+  // seeds, not through uvx).
+  const fakeBin = stageFakeUvx(home);
   const env: Record<string, string | undefined> = {
     ...process.env,
     USERPROFILE: home,
@@ -29,6 +36,7 @@ function makeEnv(home: string) {
     HERMES_HOME: join(home, '.hermes'),
     HUAWEICLOUD_HOME: home,
     HUAWEICLOUD_DEVKIT_SKIP_OFFICEACE_DETECT: '1',
+    PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
     // Shared warm npm cache: every install spawns installRuntimeDeps (npm
     // install undici), and the shared cache keeps that off the critical
     // path (fixture-dir.ts's npmCacheEnv, shared across the whole suite).

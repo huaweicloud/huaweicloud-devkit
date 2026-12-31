@@ -44,6 +44,7 @@ test('pack tool counts match the P0 grouping', () => {
     'huaweicloud-open-mcp': 3,
     secrets: 3,
     gaussdb: 3,
+    'gaussdb-data': 3,
     'supabase-mgr': 3,
     'supabase-data': 3,
   };
@@ -52,7 +53,7 @@ test('pack tool counts match the P0 grouping', () => {
     assert.equal(pack.tools.length, expected[pack.id], `${pack.id} tool count`);
     total += pack.tools.length;
   }
-  assert.equal(total, 67);
+  assert.equal(total, 70);
 });
 
 test('the central pack handler map keys equal the pack-owned tool names', () => {
@@ -66,7 +67,7 @@ test('the central pack handler map keys equal the pack-owned tool names', () => 
   );
   const mapKeys = Object.keys(PACK_TOOL_HANDLERS).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(mapKeys, packOwned);
-  assert.equal(mapKeys.length, 53);
+  assert.equal(mapKeys.length, 56);
 });
 
 test('every skills/ directory is claimed by exactly one pack', () => {

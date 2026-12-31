@@ -25,6 +25,7 @@ export const DEPENDENCY_IDS = [
   'hcloud',
   'open-mcp-gateway',
   'gaussdb-mcp',
+  'gaussdb-data-mcp',
   'supabase-mgr-mcp',
   'supabase-data-mcp',
   'devbridge',
@@ -198,6 +199,29 @@ export const DEPENDENCIES = {
       respawn: 'on-next-call',
     },
   },
+  'gaussdb-data-mcp': {
+    kind: 'managed-child',
+    title: 'GaussDB MCP Server (Data)',
+    note: 'GaussDB data-plane SQL over the DAS transport track, proxied through a local child of the MCP server (pip package mcp-server-gaussdb-data). Credentials are operator-owned via GAUSSDB_DATA_MCP_CREDENTIALS_FILE; the devkit injects nothing.',
+    resolution: {
+      envBin: 'GAUSSDB_DATA_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp_server_gaussdb_data.exe'],
+        unix: ['~/.local/bin/mcp_server_gaussdb_data'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp_server_gaussdb_data'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install gaussdb-data-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
 } as const satisfies Record<DependencyId, DependencySpec>;
 
 // The zero-Python bootstrap sentence, shared by every message that tells a
@@ -230,6 +254,11 @@ export const PACK_DEPENDENCIES = {
   discovery: [],
   'huaweicloud-open-mcp': ['open-mcp-gateway'],
   gaussdb: ['gaussdb-mcp'],
+  // The gaussdb-data pack resolves the published PyPI package (uvx
+  // fallback): the wheel is byte-identical to the git main tree (verified
+  // 2026-12 against huaweicloud-mcp server/mcp_huaweicloud_gaussdb_data),
+  // so no source-mode path exists or is needed.
+  'gaussdb-data': ['gaussdb-data-mcp'],
   // The supabase packs resolve the published PyPI packages (uvx fallback):
   // source-mode is retired now that the upstream packages carry the full tool
   // surface (0.1.1 = 58/35 tools, verified live).
@@ -318,7 +347,8 @@ export interface ParsedPacksEnv {
 // confirm=true on write/dangerous tools plus audit; supabase-mgr: two-phase
 // plan confirmation; supabase-data: server-side READ/WRITE model plus
 // guardrails, with the service-role key confined to a local binding
-// profile). gaussdb and the two supabase packs spawn a Python child but
+// profile). gaussdb, gaussdb-data, and the two supabase packs spawn a
+// Python child but
 // only lazily on the first tool call, and their binaries resolve through
 // the uvx fallback when no persistent install exists — enabling them by
 // default costs zero install time and zero processes until first use, and

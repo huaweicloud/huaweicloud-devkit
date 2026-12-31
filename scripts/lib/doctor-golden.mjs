@@ -64,6 +64,10 @@ function baseEnv(home, extra) {
   delete env.ATOMCODE_HOME;
   delete env.HUAWEICLOUD_HOME;
   delete env.HERMES_HOME;
+  // The gaussdb-data config face reads this var (packs-cli/doctor.ts); an
+  // ambient value would flip the line between the not-set INFO and the
+  // set/missing WARN states and leak the machine into the goldens.
+  delete env.GAUSSDB_DATA_MCP_CREDENTIALS_FILE;
   // XDG_CONFIG_HOME redirects the opencode config root; CODEX_HOME keys the
   // codex cache cleanup; DSH_HOME keys the dsh layout; OFFICE_CLAW_CONFIG_ROOT
   // keys the officeace root (fixture (c) passes it explicitly). Ambient values

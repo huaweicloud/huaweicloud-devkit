@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { PACKS } from '../plugins/huaweicloud-core/src/packs/registry.ts';
+import { stageFakeUvx } from './fake-uvx.ts';
 import { npmCacheEnv } from './npm-cache.ts';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
@@ -28,12 +29,17 @@ assert.ok(existsSync(distSetup) && existsSync(realTree), 'dist/ and skills/ miss
 // highest-priority override for the hermes payload dir and must be cleared
 // or an ambient value leaks a real install into the candidates.
 export function doctorEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  // Fake uvx on PATH keeps the managed-child ids' fallback tier resolvable
+  // (semantics in test/fake-uvx.ts: a fallback-tier resolution is NOT
+  // "present" — PTY confirms are stopped by the harness seeds, not here).
+  const fakeBin = stageFakeUvx(home);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
     HOMEDRIVE: home.slice(0, 2),
     HOMEPATH: home.slice(2),
+    PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
     // keep OfficeAce detection hermetic in automated environments (#654)
     HUAWEICLOUD_DEVKIT_SKIP_OFFICEACE_DETECT: '1',
     ...npmCacheEnv(),
@@ -43,6 +49,9 @@ export function doctorEnv(home: string, extra: Record<string, string> = {}): Nod
   delete env.HUAWEICLOUD_HOME;
   delete env.OFFICE_CLAW_CONFIG_ROOT;
   delete env.HERMES_HOME;
+  // The gaussdb-data config face reads this var (packs-cli/doctor.ts); an
+  // ambient value would flip that doctor line and break the assertions.
+  delete env.GAUSSDB_DATA_MCP_CREDENTIALS_FILE;
   // XDG_CONFIG_HOME redirects the opencode config root (xdgConfigHome);
   // CODEX_HOME keys the uninstaller's codex cache cleanup. Ambient values
   // would leak doctor's fresh-install probes into real state (a test that

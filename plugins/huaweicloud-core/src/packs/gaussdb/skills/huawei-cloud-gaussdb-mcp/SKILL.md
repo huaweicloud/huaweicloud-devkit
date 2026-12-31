@@ -1,7 +1,7 @@
 ---
 name: huawei-cloud-gaussdb-mcp
 version: 1
-description: Huawei Cloud GaussDB management through the devkit's MCP face (huaweicloud_gaussdb_call). Use when a GaussDB task needs structured tool results, the official mcp_huaweicloud_gaussdb tool surface (instance lifecycle, backups, parameters, slow SQL, monitoring, prepaid orders), or when KooCLI output shape is awkward to parse. NOT for: CLI-first workflows (use huawei-cloud-gaussdb-instance-management), RDS (use huawei-rds), SQL sessions (the MCP face manages cloud resources, not database contents).
+description: Huawei Cloud GaussDB management through the devkit's MCP face (huaweicloud_gaussdb_call). Use when a GaussDB task needs structured tool results, the official mcp_huaweicloud_gaussdb tool surface (instance lifecycle, backups, parameters, slow SQL, monitoring, prepaid orders), or when KooCLI output shape is awkward to parse. NOT for: CLI-first workflows (use huawei-cloud-gaussdb-instance-management), RDS (use huawei-rds), SQL sessions (use huawei-cloud-gaussdb-data-mcp — the data-plane MCP face manages in-database SQL; this face manages cloud resources only).
 ---
 
 # Huawei Cloud GaussDB (MCP face)
@@ -37,4 +37,5 @@ The devkit proxies the official `mcp_huaweicloud_gaussdb` server as a local chil
 ## Cross-Skill References
 
 - CLI workflows and KooCLI syntax: `huawei-cloud-gaussdb-instance-management` (the same pack family's CLI face).
+- In-database SQL, schema browsing, execution plans: `huawei-cloud-gaussdb-data-mcp` (the gaussdb-data pack's data-plane MCP face — operator-owned DAS credentials, not S1).
 - IAM permissions per API: see the GaussDB permission reference on support.huaweicloud.com.

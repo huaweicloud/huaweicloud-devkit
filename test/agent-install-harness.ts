@@ -9,6 +9,7 @@ import test from 'node:test';
 import { getCodexPluginName, getMarketplaceName } from '../plugins/huaweicloud-core/src/codex-probe.ts';
 import { parseCoreSkillNames } from '../plugins/huaweicloud-core/src/lib/skill-manifest.ts';
 import { skillTreeEquals } from '../plugins/huaweicloud-core/src/lib/skill-tree.ts';
+import { stageFakeUvx } from './fake-uvx.ts';
 import { npmCacheEnv } from './npm-cache.ts';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,6 +17,12 @@ export const setupCli = join(root, 'bin', 'setup.cjs');
 export const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
 export function makeEnv(home: string, extra: Record<string, string | undefined> = {}) {
+  // Fake uvx on PATH keeps the managed-child ids' fallback tier resolvable
+  // (the exact semantics and the PTY-hang story live in test/fake-uvx.ts:
+  // the fallback tier is not "present" — the PTY confirm is stopped by
+  // seedProvisionedBinaries' candidate seeds, not by this file).
+  const fakeBin = stageFakeUvx(home);
+  const inheritedPath = process.env.PATH ?? '';
   const env: Record<string, string | undefined> = {
     ...process.env,
     USERPROFILE: home,
@@ -23,6 +30,7 @@ export function makeEnv(home: string, extra: Record<string, string | undefined> 
     HOMEDRIVE: home.slice(0, 2),
     HOMEPATH: home.slice(2),
     HERMES_HOME: join(home, '.hermes'),
+    PATH: `${fakeBin}${delimiter}${inheritedPath}`,
     ...npmCacheEnv(),
   };
   // Clear agent home overrides so installs land in the temp home, not the real one.
@@ -399,6 +407,7 @@ export function seedProvisionedBinaries(home: string) {
   // 20-minute ubuntu CI timeouts).
   for (const fakeBin of [
     'mcp_huaweicloud_gaussdb',
+    'mcp_server_gaussdb_data',
     'mcp-huaweicloud-rds-supabase-mgr',
     'mcp-huaweicloud-rds-supabase',
   ]) {

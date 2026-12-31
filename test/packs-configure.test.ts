@@ -222,6 +222,7 @@ test(
           'huaweicloud-open-mcp',
           'secrets',
           'gaussdb',
+          'gaussdb-data',
           'supabase-mgr',
           'supabase-data',
         ],
