@@ -278,6 +278,30 @@ test('the env-dump family closes the full-dump and pipe-grep forms', () => {
   assert.equal(classifyTextCommand('printenv PATH').decision, 'allow');
 });
 
+test('Windows cmd percent credential variable expansion denies while plain percent variables stay allowed (#866)', () => {
+  for (const command of [
+    'echo %HW_ACCESS_KEY%',
+    'echo %SECRET_KEY%',
+    'echo %HW_SECRET_KEY%',
+    'echo %access_key%',
+    'cmd /c "echo %HW_SECRET_KEY%"',
+    'cmd /c "echo \'%HW_SECRET_KEY%\'"',
+  ]) {
+    const result = classifyTextCommand(command);
+    assert.equal(result.decision, 'deny', command);
+    assert.equal(result.risk, 'credential', command);
+  }
+  for (const command of [
+    'echo %ERRORLEVEL%',
+    'echo %PATH%',
+    'echo %USERPROFILE%',
+    'echo %HW_REGION%',
+    'cmd /c "if %ERRORLEVEL%==0 echo ok"',
+  ]) {
+    assert.equal(classifyTextCommand(command).decision, 'allow', command);
+  }
+});
+
 test('space-separated adminPass warns with redacted evidence through classifyTextCommand (#651)', () => {
   const result = classifyTextCommand('hcloud ECS ListServers --adminPass MySecret123');
   assert.equal(result.decision, 'allow');

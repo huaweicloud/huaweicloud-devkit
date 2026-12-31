@@ -1471,6 +1471,27 @@ test('wrapped credential env dumps deny at the rule level (#1158 D4-16)', () => 
   }
 });
 
+test('Windows cmd percent credential expansion denies through the classifier and payload chain (#866)', () => {
+  for (const command of [
+    'echo %HW_ACCESS_KEY%',
+    'echo %SECRET_KEY%',
+    'cmd /c "echo %HW_SECRET_KEY%"',
+    'echo %access_key%',
+  ]) {
+    const result = classifyTextCommand(command);
+    assert.equal(result.decision, 'deny', `${command} must deny`);
+    assert.equal(result.risk, 'credential', command);
+  }
+  for (const command of [
+    'echo %ERRORLEVEL%',
+    'echo %PATH%',
+    'echo %USERPROFILE%',
+    'cmd /c "if %ERRORLEVEL%==0 echo ok"',
+  ]) {
+    assert.equal(classifyTextCommand(command).decision, 'allow', `${command} must stay allowed`);
+  }
+});
+
 test('wrapper expansion budget is per wrapper kind and stateless across calls (#1158 D4-16)', () => {
   const shellPadding = Array.from({ length: 8 }, (_, index) => `sh -c "echo ${index}"`).join('; ');
   const evalPadding = Array.from({ length: 8 }, (_, index) => `eval "echo ${index}"`).join('; ');

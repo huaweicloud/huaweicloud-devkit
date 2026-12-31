@@ -1035,6 +1035,32 @@ test('node hook keeps the credential-file hard deny for attributable roster call
   }
 });
 
+test('node hook blocks Windows percent credential expansions and allows plain percent variables (#866)', () => {
+  const rows: Array<[string, 'deny' | 'allow']> = [
+    ['echo %HW_ACCESS_KEY%', 'deny'],
+    ['echo %SECRET_KEY%', 'deny'],
+    ['echo %HW_SECRET_KEY%', 'deny'],
+    ['echo %access_key%', 'deny'],
+    ['cmd /c "echo %HW_SECRET_KEY%"', 'deny'],
+    ['echo %ERRORLEVEL%', 'allow'],
+    ['echo %PATH%', 'allow'],
+    ['echo %USERPROFILE%', 'allow'],
+    ['echo %HW_REGION%', 'allow'],
+    ['cmd /c "if %ERRORLEVEL%==0 echo ok"', 'allow'],
+  ];
+  for (const [command, expected] of rows) {
+    const { status, stdout, stderr } = runHook({ tool_name: 'Bash', tool_input: { command } });
+    assert.equal(status, 0, `${command}: ${stderr}`);
+    if (expected === 'allow') {
+      assert.equal(stdout.trim(), '', command);
+      continue;
+    }
+    const verdict = JSON.parse(stdout).hookSpecificOutput;
+    assert.equal(verdict.permissionDecision, 'deny', command);
+    assert.match(verdict.permissionDecisionReason, /credential/i, command);
+  }
+});
+
 test('node hook denies malformed stdin JSON fail-closed (#651)', () => {
   for (const input of ['{not-valid-json!!!', '{{{{', '']) {
     const result = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
