@@ -193,7 +193,7 @@ export async function retrieveSkill(name: string, opts: CallToolOptions = {}) {
   let skillName = requestedName;
   let aliasHit = false;
   if (!existsSync(join(SKILLS_ROOT, skillName, 'SKILL.md'))) {
-    const canonical = SKILL_ALIASES[requestedName];
+    const canonical = Object.hasOwn(SKILL_ALIASES, requestedName) ? SKILL_ALIASES[requestedName] : undefined;
     if (canonical && existsSync(join(SKILLS_ROOT, canonical, 'SKILL.md'))) {
       skillName = canonical;
       aliasHit = true;
