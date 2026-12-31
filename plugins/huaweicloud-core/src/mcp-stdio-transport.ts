@@ -9,6 +9,7 @@ import {
   markSessionInitialized,
   clearSessionInitialized,
   sessionLifecycleError,
+  validateToolsListParams,
 } from './mcp-protocol.ts';
 import { detectAgent } from './telemetry/agent-detect.ts';
 import { spoolTelemetryEvents } from './telemetry/telemetry.ts';
@@ -282,6 +283,14 @@ export class DevkitStdioTransport implements Transport {
     const lifecycle = sessionLifecycleError(message.method, STDIO_SESSION_ID);
     if (lifecycle) {
       this.writeJsonRpcError(lifecycle.code, lifecycle.message, message.id);
+      return;
+    }
+
+    // #817 D9-2: an invalid tools/list params shape would reach the SDK's
+    // validation and surface as -32603; answer -32602 at the boundary.
+    const invalidListParams = validateToolsListParams(raw as JSONRPCMessage);
+    if (invalidListParams) {
+      this.writeJsonRpcError(invalidListParams.code, invalidListParams.message, message.id);
       return;
     }
 

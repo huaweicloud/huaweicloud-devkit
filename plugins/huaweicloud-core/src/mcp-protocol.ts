@@ -329,6 +329,24 @@ export function normalizeToolCallParams(message: JSONRPCMessage): JSONRPCMessage
   return message;
 }
 
+// #817 D9-2: MCP method params are an object (tools/list takes an optional
+// `cursor`); JSON-RPC 2.0 also permits omitting `params` entirely. Every other
+// shape (string / number / boolean / array / null) is Invalid params and must
+// be answered -32602 at the transport boundary — handing it to the SDK lets
+// its Zod validation throw an exception that surfaces as -32603 Internal error.
+export function validateToolsListParams(message: JSONRPCMessage): { code: number; message: string } | null {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
+  if ((message as { method?: unknown }).method !== 'tools/list') return null;
+  if (!Object.hasOwn(message, 'params')) return null;
+  const params = (message as { params?: unknown }).params;
+  if (typeof params === 'object' && params !== null && !Array.isArray(params)) return null;
+  const shape = params === null ? 'null' : Array.isArray(params) ? 'array' : typeof params;
+  return {
+    code: ErrorCode.InvalidParams,
+    message: `Invalid params: tools/list params must be an object or omitted (got ${shape}).`,
+  };
+}
+
 // The server-run confirmation seam (PR-1.5). The SDK captures the client's
 // initialize params on the per-session Server instance (that IS the session
 // record), so `capable` reads the declared `elicitation.form` capability and
