@@ -76,3 +76,11 @@ test('legacy skill alias keeps the canonical skill pack-enablement gate', async 
     else process.env.DEVKIT_PACKS = previous;
   }
 });
+
+test('retrieve_skill treats prototype-key shaped names as unknown, never throwing', async () => {
+  const result = (await callTool('huaweicloud_retrieve_skill', { name: 'constructor' })) as RetrieveSkillResult;
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? '', /Skill "constructor" not found/);
+  assert.equal(result.content, undefined);
+  assert.equal(result.alias, undefined);
+});
