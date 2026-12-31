@@ -353,11 +353,14 @@ test('the py hook degrades coherently: derived vocabularies, isolated fields, fa
   assert.match(nodeHook, /} catch \{\s*\n\s*writeSync\(/);
   assert.match(nodeHook, /POLICY_LOAD_FAILED_REASON/);
   // Classify-time failure (a corrupt rules file) denies the same way, with
-  // its own cause-named reason (round 3: the policy parsed fine).
+  // its own cause-named reason (round 3: the policy parsed fine). The
+  // commandSurface flag (#673 item 2) keeps the unparsed-shell gate scoped to
+  // command-bearing payloads.
   assert.match(
     nodeHook,
-    /result = classifyTextCommand\(text\);\s*\n\s*\} catch \{\s*\n\s*deny\(CLASSIFY_FAILED_REASON\);/,
+    /result = classifyTextCommand\(text, \{ commandSurface: isCommandSurface\(data\.tool_name, data\.tool_input\) \}\);\s*\n\s*\} catch \{\s*\n\s*deny\(CLASSIFY_FAILED_REASON\);/,
   );
+  assert.match(nodeHook, /function isCommandSurface\(toolName, toolInput\)/);
 });
 
 test('the safety policy loader rejects an emptied write list (interrogate round 2 parity closure)', () => {

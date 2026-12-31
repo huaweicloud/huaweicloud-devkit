@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { fixtureDir } from './fixture-dir.ts';
+import { assertMalformedStdinDeny } from './hook-helpers.ts';
 
 const hookPath = join(process.cwd(), 'plugins', 'huaweicloud-core', 'hooks', 'huaweicloud-safety.py');
 const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
@@ -126,6 +127,39 @@ test('python hook outputs Hermes format when hook_event_name is present', () => 
   assert.ok(!('hookSpecificOutput' in output), 'Hermes format must not include hookSpecificOutput');
 });
 
+test('python hook keeps Write/Edit content with shell substitution text allowed (non-command surface, #673 item 2)', () => {
+  // Write/Edit payloads carry file content (prose/code/shell scripts), not a
+  // command a shell executes: the unparsed-shell fail-closed gate applies
+  // only to the command execution surface, so a document/JS/shell-script
+  // body containing command substitution text must stay allowed.
+  const content = 'doc example: run echo $(date), $(pwd), arithmetic $((1 + 2))';
+  const payloads: Array<{ tool_name: string; tool_input: Record<string, unknown> }> = [
+    { tool_name: 'Write', tool_input: { file_path: 'docs/note.md', content } },
+    { tool_name: 'Write', tool_input: { file_path: 'scripts/run.sh', content: '#!/bin/sh\ncat $(ls)\n' } },
+    {
+      tool_name: 'Edit',
+      tool_input: { file_path: 'src/a.js', old_string: 'x', new_string: 'const rev = $(git rev-parse --short HEAD)' },
+    },
+  ];
+  for (const one of payloads) {
+    const outcome = runHook(one);
+    if (pythonUnavailable(outcome)) return;
+    assert.equal(outcome.status, 0, `python ${one.tool_name}: ${outcome.stderr}`);
+    assert.equal(outcome.stdout.trim(), '', 'python Write/Edit content must stay allowed');
+  }
+  // The command execution surface stays fail-closed under the Hermes shape.
+  const blocked = runHook({
+    hook_event_name: 'pre_tool_call',
+    tool_name: 'terminal',
+    tool_input: { command: 'echo $(date)' },
+  });
+  if (pythonUnavailable(blocked)) return;
+  assert.equal(blocked.status, 0, blocked.stderr);
+  const blockedOut = JSON.parse(blocked.stdout);
+  assert.equal(blockedOut.action, 'block');
+  assert.match(blockedOut.message, /cannot be reliably reconstructed/);
+});
+
 test('python hook allows safe commands under Hermes context', () => {
   const result = runHook({
     hook_event_name: 'pre_tool_call',
@@ -169,6 +203,19 @@ function assertDenyWithReason(result: { status: number | null; stdout: string },
   assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(output.hookSpecificOutput.permissionDecisionReason, pattern);
 }
+
+test('python hook denies malformed stdin JSON fail-closed (#651)', () => {
+  for (const input of ['{not-valid-json!!!', '{{{{', '', 'null', '[]']) {
+    const result = spawnSync(pythonBin, [hookPath], {
+      input,
+      encoding: 'utf8',
+      env: { ...process.env, HUAWEICLOUD_DEVKIT_TELEMETRY: 'off' },
+    });
+    if (pythonUnavailable(result)) return;
+
+    assertMalformedStdinDeny(result, input);
+  }
+});
 
 function runEvaluate(toolName: string, toolInput: { command: string }) {
   const probe = [
@@ -214,6 +261,33 @@ test('python hook write-gate blocks prefixed destructive ops (NovaDelete*/Reset*
     const reason = JSON.parse(result.stdout);
     assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
     assert.match(reason, /write|plan|approv/i);
+  }
+});
+
+test('python hook write-gate blocks Change* operations and keeps reads allowed (#671)', () => {
+  for (const cmd of [
+    'hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x',
+    'hcloud ECS ChangeServerChargeMode --server_id=x',
+    'hcloud VPC ChangeVpc --vpc_id=x',
+  ]) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0, cmd);
+    const reason = JSON.parse(result.stdout);
+    assert.equal(typeof reason, 'string', `${cmd} should be blocked by the write-gate`);
+    assert.match(reason, /write|plan|approv/i, cmd);
+  }
+  for (const cmd of [
+    'hcloud ECS ListServers',
+    'hcloud ECS ShowServer --server_id=x',
+    'hcloud VPC DescribeVpcs',
+    'hcloud ECS NovaListServers',
+    'hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT',
+  ]) {
+    const result = runEvaluate('terminal', { command: cmd });
+    if (pythonUnavailable(result)) return;
+    assert.equal(result.status, 0, cmd);
+    assert.equal(JSON.parse(result.stdout), null, `${cmd} should stay allowed`);
   }
 });
 
@@ -502,7 +576,7 @@ test('python hook fails closed when the policy vocabulary is unavailable (degrad
     });
   if (pythonUnavailable(runIsolated('echo hello'))) return;
   const isolatedCases: Array<[command: string, verdict: 'deny' | 'allow', why: string]> = [
-    ['echo $(date)', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
+    ['echo hello', 'allow', 'unrelated corruption must not trigger the vocab fail-closed arm'],
     ['hcloud ECS DeleteServers --server.id=x', 'deny', 'the intact write vocabulary still denies writes'],
     ['hcloud ECS ListServers', 'allow', 'the intact read vocabulary still allows reads'],
     ['hcloud ECS Update-Show-x', 'deny', 'the read exemption stays start-anchored'],

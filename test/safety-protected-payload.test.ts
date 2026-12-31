@@ -77,14 +77,11 @@ const ALLOW_ROWS: string[] = [
   "sed 's/a/b/' plugins/huaweicloud-core/dist/safety-policy.js > /tmp/out",
   'sed -n 1p plugins/huaweicloud-core/dist/safety-policy.js',
   // Non-marker payload paths: the write shapes with destinations outside
-  // the classifier tree keep their trunk verdicts.
-  'cp $(mktemp -d)/x plugins/huaweicloud-core/notes.md',
-  'cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old',
+  // the classifier tree keep their trunk verdicts. A write shape carrying
+  // an unparsed command substitution now denies fail-closed by the shell
+  // rule, NOT by this payload-write gate (asserted separately below).
   'echo x > /tmp/huaweicloud-plugins-copy',
   // Unrelated-path write shapes are untouched by this gate.
-  'mkdir -p $(pwd)/build',
-  'docker rm $(docker ps -aq)',
-  'git commit -m "sync $(git rev-parse --short HEAD)"',
   'hcloud ECS ListServersDetails',
   // The devkit's own CLI verbs keep their existing verdicts.
   'node ./plugins/huaweicloud-core/dist/setup-cli.js packs status',
@@ -105,6 +102,26 @@ test('read-shaped references and unrelated paths keep their verdicts (layer 1)',
   for (const command of ALLOW_ROWS) {
     const verdict = classifyTextCommand(command);
     assert.equal(verdict.decision, 'allow', `must allow: ${command}: got ${verdict.reason ?? ''}`);
+  }
+});
+
+test('unparsed shell substitutions on unrelated paths deny fail-closed, not by payload gate (layer 1)', () => {
+  const rows = [
+    'cp $(mktemp -d)/x plugins/huaweicloud-core/notes.md',
+    'cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old',
+    'mkdir -p $(pwd)/build',
+    'docker rm $(docker ps -aq)',
+    'git commit -m "sync $(git rev-parse --short HEAD)"',
+  ];
+  for (const command of rows) {
+    const verdict = classifyTextCommand(command);
+    assert.equal(verdict.decision, 'deny', `unparsed shell must deny fail-closed: ${command}`);
+    assert.match(verdict.reason ?? '', /shell expansion that cannot be reliably reconstructed/);
+    assert.doesNotMatch(
+      verdict.reason ?? '',
+      /deployed Huawei Cloud DevKit plugin payload/,
+      `the payload-write gate must stay off this unrelated path: ${command}`,
+    );
   }
 });
 

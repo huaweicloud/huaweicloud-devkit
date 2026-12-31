@@ -41,6 +41,7 @@ import { scanSavedAllowRows } from '../lib/opencode-saved-perms.ts';
 import { payloadEditDenyGlobs } from '../lib/opencode-permission-seam.ts';
 import type { DoctorReporter } from '../doctor-report.ts';
 import { asRecord } from '../lib/as-record.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Doctor: the OpenCode MCP-configured candidate — the opencode config's
 // mcp.huaweicloud-devkit entry.
@@ -325,7 +326,7 @@ export async function deployOpenCode(mode: DeployMode): Promise<void> {
     // (a below-floor host has no evaluate hook to run it on).
     removeIfExists(gateFile);
     console.log(
-      '  \x1b[33m[INFO]\x1b[0m opencode not verifiably at or above 2.0.0 — skipping the shell safety-gate plugin; a below-floor host has no evaluate hook to gate the Bash face on.',
+      `  ${paintOut('33', `[INFO]`)} opencode not verifiably at or above 2.0.0 — skipping the shell safety-gate plugin; a below-floor host has no evaluate hook to gate the Bash face on.`,
     );
   }
   updateOpenCodeConfig(pluginDest);
@@ -361,6 +362,6 @@ export function uninstallOpenCode(removeOwnedSkills: (dir: string) => number): v
 export function opencodeStatus(): void {
   payloadStatusLines(opencodePluginsDir());
   const gateInstalled = existsSync(join(configRoot('opencode'), 'plugins', 'safety-gate.js'));
-  console.log(`  Shell safety gate: ${gateInstalled ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`);
+  console.log(`  Shell safety gate: ${gateInstalled ? paintOut('32', `Installed`) : paintOut('31', `Not installed`)}`);
   printMcpConfigStatus(opencodeConfigFile(), 'mcp');
 }

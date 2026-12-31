@@ -24,27 +24,29 @@ import type { ToolArgs, CallToolOptions } from './tools.ts';
 // so the stateless remote face is covered by construction.
 //
 // Scope: the MEASURED entry set (the probe/execution chain above) — not
-// every cloud-facing tool. Deliberately ungated, extend on measurement
-// (never silently): gateway_call (its own policy engine is its consent
-// plane — devkit does not double-gate it); the sandbox exec/upload/deploy
-// faces (they take a workspace_id directly — NOT only behind connect —
-// but every e2e flow reaches them through gated connect or a user-supplied
-// id); the obs faces (setup_obs_config, obs_set_website_config),
-// auth_sync/auth_confirm, sandbox
-// check_user/sign_agreement/credentials/expose_tunnel/shutdown; and the
-// devkit meta tools (check_update, list_skills, ...) the rule exempts.
+// every cloud-facing tool. #1158 D9-6 pulled the three side-effect-free
+// read faces out (service_catalog, list_regions, check_cli): third-party
+// MCP clients that never send an attestation were receiving isError on
+// pure catalog/region/install reads, so the vendor boundary teaching now
+// rides the descriptions and the cloud OPERATION tools keep the gate.
+// Deliberately ungated, extend on measurement (never silently):
+// gateway_call (its own policy engine is its consent plane — devkit does
+// not double-gate it); the sandbox exec/upload/deploy faces (they take a
+// workspace_id directly — NOT only behind connect — but every e2e flow
+// reaches them through gated connect or a user-supplied id); the obs
+// faces (setup_obs_config, obs_set_website_config), auth_sync/auth_confirm,
+// sandbox check_user/sign_agreement/credentials/expose_tunnel/shutdown;
+// and the devkit meta tools (check_update, list_skills, ...) the rule
+// exempts.
 export const VENDOR_GATED_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   'huaweicloud_auth_status',
   'huaweicloud_auth_init',
   'huaweicloud_auth_switch',
-  'huaweicloud_check_cli',
   'huaweicloud_show_profile_redacted',
   'huaweicloud_list_operations',
-  'huaweicloud_list_regions',
   'huaweicloud_run_readonly_command',
   'huaweicloud_plan_cli_command',
   'huaweicloud_run_approved_command',
-  'huaweicloud_service_catalog',
   'huaweicloud_sandbox_connect',
 ]);
 

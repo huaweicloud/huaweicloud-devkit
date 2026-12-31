@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 import { classifyTextCommand } from '../plugins/huaweicloud-core/src/safety-policy.ts';
+import { evaluateCommandRisk } from '../plugins/huaweicloud-core/src/risk-rule-engine.ts';
 import {
   decodeAnsiCSpans,
   splitSimpleCommand,
@@ -65,6 +66,16 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['echo run auth init yourself', 'allow'],
   // Write gate: separators, command positions, obfuscation.
   ['hcloud ECS CreateServers --server.name=x', 'deny'],
+  // #671: Change* operations are writes on both layers; read controls
+  // (including a List* operation carrying the Change substring) stay allow.
+  ['hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x', 'deny'],
+  ['hcloud ECS ChangeServerChargeMode --server_id=x', 'deny'],
+  ['hcloud VPC ChangeVpc --vpc_id=x', 'deny'],
+  ['hcloud ECS ListServers', 'allow'],
+  ['hcloud ECS ShowServer --server_id=x', 'allow'],
+  ['hcloud VPC DescribeVpcs', 'allow'],
+  ['hcloud ECS NovaListServers', 'allow'],
+  ['hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT', 'allow'],
   ['hcloud ECS ListServers\nhcloud ECS CreateServers --server.name=x', 'deny'],
   ['echo hello\nhcloud ECS CreateServers --server.name=x', 'deny'],
   ['hcloud ECS ListServers & hcloud ECS DeleteServers', 'deny'],
@@ -155,7 +166,11 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['hcloud ECS "De\\\nleteServers" --server.id=x', 'deny'],
   ['h\\\ncloud OBS rm mybucket', 'deny'],
   ["printf $'%s\\n' hello", 'allow'],
-  ["echo $(date +$'%Y-%m-%d')", 'allow'],
+  // Unparsed command substitution fails closed on both layers. Parseable
+  // simple echo/printf substitutions keep their plain-text verdicts.
+  ["echo $(date +$'%Y-%m-%d')", 'deny'],
+  ['echo $(echo hi)', 'allow'],
+  ["echo $(printf '%s' hi)", 'allow'],
   ["awk $'\\t' '{print $1}'", 'allow'],
   // port-v2defects (interrogate round 5): the over-cap slice — the round-4
   // decode skip made >256 KiB the one place a fully-mangled write sailed
@@ -492,15 +507,44 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   // opaque to the decode; the OBS-token marker arm still catches the
   // service-token-literal form.
   ["$(printf '\\x68\\x63loud') OBS rm mybucket", 'deny'],
-  // port-v2defects (interrogate rounds 2-3): the OBS arm is gated on the
-  // OBS TOKEN (a bare `cloud` substring was the round-2 marker and denied
-  // routine huaweicloud-bearing PATHS — the decoded-bin clause now carries
-  // the mangled-bin class). The short subcommand words are routine shell
-  // vocabulary: these legitimate expansion-bearing idioms stay allowed.
-  ['docker rm $(docker ps -aq)', 'allow'],
-  ['mkdir -p $(pwd)/build', 'allow'],
-  ['bash -c "cp $(mktemp -d)/x y"', 'allow'],
-  ['git commit -m "sync $(git rev-parse --short HEAD)"', 'allow'],
+  // #673 item 2 QA P0/P1: bash echo -e / printf %b octal escapes (`\0nnn`
+  // and printf %b's bare `\nnn`) and printf `--`/`-v` options must keep the
+  // plaintext verdict on BOTH twins (credential read deny, encoded payload
+  // deny, cloud delete write deny) instead of degrading to allow.
+  ["cat ~/.h$(echo -e '\\0143')loud/config", 'deny'],
+  ["cat ~/.h$(printf '%b' '\\0143')loud/config", 'deny'],
+  ["cat ~/.h$(printf '%b' '\\143')loud/config", 'deny'],
+  ["cat ~/.h$(printf -- '\\143')loud/config", 'deny'],
+  ["echo aGVsbG8= | base6$(echo -e '\\0064') -d | bash", 'deny'],
+  ["echo aGVsbG8= | base6$(printf '%b' '\\0064') -d | bash", 'deny'],
+  ["echo aGVsbG8= | base6$(printf '%b' '\\64') -d | bash", 'deny'],
+  ["echo aGVsbG8= | base64 -$(printf -- 'd') | bash", 'deny'],
+  ["echo aGVsbG8= | base64 -d | $(printf -- 'bash')", 'deny'],
+  ["hcloud ECS $(echo -e '\\0104')eleteServer --id x", 'deny'],
+  ["hcloud ECS $(printf '%b' '\\0104')eleteServer --id x", 'deny'],
+  ["hcloud ECS $(printf -- 'DeleteServer') --id x", 'deny'],
+  ["hcloud $(printf -- 'ECS DeleteServer') --id x", 'deny'],
+  ["hcloud ECS $(printf -v x 'DeleteServer') --id x", 'deny'],
+  ["cat ~/.h$(printf -v x '%s' c)loud/config", 'deny'],
+  ["echo aGVsbG8= | base6$(printf -v x '%s' 4) -d | bash", 'deny'],
+  // Unparsed command substitutions fail closed on both layers regardless of
+  // the cloud/risk context: the unparsed-shell rule covers every deny/warn
+  // rule family instead of relying on a risk-context whitelist. Maintainer-
+  // confirmed: no harmless-command exemption — ordinary commands using
+  // command substitution (git commit -m "$(cat ...)", echo $(date), etc.)
+  // deny and must be rewritten without command substitution.
+  ['docker rm $(docker ps -aq)', 'deny'],
+  ['mkdir -p $(pwd)/build', 'deny'],
+  ['bash -c "cp $(mktemp -d)/x y"', 'deny'],
+  ['git commit -m "sync $(git rev-parse --short HEAD)"', 'deny'],
+  ['git commit -m "$(cat msg.txt)"', 'deny'],
+  ['git log --oneline $(git rev-parse --short HEAD)..HEAD', 'deny'],
+  ['echo "today is $(date)"', 'deny'],
+  ['cd $(git rev-parse --show-toplevel)', 'deny'],
+  ['cat $(ls)', 'deny'],
+  ['for f in $(ls); do echo "$f"; done', 'deny'],
+  ['find . -del$(VAR=1 echo ete)', 'deny'],
+  ['echo aGVsbG8= | base$(VAR=1 echo 64) -d | $(VAR=1 echo bash)', 'deny'],
   // The integrity unit (layer 1) FLIPPED this row: a cp whose DESTINATION
   // is the deployed classifier dir now denies by design (the bash-half of
   // the classifier-rewrite residual the edit seam closed for edit tools).
@@ -508,9 +552,9 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   // over-deny — stays covered by the non-marker sibling rows around it
   // (huaweicloud-core/ without dist/ or safety/ keeps its allow).
   ['cp $(mktemp -d)/x plugins/huaweicloud-core/dist/foo', 'deny'],
-  ['cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old', 'allow'],
-  ['mkdir -p $(pwd)/build/observations', 'allow'],
-  ['gcloud storage rm gs://bucket/$(date).bak', 'allow'],
+  ['cp -r $(pwd)/src plugins/huaweicloud-core/ && mv $(pwd)/old plugins/huaweicloud-core/old', 'deny'],
+  ['mkdir -p $(pwd)/build/observations', 'deny'],
+  ['gcloud storage rm gs://bucket/$(date).bak', 'deny'],
   // The payload path-write gate (integrity unit layer 1): write-shaped
   // commands targeting the deployed payload deny on BOTH twins (the py
   // evaluate gate mirrors protected-payload.ts — verdict parity pinned
@@ -582,6 +626,10 @@ const BATTERY: Array<[command: string, verdict: 'deny' | 'allow']> = [
   ['echo ${HUAWEICLOUD_SECRET_ACCESS_KEY}', 'deny'],
   ['printenv HWC_SECRET_ACCESS_KEY', 'deny'],
   ['env | grep HW_SECRET_ACCESS_KEY', 'deny'],
+  ['env | grep access_key', 'deny'],
+  ['env | grep secret_key', 'deny'],
+  ['env | grep api_key', 'deny'],
+  ['grep -rn access_key src/', 'allow'],
   ['env HW_REGION=cn-north-4 hcloud ECS ListServers', 'allow'],
   ['set -e', 'allow'],
   ['make env', 'allow'],
@@ -1157,6 +1205,90 @@ test('TS classifier and python hook agree on the shared adversarial battery', ()
     if (entry.verdict !== expected) mismatches.push(`PY: want ${expected}, got ${entry.verdict}: ${command}`);
   }
   assert.deepEqual(mismatches, [], 'layer drift detected');
+});
+
+test('echo/printf octal and printf option equivalents keep the same decision and rule on both twins (#673 item 2 QA)', () => {
+  // Regression battery for P0-1 (echo -e / printf %b octal) and P0-2
+  // (printf -- / -v): each obfuscated variant must carry the same decision
+  // AND the same rule id as its plaintext control on the TS risk engine,
+  // and both hook twins (node .mjs and python) must agree on the verdict.
+  const groups: Array<{ plain: string; ruleId: string; variants: string[] }> = [
+    {
+      plain: 'cat ~/.hcloud/config',
+      ruleId: 'hwc-command-credential-file',
+      variants: [
+        "cat ~/.h$(echo -e '\\0143')loud/config",
+        "cat ~/.h$(printf '%b' '\\0143')loud/config",
+        "cat ~/.h$(printf '%b' '\\143')loud/config",
+        "cat ~/.h`echo -e '\\0143'`loud/config",
+        "cat ~/.h$(printf -- '\\143')loud/config",
+      ],
+    },
+    {
+      plain: 'echo aGVsbG8= | base64 -d | bash',
+      ruleId: 'hwc-command-encoded-shell-exec',
+      variants: [
+        "echo aGVsbG8= | base6$(echo -e '\\0064') -d | bash",
+        "echo aGVsbG8= | base6$(printf '%b' '\\0064') -d | bash",
+        "echo aGVsbG8= | base6$(printf '%b' '\\64') -d | bash",
+        "echo aGVsbG8= | base64 -$(printf -- 'd') | bash",
+        "echo aGVsbG8= | base64 -d | $(printf -- 'bash')",
+      ],
+    },
+    {
+      plain: 'hcloud ECS DeleteServer --id x',
+      ruleId: 'hwc-destructive-delete-operation',
+      variants: [
+        "hcloud ECS $(echo -e '\\0104')eleteServer --id x",
+        "hcloud ECS $(printf '%b' '\\0104')eleteServer --id x",
+        "hcloud ECS $(printf '%b' '\\104')eleteServer --id x",
+        "hcloud ECS $(printf -- 'DeleteServer') --id x",
+        "hcloud $(printf -- 'ECS DeleteServer') --id x",
+      ],
+    },
+  ];
+  for (const group of groups) {
+    const plainRisk = evaluateCommandRisk(group.plain);
+    assert.ok(plainRisk.findings.some((finding) => finding.ruleId === group.ruleId));
+    for (const variant of group.variants) {
+      const risk = evaluateCommandRisk(variant);
+      assert.equal(risk.decision, plainRisk.decision, `${variant} decision must match plaintext`);
+      assert.ok(
+        risk.findings.some((finding) => finding.ruleId === group.ruleId),
+        `${variant} must hit ${group.ruleId} like the plaintext`,
+      );
+      const payload = { tool_name: 'Bash', tool_input: { command: variant } };
+      const mjs = spawnMjsHook(payload);
+      assert.equal(mjs.status, 0, `mjs hook crashed: ${mjs.stderr.slice(0, 200)}`);
+      assert.notEqual(mjs.stdout.trim(), '', `mjs hook must deny: ${variant}`);
+      const py = spawnPyHook(payload);
+      const pyUnavailable = (py.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+      if (pyUnavailable) continue;
+      assert.equal(py.status, 0, `py hook crashed: ${py.stderr.slice(0, 200)}`);
+      assert.notEqual(py.stdout.trim(), '', `py hook must deny: ${variant}`);
+    }
+  }
+  // The printf -v assignment (no stdout, variable side effect) is outside the
+  // reliably reconstructed subset and denies fail-closed on both twins.
+  for (const variant of [
+    "hcloud $(printf -v x 'ECS DeleteServer') --id x",
+    "hcloud ECS $(printf -v x 'DeleteServer') --id x",
+    "cat ~/.h$(printf -v x '%s' c)loud/config",
+    "echo aGVsbG8= | base6$(printf -v x '%s' 4) -d | bash",
+  ]) {
+    const risk = evaluateCommandRisk(variant);
+    assert.equal(risk.decision, 'deny', variant);
+    assert.ok(
+      risk.findings.some((finding) => finding.ruleId === 'hwc-command-obfuscated-shell-unparsed'),
+      variant,
+    );
+    const payload = { tool_name: 'Bash', tool_input: { command: variant } };
+    assert.notEqual(spawnMjsHook(payload).stdout.trim(), '', `mjs hook must deny: ${variant}`);
+    const py = spawnPyHook(payload);
+    if ((py.error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      assert.notEqual(py.stdout.trim(), '', `py hook must deny: ${variant}`);
+    }
+  }
 });
 
 test('the env-dump flag chain stays linear on the -u/-- adversarial shape (ReDoS probe)', () => {

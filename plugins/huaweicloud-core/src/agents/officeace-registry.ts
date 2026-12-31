@@ -23,12 +23,13 @@ import {
   readOfficeaceDevkitPacks,
   type SqliteDatabase,
 } from './officeace-sqlite.ts';
+import { paintOut } from '../lib/color.ts';
 
 export function ensureOfficeaceMcpInSqlite(): 'db-missing' | 'ok' | 'owner-missing' | 'error' {
   const dbPath = officeaceSqlitePath();
   if (!existsSync(dbPath)) {
-    console.log(`  \x1b[31mOfficeAce database not found: ${dbPath}\x1b[0m`);
-    console.log(`  \x1b[33mPlease ensure OfficeAce is installed and has been launched at least once.\x1b[0m`);
+    console.log(`  ${paintOut('31', `OfficeAce database not found: ${dbPath}`)}`);
+    console.log(`  ${paintOut('33', `Please ensure OfficeAce is installed and has been launched at least once.`)}`);
     return 'db-missing';
   }
 
@@ -101,9 +102,9 @@ export function ensureOfficeaceMcpInSqlite(): 'db-missing' | 'ok' | 'owner-missi
         officeaceGetOwnerUserId() ||
         (typeof deltaOwner === 'string' || typeof deltaOwner === 'number' ? deltaOwner : null);
       if (!ownerUserId) {
-        console.log(`  \x1b[31mCannot determine owner_user_id for the huaweicloud-devkit connector.\x1b[0m`);
+        console.log(`  ${paintOut('31', `Cannot determine owner_user_id for the huaweicloud-devkit connector.`)}`);
         console.log(
-          `  \x1b[33mThe OfficeAce connector database has no rows to copy the user id from and no prior registration is backed up. Open OfficeAce, add/enable any connector once, then re-run the install.\x1b[0m`,
+          `  ${paintOut('33', `The OfficeAce connector database has no rows to copy the user id from and no prior registration is backed up. Open OfficeAce, add/enable any connector once, then re-run the install.`)}`,
         );
         db.close();
         return 'owner-missing';
@@ -129,7 +130,7 @@ export function ensureOfficeaceMcpInSqlite(): 'db-missing' | 'ok' | 'owner-missi
         // best-effort close: the original write failure is what gets reported
       }
     }
-    console.log(`  \x1b[31mFailed to write MCP config: ${errorMessage(error)}\x1b[0m`);
+    console.log(`  ${paintOut('31', `Failed to write MCP config: ${errorMessage(error)}`)}`);
     return 'error';
   }
 }
@@ -183,6 +184,6 @@ export function removeOfficeaceMcpFromSqlite(): void {
         // best-effort close: the removal failure is what gets reported
       }
     }
-    console.log(`  \x1b[31mFailed to remove MCP config: ${errorMessage(error)}\x1b[0m`);
+    console.log(`  ${paintOut('31', `Failed to remove MCP config: ${errorMessage(error)}`)}`);
   }
 }

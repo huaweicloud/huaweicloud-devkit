@@ -176,6 +176,7 @@ test('huaweicloud_list_skills catalogs the enabled non-core skills with parsed d
   assert.ok(ecs.description.includes('HC活动场景'), 'the multi-line second paragraph must survive the parse');
   assert.deepEqual(ecs.references, [
     'create-instance.md',
+    'delete-instance.md',
     'evs.md',
     'flavors.md',
     'hc-activity.md',

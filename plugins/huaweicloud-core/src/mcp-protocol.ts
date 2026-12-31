@@ -21,13 +21,53 @@ import { PACK_OF } from './packs/registry.ts';
 import { resolveEnabledPacks } from './packs/enable.ts';
 import { getToolSchema, assertConstructedSchemas } from './tool-schemas.ts';
 import { peekCachedUpdateInfo, applyUpdateHint, readInstalledVersion } from './update-check.ts';
-import { initTelemetry } from './telemetry/telemetry.ts';
+import { flushTelemetryEventsBounded, initTelemetry } from './telemetry/telemetry.ts';
 import { detectAgent } from './telemetry/agent-detect.ts';
 import { asRecord } from './lib/as-record.ts';
 import { approvalModeFromEnv } from './lib/approval-mode.ts';
 import type { ElicitationSeam } from './approval-types.ts';
 
 const pkgVersion = readInstalledVersion() || '0.0.0';
+
+// #1158 D9-12: the MCP lifecycle handshake state machine. Data requests
+// (tools/list, tools/call, resources/list) are served only after the
+// session completed `initialize`; an uninitialized session gets -32002
+// (Server not initialized) instead of a full tool enumeration. State is
+// keyed per session id — the stdio transport owns one fixed session per
+// process, and the stateless remote builds a fresh server per request, so
+// only faces with a real session consult this set (the remote keeps its
+// per-request SDK contract).
+const initializedSessions = new Set<string>();
+const LIFECYCLE_GATED_METHODS: ReadonlySet<string> = new Set(['tools/list', 'tools/call', 'resources/list']);
+
+export interface SessionLifecycleError {
+  code: number;
+  message: string;
+}
+
+export function markSessionInitialized(sessionId: string): void {
+  initializedSessions.add(sessionId);
+}
+
+export function clearSessionInitialized(sessionId: string): void {
+  initializedSessions.delete(sessionId);
+}
+
+export function isSessionInitialized(sessionId: string): boolean {
+  return initializedSessions.has(sessionId);
+}
+
+export function resetSessionLifecycle(): void {
+  initializedSessions.clear();
+}
+
+export function sessionLifecycleError(method: string, sessionId: string): SessionLifecycleError | null {
+  if (!LIFECYCLE_GATED_METHODS.has(method) || initializedSessions.has(sessionId)) return null;
+  return {
+    code: -32002,
+    message: `Server not initialized: call initialize before ${method} (MCP lifecycle requirement).`,
+  };
+}
 
 // Server-level instructions ride the initialize handshake result — the one
 // teaching surface that needs neither a skill load nor a description read.
@@ -360,6 +400,12 @@ export function createDevkitMcpServer({
   // transport branching. Unknown pack ids throw here; core is always in the
   // set, so its tools (the base face plus the three pack meta tools and
   // packs_configure) are never filtered.
+  // Capability posture (#1158 D9-6): tools only. No resource handlers are
+  // registered, so the SDK never advertises a `resources` capability and a
+  // post-handshake `resources/list` answers the explicit JSON-RPC -32601
+  // (Method not found), never a silent empty list. The removal is documented
+  // in test/mcp-server.test.ts and test/remote-mcp-server.test.ts so the
+  // restored-or-replaced decision stays reviewable.
   const server = new McpServer(
     { name: 'huaweicloud-devkit', version: pkgVersion },
     { instructions: instructionsFor(remoteSurface, runtimePacks) },
@@ -424,6 +470,15 @@ export function createDevkitMcpServer({
           };
           const result = await callTool(tool.name, args, callOpts);
           const decorated = _decorateResult(sessionId, tool.name, result);
+          // #658: hosts that spawn one MCP server per tool call kill it about a
+          // second after the response. Flush queued telemetry within a bounded
+          // budget before returning; over-budget events stay queued for the
+          // timer/exit-spool fallback. Telemetry must never fail the response.
+          try {
+            await flushTelemetryEventsBounded();
+          } catch {
+            // best-effort: never surface a telemetry failure to the caller
+          }
           return {
             content: [
               {

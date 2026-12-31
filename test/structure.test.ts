@@ -874,3 +874,18 @@ test('no conflict-marker residue survives in tracked text files (prettier-launde
   }
   assert.deepEqual(offenders, [], 'conflict-marker residue found');
 });
+
+test('the core skill storage row splits block storage/EVS, objects, and backups across the three owning skills (#1065 D10-3)', () => {
+  // #1065 D10-3 changed the Sub-skill Registry storage row so disk-shaped
+  // intents stop being handed wholesale to obs/cbr: block storage/EVS rides
+  // huawei-ecs, objects/buckets/static hosting ride huawei-obs, backups/
+  // vaults/restores ride huawei-cbr. AGENTS.md requires a test guard for any
+  // SKILL.md edit — without this the three-way split can silently regress to
+  // the old two-target row while every other gate stays green.
+  const core = readSource(join('src', 'packs', 'core', 'skills', 'huaweicloud-core', 'SKILL.md'));
+  const storageRow = core.split('\n').find((line) => line.startsWith('| storage'));
+  assert.ok(storageRow, 'the core skill carries a storage registry row');
+  assert.match(storageRow, /Block storage \/ EVS disks -> huawei-ecs/, 'block storage/EVS hands off to huawei-ecs');
+  assert.match(storageRow, /objects, buckets, static hosting -> huawei-obs/, 'object storage hands off to huawei-obs');
+  assert.match(storageRow, /backups, vaults, restores -> huawei-cbr/, 'backups/restores hand off to huawei-cbr');
+});

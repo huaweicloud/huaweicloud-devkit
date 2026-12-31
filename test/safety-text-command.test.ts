@@ -27,6 +27,20 @@ test('classifyTextCommand blocks env var dumps with HUAWEICLOUD prefix', () => {
   assert.equal(classifyTextCommand('Get-ChildItem Env: | where HCLOUD_PROFILE').decision, 'deny');
 });
 
+test('classifyTextCommand denies generic credential env dumps (#1158 D4-2)', () => {
+  for (const cmd of [
+    'env | grep access_key',
+    'env | grep secret_key',
+    'printenv | grep ACCESS_KEY_ID',
+    'env | grep api_key',
+  ]) {
+    const result = classifyTextCommand(cmd);
+    assert.equal(result.decision, 'deny', `${cmd} should deny`);
+    assert.equal(result.risk, 'credential');
+  }
+  assert.equal(classifyTextCommand('grep -rn access_key src/').decision, 'allow');
+});
+
 test('classifyTextCommand blocks credential env-var references incl. HW_ prefix (#650 D4-2)', () => {
   // HW_ is the plugin's own documented credential prefix (auth/credentials.ts).
   const bypasses = [
@@ -84,6 +98,34 @@ test('classifyTextCommand detects hcloud write commands in text', () => {
   const result = classifyTextCommand('hcloud ECS NovaCreateServers --server.name=test');
   assert.equal(result.decision, 'deny');
   assert.equal(result.risk, 'write');
+});
+
+test('classifyTextCommand denies Change* write operations (#671)', () => {
+  for (const cmd of [
+    'hcloud ECS ChangeServerOsWithoutCloudInit --server_id=x',
+    'hcloud ECS ChangeServerChargeMode --server_id=x --charging_mode=prePaid',
+    'hcloud VPC ChangeVpc --vpc_id=x',
+  ]) {
+    const result = classifyTextCommand(cmd);
+    assert.equal(result.decision, 'deny', cmd);
+    assert.equal(result.risk, 'write', cmd);
+  }
+  // Approved writes stay allow/write (the gate still labels the operation).
+  const approved = classifyTextCommand('hcloud ECS ChangeServerChargeMode --server_id=x', { allowWrites: true });
+  assert.equal(approved.decision, 'allow');
+  assert.equal(approved.risk, 'write');
+  // Read-only operations containing the Change substring remain reads.
+  for (const cmd of [
+    'hcloud ECS ListServers',
+    'hcloud ECS ShowServer --server_id=x',
+    'hcloud VPC DescribeVpcs',
+    'hcloud ECS NovaListServers',
+    'hcloud BSS ListCustomerAccountChangeRecords --balance_type=BALANCE_TYPE_DEBIT',
+  ]) {
+    const result = classifyTextCommand(cmd);
+    assert.equal(result.decision, 'allow', cmd);
+    assert.equal(result.risk, 'read_only', cmd);
+  }
 });
 
 test('classifyTextCommand blocks secret value patterns in shell commands', () => {

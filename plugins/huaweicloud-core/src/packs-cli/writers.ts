@@ -21,6 +21,7 @@ import {
   removeManagedDshPatchBlock,
 } from '../agents/dsh-patch.ts';
 import type { PackWriteResult } from './slots.ts';
+import { paintOut } from '../lib/color.ts';
 
 // Surgical DEVKIT_PACKS write into one MCP settings JSON file: parse, touch
 // only the DEVKIT_PACKS key under the entry's canonical env spelling (a copy
@@ -80,7 +81,9 @@ export function writeCodeartsDevkitPacks(next: string | null): PackWriteResult {
   if (existsSync(projectFile)) {
     const project = writeDevkitPacksInJson(projectFile, 'mcpServers', 'env', next);
     if (!project.ok && project.reason === 'parse-failed') {
-      console.log(`  \x1b[33m[WARN]\x1b[0m Could not parse ${projectFile}; project-level DEVKIT_PACKS not written.`);
+      console.log(
+        `  ${paintOut('33', `[WARN]`)} Could not parse ${projectFile}; project-level DEVKIT_PACKS not written.`,
+      );
     }
   }
   return result;

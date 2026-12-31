@@ -30,7 +30,9 @@ export function getCurrentWorkspaceId(): string | null {
 }
 
 export function setWorkspaceId(id: string | null): void {
-  if (id && id !== currentWorkspaceId) {
+  // #658: report on every non-empty bind — a reused workspace id still means
+  // a real sandbox connection; only a clear (null) is silent.
+  if (id) {
     trackSandboxConnect();
   }
   currentWorkspaceId = id;

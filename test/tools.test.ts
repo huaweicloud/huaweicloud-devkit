@@ -20,6 +20,14 @@ interface HookCheckResult {
 
 interface ServiceCatalogResult {
   recommendedSkills: string[];
+  recommendedServices?: string[];
+  phasedRecommendations?: Array<{
+    phase: number;
+    label: string;
+    intent: string;
+    recommendedSkills: string[];
+    recommendedServices: string[];
+  }>;
 }
 
 interface RetrieveSkillResult {
@@ -253,6 +261,116 @@ test('service_catalog keeps storage routing for pure storage intent', async () =
   assert.notEqual(result.recommendedSkills[0], 'huawei-sandbox');
 });
 
+test('serviceCatalog splits compound Chinese intent across CJK punctuation and ASCII boundaries', async () => {
+  const vendor = 'test: vendor established by the harness';
+  const expectedSkills = [
+    'huawei-cloud-dds-dcs-instance-management',
+    'huawei-cloud-gaussdb-instance-management',
+    'huawei-obs',
+  ];
+  for (const intent of [
+    '数据用DDS或GaussDB存储，部署到OBS静态托管',
+    '数据用DDS或GaussDB存储部署到OBS静态托管',
+    '数据用 DDS 或 GaussDB 存储，部署到 OBS 静态托管',
+  ]) {
+    const result = (await callTool('huaweicloud_service_catalog', {
+      intent,
+      vendorConfirmed: vendor,
+    })) as ServiceCatalogResult;
+    for (const skill of expectedSkills) {
+      assert.ok(
+        result.recommendedSkills.includes(skill),
+        `intent "${intent}" should hit ${skill}, got ${JSON.stringify(result.recommendedSkills)}`,
+      );
+    }
+    for (const service of ['DDS', 'GaussDB', 'OBS']) {
+      assert.ok(
+        result.recommendedServices?.includes(service),
+        `intent "${intent}" should include ${service}, got ${JSON.stringify(result.recommendedServices)}`,
+      );
+    }
+  }
+});
+
+test('serviceCatalog does not misroute pure data storage intent to OBS via the broad 存储 keyword', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: '数据用 DDS 或 GaussDB 存储',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-cloud-dds-dcs-instance-management'));
+  assert.ok(result.recommendedSkills.includes('huawei-cloud-gaussdb-instance-management'));
+  assert.ok(
+    !result.recommendedSkills.includes('huawei-obs'),
+    'data storage intent must not route to OBS on the bare 存储 keyword',
+  );
+});
+
+test('serviceCatalog returns preview/production phasedRecommendations for layered Chinese intent', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: '先预览沙箱再上生产 ECS',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-sandbox'), 'layered intent should hit sandbox');
+  assert.ok(result.recommendedSkills.includes('huawei-ecs'), 'layered intent should hit ECS');
+  assert.equal(result.phasedRecommendations?.length, 2);
+  assert.equal(result.phasedRecommendations?.[0]?.phase, 1);
+  assert.equal(result.phasedRecommendations?.[0]?.label, 'preview');
+  assert.ok(result.phasedRecommendations?.[0]?.recommendedSkills.includes('huawei-sandbox'));
+  assert.equal(result.phasedRecommendations?.[1]?.phase, 2);
+  assert.equal(result.phasedRecommendations?.[1]?.label, 'production');
+  assert.ok(result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'));
+});
+
+test('serviceCatalog filters phasedRecommendations skills from disabled packs', async () => {
+  const previousPacks = process.env.DEVKIT_PACKS;
+  process.env.DEVKIT_PACKS = 'core,huaweicloud-cli';
+  try {
+    const result = (await callTool('huaweicloud_service_catalog', {
+      vendorConfirmed: 'test: vendor established by the harness',
+      intent: '先预览沙箱再上生产 ECS',
+    })) as ServiceCatalogResult;
+    assert.ok(result.recommendedSkills.includes('huawei-ecs'), 'enabled ECS skill should stay recommended');
+    assert.ok(!result.recommendedSkills.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered');
+    assert.equal(result.phasedRecommendations?.length, 2);
+    const phase1 = result.phasedRecommendations?.[0]?.recommendedSkills ?? [];
+    assert.ok(!phase1.includes('huawei-sandbox'), 'disabled sandbox skill must be filtered from phase 1');
+    assert.deepEqual(
+      phase1,
+      ['Use huaweicloud-core to route intent.'],
+      'phase with no enabled skill falls back to the placeholder',
+    );
+    assert.ok(
+      result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'),
+      'enabled ECS skill should stay in phase 2',
+    );
+  } finally {
+    if (previousPacks === undefined) delete process.env.DEVKIT_PACKS;
+    else process.env.DEVKIT_PACKS = previousPacks;
+  }
+});
+
+test('serviceCatalog returns phasedRecommendations for layered English intent', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: 'first preview in sandbox then deploy to production ECS',
+  })) as ServiceCatalogResult;
+  assert.equal(result.phasedRecommendations?.length, 2);
+  assert.ok(result.phasedRecommendations?.[0]?.recommendedSkills.includes('huawei-sandbox'));
+  assert.ok(result.phasedRecommendations?.[1]?.recommendedSkills.includes('huawei-ecs'));
+});
+
+test('serviceCatalog keeps English-only routing regression compatibility', async () => {
+  const result = (await callTool('huaweicloud_service_catalog', {
+    vendorConfirmed: 'test: vendor established by the harness',
+    intent: 'create an ecs instance with vpc and eip',
+  })) as ServiceCatalogResult;
+  assert.ok(result.recommendedSkills.includes('huawei-ecs'));
+  assert.ok(result.recommendedSkills.includes('huawei-vpc'));
+  assert.ok(result.recommendedServices?.includes('ECS'));
+  assert.ok(result.recommendedServices?.includes('VPC'));
+  assert.equal(result.phasedRecommendations, undefined);
+});
+
 // Symlink creation needs privileges on Windows (the repo's other symlink
 // tests skip there for the same reason); GitHub-hosted runners happen to be
 // elevated, but the suite must not depend on that.
@@ -320,7 +438,15 @@ test('retrieve_skill returns the full multi-line description, quote-stripped', a
   );
   assert.deepEqual(
     result.references.map((ref) => ref.filename),
-    ['create-instance.md', 'evs.md', 'flavors.md', 'hc-activity.md', 'troubleshooting.md', 'windows-ssh.md'],
+    [
+      'create-instance.md',
+      'delete-instance.md',
+      'evs.md',
+      'flavors.md',
+      'hc-activity.md',
+      'troubleshooting.md',
+      'windows-ssh.md',
+    ],
     'references list in the same deterministic order list_skills serves',
   );
 });
@@ -435,6 +561,77 @@ test('serviceCatalog routes Chinese intent keywords to the right skills', async 
   for (const [intent, expectedSkill] of cases) {
     await assertSkillForIntent(intent, expectedSkill);
   }
+});
+
+test('serviceCatalog routes 云主机/云硬盘 intents to ECS and exposes EVS (#1065 D10-3)', async () => {
+  // Issue #1065 D10-3: 「查云主机（华北北京四）」fell through to the generic
+  // help fallback because the ECS route lacked the 云主机 alias. The EVS
+  // block aliases match the v1 line (#1066 D3-A2) so disk-shaped intents
+  // land on the same service pair there.
+  //
+  // One intent per NEW alias, each carrying none of the route's pre-existing
+  // aliases: a single group case satisfied by 云服务器 (or by 磁盘/硬盘 for
+  // 云硬盘) guards nothing — probe-proven, deleting 云硬盘/磁盘/硬盘/evs
+  // together left the group assertions green. The one irreducible nesting is
+  // 云硬盘 ⊃ 硬盘: the CJK keywords match by substring, so dropping 云硬盘
+  // alone still routes through 硬盘; the pair is guarded together (delete
+  // both and the 云硬盘 case falls through).
+  interface CatalogRouting {
+    recommendedSkills: string[];
+    recommendedServices: string[];
+  }
+  const catalogFor = async (intent: string): Promise<CatalogRouting> =>
+    (await callTool('huaweicloud_service_catalog', {
+      intent,
+      vendorConfirmed: 'test: vendor established by the harness',
+    })) as CatalogRouting;
+  const aliases: Array<[alias: string, intent: string]> = [
+    ['云主机', '查云主机（华北北京四）'],
+    ['云硬盘', '创建一块云硬盘并格式化'],
+    ['磁盘', '挂载一块磁盘到机器'],
+    ['硬盘', '买一块硬盘'],
+    // disk is the English alias the core skill's storage row advertises; like
+    // evs it rides the token path (no space/slash/CJK).
+    ['disk', 'attach a disk'],
+    // evs rides the TOKEN path (the keyword carries no space/slash/CJK). The
+    // tokenizer splits on whitespace/punctuation AND on CJK↔ASCII boundaries,
+    // so the alias matches when it arrives as its own token, including the
+    // Chinese-glued form 查EVS.
+    ['evs', '查 EVS'],
+  ];
+  for (const [alias, intent] of aliases) {
+    const result = await catalogFor(intent);
+    assert.ok(
+      result.recommendedSkills.includes('huawei-ecs'),
+      `alias "${alias}": intent "${intent}" must route to huawei-ecs, got ${JSON.stringify(result.recommendedSkills)}`,
+    );
+    for (const service of ['ECS', 'EVS']) {
+      assert.ok(
+        result.recommendedServices.includes(service),
+        `alias "${alias}": intent "${intent}" must expose ${service}, got ${JSON.stringify(result.recommendedServices)}`,
+      );
+    }
+    // A plain query never drags in the deployment fallbacks.
+    assert.ok(
+      !result.recommendedSkills.includes('huawei-sandbox'),
+      `alias "${alias}": query "${intent}" must not gain the sandbox rec`,
+    );
+  }
+  // Token-path boundaries: the CJK↔ASCII splitter makes the Chinese-glued
+  // form 查EVS arrive as its own `evs` token (still routes to huawei-ecs),
+  // while a longer Latin token such as `events` must NOT match the evs alias
+  // by substring. Both sides pinned so a router change updates this test
+  // instead of silently changing the contract the aliases table relies on.
+  const glued = await catalogFor('查EVS');
+  assert.ok(
+    glued.recommendedSkills.includes('huawei-ecs') && glued.recommendedServices.includes('EVS'),
+    `the Chinese-glued evs token 查EVS must still route to huawei-ecs, got ${JSON.stringify(glued)}`,
+  );
+  const events = await catalogFor('查events');
+  assert.ok(
+    !events.recommendedSkills.includes('huawei-ecs'),
+    `the longer token 查events must stay outside the evs token path, got ${JSON.stringify(events.recommendedSkills)}`,
+  );
 });
 
 test('serviceCatalog: slash-bearing keywords (ak/sk, ci/cd) match via the phrase path', async () => {
@@ -865,9 +1062,12 @@ test('artifact checks catch privileged containers, plaintext passwords, and wild
   assert.equal(password.decision, 'warn');
   assert.ok(password.findings.some((finding) => finding.ruleId === 'hwc-artifact-plaintext-password'));
 
+  // #1158 D4-21: an HCL-shaped grant has no Effect field, so it is an
+  // implicit Allow — wildcard actions now deny exactly like the JSON form.
   const iam = (await callTool('huaweicloud_hook_check_deploy_plan', {
     plan: { iam: { actions: ['*'] } },
   })) as HookCheckResult;
-  assert.equal(iam.decision, 'warn');
+  assert.equal(iam.decision, 'deny');
+  assert.ok(iam.findings.some((finding) => finding.ruleId === 'hwc-iam-admin-policy'));
   assert.ok(iam.findings.some((finding) => finding.ruleId === 'hwc-iam-wildcard-action'));
 });
