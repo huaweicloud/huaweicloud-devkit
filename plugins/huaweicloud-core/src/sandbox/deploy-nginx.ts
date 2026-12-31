@@ -8,10 +8,31 @@
 
 import { execOneShot } from './hwlink-connection.ts';
 import {
+  buildNginxConfRemoveScript,
+  buildNginxConfScanScript,
+  buildNginxManagedMarker,
   evaluateDeployNginxVerify,
   parseDeployNginxVerifyOutput,
+  parseNginxConfScanOutput,
   resolveNginxConfigPath,
+  selectStaleNginxConfigs,
 } from './deploy-nginx-verify.ts';
+
+const NGINX_TEMPLATE_TYPES = ['spa', 'proxy', 'static'] as const;
+type NginxTemplateType = (typeof NGINX_TEMPLATE_TYPES)[number];
+
+export type DeployNginxExec = (
+  workspaceId: string,
+  command: string,
+  username: string,
+  timeoutMs: number,
+) => Promise<{ stdout: string; exitCode: number }>;
+
+function assertNginxTemplateType(nginxType: string): asserts nginxType is NginxTemplateType {
+  if (!(NGINX_TEMPLATE_TYPES as readonly string[]).includes(nginxType)) {
+    throw new Error(`sandbox deploy nginx: unknown nginxType "${nginxType}". Must be one of: spa, proxy, static`);
+  }
+}
 
 interface DeployNginxOptions {
   nginxType?: string;
@@ -65,11 +86,40 @@ export async function resolveProxyNodePort(
   return candidate;
 }
 
+// #951: reclaim stale devkit-managed nginx configs BEFORE port probing, so a
+// port held only by an old deploy_nginx config is reusable in this same call.
+// The scan only reads metadata/headers; selection is the local pure verdict
+// (selectStaleNginxConfigs) and removal is by explicit quoted path. A failed
+// scan/cleanup is non-fatal (the deploy itself still fails loudly on ports).
+async function cleanupStaleNginxConfigs(
+  workspaceId: string,
+  configPath: string,
+  project: string,
+  username: string,
+  exec: DeployNginxExec,
+): Promise<string[]> {
+  try {
+    const scan = await exec(workspaceId, buildNginxConfScanScript(), username, 10000);
+    const stale = selectStaleNginxConfigs(parseNginxConfScanOutput(scan.stdout), {
+      targetPath: configPath,
+      project,
+      now: Date.now(),
+    });
+    if (stale.length === 0) return [];
+    const removeScript = buildNginxConfRemoveScript(stale.map((candidate) => candidate.path));
+    await exec(workspaceId, removeScript, username, 10000);
+    return stale.map((candidate) => candidate.path);
+  } catch {
+    return [];
+  }
+}
+
 export async function deployNginx(
   workspaceId: string,
   { nginxType, port, project, outputDir, nodePort, publicPort, configName }: DeployNginxOptions,
   username = 'root',
   timeoutMs = 60000,
+  exec: DeployNginxExec = execOneShot,
 ): Promise<DeployNginxResult> {
   if (!workspaceId) {
     throw new Error('sandbox deploy nginx: workspace_id is required.');
@@ -77,8 +127,11 @@ export async function deployNginx(
   if (!nginxType || !port || !project || !outputDir) {
     throw new Error('sandbox deploy nginx: nginxType, port, project, and outputDir are required.');
   }
+  // Invalid input must fail before any remote state change (no scan/remove/
+  // probe): cleanup and port probing below mutate/rely on live nginx state.
+  assertNginxTemplateType(nginxType);
 
-  const nginxCheck = await execOneShot(
+  const nginxCheck = await exec(
     workspaceId,
     'command -v nginx >/dev/null 2>&1 && echo "INSTALLED" || echo "MISSING"',
     username,
@@ -95,6 +148,13 @@ export async function deployNginx(
     );
   }
 
+  // A1 (#935): configName is normalized to a bare filename so a path-shaped
+  // value can never produce `/etc/nginx/conf.d//root/xxx.conf` again.
+  const configPath = resolveNginxConfigPath(configName, project);
+
+  // #951: clean same-project/expired devkit configs before probing ports.
+  await cleanupStaleNginxConfigs(workspaceId, configPath, project, username, exec);
+
   const listenPort = publicPort || port;
   const basePort = nginxType === 'proxy' ? listenPort : port;
 
@@ -103,7 +163,7 @@ export async function deployNginx(
   for (let offset = 0; offset < maxPortAttempts; offset += 1) {
     targetPort = basePort + offset;
     try {
-      const portCheck = await execOneShot(
+      const portCheck = await exec(
         workspaceId,
         `ss -tlnp 2>/dev/null | grep -q ":${targetPort} " && echo "IN_USE" || echo "FREE"`,
         username,
@@ -123,7 +183,7 @@ export async function deployNginx(
   const effectiveNodePort =
     nginxType === 'proxy'
       ? await resolveProxyNodePort(nodePort, targetPort, async (candidate) => {
-          const portCheck = await execOneShot(
+          const portCheck = await exec(
             workspaceId,
             `ss -tlnp 2>/dev/null | grep -q ":${candidate} " && echo "IN_USE" || echo "FREE"`,
             username,
@@ -143,7 +203,7 @@ if [ "\${REAL_PROJECT}" != "${projectPath}" ]; then
   REAL_OUTPUT="\${REAL_PROJECT}/\${REL_OUTPUT}"
 fi`;
 
-  const templates: Record<string, string> = {
+  const templates: Record<NginxTemplateType, string> = {
     spa: `server {
     listen ${targetPort};
     root ${outputPath};
@@ -196,14 +256,10 @@ fi`;
 }`,
   };
 
-  const config = templates[nginxType];
-  if (!config) {
-    throw new Error(`sandbox deploy nginx: unknown nginxType "${nginxType}". Must be one of: spa, proxy, static`);
-  }
-
-  // A1 (#935): configName is normalized to a bare filename so a path-shaped
-  // value can never produce `/etc/nginx/conf.d//root/xxx.conf` again.
-  const configPath = resolveNginxConfigPath(configName, project);
+  const template = templates[nginxType];
+  // #951: ownership marker so later deploys can safely reclaim this config.
+  const configBaseName = (configPath.split('/').pop() || '').replace(/\.conf$/, '') || 'default';
+  const config = `${buildNginxManagedMarker(project, configBaseName)}\n${template}`;
 
   const cmd = [
     resolveScript,
@@ -229,7 +285,7 @@ fi`;
     `if echo "$NGINX_T_OUTPUT" | grep -Eq "syntax is ok|test is successful"; then echo "DB_NGINX_T=PASS"; else echo "DB_NGINX_T=FAIL"; echo "$NGINX_T_OUTPUT" | sed "s/^/DB_NGINX_T_OUTPUT: /"; fi`,
   ].join('\n');
 
-  const result = await execOneShot(workspaceId, cmd, username, timeoutMs);
+  const result = await exec(workspaceId, cmd, username, timeoutMs);
 
   let tunnelActive = false;
   try {
@@ -238,7 +294,7 @@ fi`;
     // #999: the data-disk-first PATH — a fresh one-shot shell does not inherit
     // any prior export, and after the Layer-3 install + dedup (or a reboot) the
     // only surviving binary lives at /workspace/.local/bin.
-    const tunnelCheck = await execOneShot(
+    const tunnelCheck = await exec(
       workspaceId,
       'export PATH="/workspace/.local/bin:$HOME/.huawei/bin:$PATH"; (devbridge list -j 2>/dev/null | grep -q \'"tunnelId"\' || devbridge list 2>/dev/null | grep -Eq \'^[a-z2-7]{8}[[:space:]]\') && echo "ACTIVE" || echo "INACTIVE"',
       username,
