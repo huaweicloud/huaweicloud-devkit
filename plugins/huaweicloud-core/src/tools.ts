@@ -417,7 +417,7 @@ async function dispatchCoreTool(
       // invariant (skill:retrieve ≤ tool:huaweicloud_retrieve_skill)
       // holds with refusals landing on the tool: side only.
       const result = await retrieveSkill(args.name || '', opts);
-      if (result.ok !== false) trackSkillRetrieve(args.name || '');
+      if (result.ok !== false && 'name' in result) trackSkillRetrieve(result.name);
       return result;
     }
     case 'huaweicloud_skill_loaded':
