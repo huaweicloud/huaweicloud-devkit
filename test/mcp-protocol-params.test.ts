@@ -9,7 +9,7 @@ const listRequest = (params: unknown, includeParams = true) =>
     id: 1,
     method: 'tools/list',
     ...(includeParams ? { params } : {}),
-  }) as Parameters<typeof validateToolsListParams>[0];
+  }) as unknown as Parameters<typeof validateToolsListParams>[0];
 
 test('validateToolsListParams accepts omitted params and object params (#817 D9-2)', () => {
   assert.equal(validateToolsListParams(listRequest(undefined, false)), null, 'omitted params is legal');
@@ -40,6 +40,6 @@ test('validateToolsListParams leaves other methods alone (#817 D9-2)', () => {
     id: 2,
     method: 'tools/call',
     params: 'not-an-object',
-  } as Parameters<typeof validateToolsListParams>[0];
+  } as unknown as Parameters<typeof validateToolsListParams>[0];
   assert.equal(validateToolsListParams(toolsCall), null);
 });

@@ -335,14 +335,18 @@ async function waitForResponse(client: ReturnType<typeof createClient>, id: numb
   throw new Error(`Timed out waiting for response id=${id}`);
 }
 
+async function initializeClient(client: ReturnType<typeof createClient>) {
+  await client.request('initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: { name: 'd9-2-test', version: '0.0.0' },
+  });
+}
+
 test('MCP server answers tools/list with -32602 for non-object params (#817 D9-2)', async () => {
   const client = createClient();
   try {
-    await client.request('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'test-client', version: '0.0.0' },
-    });
+    await initializeClient(client);
 
     const invalid: [string, unknown][] = [
       ['string', 'not-an-object'],
@@ -369,15 +373,14 @@ test('MCP server answers tools/list with -32602 for non-object params (#817 D9-2
 test('MCP server serves tools/list when params are omitted or a valid object (#817 D9-2)', async () => {
   const client = createClient();
   try {
-    await client.request('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'test-client', version: '0.0.0' },
-    });
+    await initializeClient(client);
 
     client.raw(frame({ jsonrpc: '2.0', id: 901, method: 'tools/list' }));
     const omitted = await waitForResponse(client, 901);
-    assert.ok(Array.isArray(omitted.result?.tools) && omitted.result.tools.length > 0, 'omitted params must return tools');
+    assert.ok(
+      Array.isArray(omitted.result?.tools) && omitted.result.tools.length > 0,
+      'omitted params must return tools',
+    );
 
     const withObject = await client.request('tools/list', {});
     assert.ok(
