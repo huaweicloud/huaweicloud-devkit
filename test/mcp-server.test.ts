@@ -325,6 +325,82 @@ test('MCP server keeps the lifecycle locked after a malformed initialize (#1158 
   }
 });
 
+async function waitForResponse(client: ReturnType<typeof createClient>, id: number) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const response = client.frames().find((p) => p.id === id);
+    if (response) return response;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Timed out waiting for response id=${id}`);
+}
+
+test('MCP server answers tools/list with -32602 for non-object params (#817 D9-2)', async () => {
+  const client = createClient();
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '0.0.0' },
+    });
+
+    const invalid: [string, unknown][] = [
+      ['string', 'not-an-object'],
+      ['number', 42],
+      ['boolean', true],
+      ['array', []],
+      ['null', null],
+    ];
+    let id = 800;
+    for (const [label, params] of invalid) {
+      client.raw(frame({ jsonrpc: '2.0', id, method: 'tools/list', params }));
+      const response = await waitForResponse(client, id);
+      assert.equal(response.error?.code, -32602, `${label} params must answer -32602`);
+      assert.match(response.error.message, /Invalid params/, `${label} params error must be locatable`);
+      assert.match(response.error.message, /tools\/list/, `${label} params error must name the method`);
+      assert.equal(response.result, undefined, `${label} params must not return a tool catalog`);
+      id += 1;
+    }
+  } finally {
+    client.close();
+  }
+});
+
+test('MCP server serves tools/list when params are omitted or a valid object (#817 D9-2)', async () => {
+  const client = createClient();
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '0.0.0' },
+    });
+
+    client.raw(frame({ jsonrpc: '2.0', id: 901, method: 'tools/list' }));
+    const omitted = await waitForResponse(client, 901);
+    assert.ok(Array.isArray(omitted.result?.tools) && omitted.result.tools.length > 0, 'omitted params must return tools');
+
+    const withObject = await client.request('tools/list', {});
+    assert.ok(
+      Array.isArray(withObject.result?.tools) && withObject.result.tools.length > 0,
+      'object params must return tools',
+    );
+  } finally {
+    client.close();
+  }
+});
+
+test('MCP server keeps the lifecycle gate ahead of tools/list params validation (#817 D9-2)', async () => {
+  const client = createClient();
+  try {
+    client.raw(frame({ jsonrpc: '2.0', id: 902, method: 'tools/list', params: 'not-an-object' }));
+    const early = await waitForResponse(client, 902);
+    assert.equal(early.error?.code, -32002, 'pre-initialize tools/list must still answer -32002');
+    assert.equal(early.result, undefined);
+  } finally {
+    client.close();
+  }
+});
+
 test('MCP server rejects business requests before initialize with -32002 (#1158 D9-12)', async () => {
   const client = createClient();
   try {
