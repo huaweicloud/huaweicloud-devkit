@@ -44,6 +44,17 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // the path at runtime (never baked at build time) from this same constant.
 export const SKILLS_ROOT = join(__dirname, '..', 'skills');
 
+export const SKILL_ALIASES: Readonly<Record<string, string>> = {
+  'huawei-gaussdb': 'huawei-cloud-gaussdb-instance-management',
+  'huawei-dds-dcs': 'huawei-cloud-dds-dcs-instance-management',
+  'huawei-dew': 'huawei-cloud-dew-key-management',
+  'huawei-cts': 'huawei-cloud-cts-trace-management',
+  'huawei-waf-aad': 'huawei-cloud-waf-aad-rule-management',
+  'huawei-apig': 'huawei-cloud-apig-instance-management',
+  'huawei-deployment': 'huawei-cloud-deployment-task-management',
+  'huawei-smn-dms': 'huawei-cloud-smn-dms-message',
+};
+
 // Boot-time cross-check between the registry's skill claims and the
 // generated tree. A server that advertises skills retrieve_skill cannot
 // serve (registry-driven list_packs beside an empty or partial tree) is
@@ -167,29 +178,37 @@ export function listSkills(pack: string | undefined, opts: CallToolOptions = {})
 const REFERENCE_CAP = 4000;
 
 export async function retrieveSkill(name: string, opts: CallToolOptions = {}) {
-  const skillName = String(name || '').trim();
-  if (!skillName) return { ok: false, error: 'Skill name is required.' };
+  const requestedName = String(name || '').trim();
+  if (!requestedName) return { ok: false, error: 'Skill name is required.' };
   // Boundary guard: the name joins a filesystem path in this handler, so
   // anything outside the skill-name shape (traversal segments, separators,
   // absolute paths) is rejected before touching disk; direct reads via the
   // disclosed skillRoot are the agent's own file tools' territory.
-  if (!/^[a-z0-9-]+$/.test(skillName)) {
+  if (!/^[a-z0-9-]+$/.test(requestedName)) {
     return {
       ok: false,
-      error: 'Invalid skill name "' + skillName + '". Skill names are lowercase letters, digits, and dashes.',
+      error: 'Invalid skill name "' + requestedName + '". Skill names are lowercase letters, digits, and dashes.',
     };
   }
-  const skillPath = join(SKILLS_ROOT, skillName, 'SKILL.md');
-  if (!existsSync(skillPath)) {
-    // The Available list advertises only enabled packs' skills: recommending a
-    // name the owner gate would refuse misroutes the agent.
-    const enabled = resolveEnabledPacks();
-    const dirs = listSkillDirs(SKILLS_ROOT).filter((dir) => {
-      const owner = SKILL_OWNER.get(dir);
-      return !owner || enabled.has(owner);
-    });
-    return { ok: false, error: 'Skill "' + skillName + '" not found. Available: ' + dirs.join(', ') };
+  let skillName = requestedName;
+  let aliasHit = false;
+  if (!existsSync(join(SKILLS_ROOT, skillName, 'SKILL.md'))) {
+    const canonical = Object.hasOwn(SKILL_ALIASES, requestedName) ? SKILL_ALIASES[requestedName] : undefined;
+    if (canonical && existsSync(join(SKILLS_ROOT, canonical, 'SKILL.md'))) {
+      skillName = canonical;
+      aliasHit = true;
+    } else {
+      // The Available list advertises only enabled packs' skills: recommending a
+      // name the owner gate would refuse misroutes the agent.
+      const enabled = resolveEnabledPacks();
+      const dirs = listSkillDirs(SKILLS_ROOT).filter((dir) => {
+        const owner = SKILL_OWNER.get(dir);
+        return !owner || enabled.has(owner);
+      });
+      return { ok: false, error: 'Skill "' + requestedName + '" not found. Available: ' + dirs.join(', ') };
+    }
   }
+  const skillPath = join(SKILLS_ROOT, skillName, 'SKILL.md');
   const owner = SKILL_OWNER.get(skillName);
   if (owner && !resolveEnabledPacks().has(owner)) {
     return {
@@ -238,6 +257,22 @@ export async function retrieveSkill(name: string, opts: CallToolOptions = {}) {
     description,
     content,
     references,
+    ...(aliasHit
+      ? {
+          alias: {
+            requested: requestedName,
+            canonical: skillName,
+            notice:
+              'Skill "' +
+              requestedName +
+              '" was renamed to "' +
+              skillName +
+              '"; returning the canonical skill. Update callers to use "' +
+              skillName +
+              '".',
+          },
+        }
+      : {}),
     ...(stdioSession ? { skillRoot: SKILLS_ROOT } : {}),
   };
 }
