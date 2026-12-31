@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { asText } from './lib/as-text.ts';
 import { pkgVersion, sleepSync } from './payload-utils.ts';
+import { paintOut } from './lib/color.ts';
 
 // The runtime-deps installer (the install-payload.ts internals split): the
 // npm spawn that provisions undici into a per-agent plugins dir, with the
@@ -48,12 +49,12 @@ export function installRuntimeDeps(pluginsDir: string): void {
     return spawnErrorCode(res) === 'EPERM' || spawnErrorCode(res) === 'EBUSY' || /EPERM|EBUSY/.test(stderr);
   };
   if (r.status !== 0 && isRetryable(r)) {
-    console.log(`  \x1b[33m[WARN]\x1b[0m npm install hit file-lock error, retrying in 2s...`);
+    console.log(`  ${paintOut('33', `[WARN]`)} npm install hit file-lock error, retrying in 2s...`);
     sleepSync(2000);
     r = spawnSync(installCommand, spawnOpts);
   }
   if (r.status !== 0 && !isRetryable(r)) {
-    console.log(`  \x1b[33m[RETRY]\x1b[0m npm install failed (exit ${r.status}), retrying in 3s...`);
+    console.log(`  ${paintOut('33', `[RETRY]`)} npm install failed (exit ${r.status}), retrying in 3s...`);
     sleepSync(3000);
     r = spawnSync(installCommand, spawnOpts);
   }
@@ -65,10 +66,10 @@ export function installRuntimeDeps(pluginsDir: string): void {
     const err = (r.stderr || '').toString().trim().split(/\r?\n/).slice(-2).join(' ');
     const hint = errCode === 'ENOENT' ? ' (npm not found — ensure Node.js/npm is in PATH)' : '';
     const msg = `npm install failed in ${pluginsDir}${err ? `: ${err}` : ''}${hint}`;
-    console.log(`  \x1b[31m[ERROR]\x1b[0m ${msg}`);
+    console.log(`  ${paintOut('31', `[ERROR]`)} ${msg}`);
     console.log('  Manual fix: cd %s && npm install', pluginsDir);
     if (!existsSync(undiciDir)) {
-      console.log(`  \x1b[31m[ERROR]\x1b[0m undici is NOT installed. MCP server will fail to start.`);
+      console.log(`  ${paintOut('31', `[ERROR]`)} undici is NOT installed. MCP server will fail to start.`);
       console.log(`  Run manually: cd "${pluginsDir}" && npm install undici@^8.10.0`);
     }
     throw new Error(msg);

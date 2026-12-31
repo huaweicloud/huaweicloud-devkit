@@ -34,23 +34,25 @@ test('pack tool counts match the P0 grouping', () => {
   // huaweicloud-cli is a mixed pack: the twenty service skills plus the seven
   // KooCLI execution tools sunk from core.
   const expected = {
-    core: 12,
+    core: 14,
     'huaweicloud-cli': 7,
     sandbox: 17,
     auth: 6,
     obs: 3,
-    voucher: 3,
     update: 2,
     discovery: 3,
     'huaweicloud-open-mcp': 3,
     secrets: 3,
+    gaussdb: 3,
+    'supabase-mgr': 3,
+    'supabase-data': 3,
   };
   let total = 0;
   for (const pack of PACKS) {
     assert.equal(pack.tools.length, expected[pack.id], `${pack.id} tool count`);
     total += pack.tools.length;
   }
-  assert.equal(total, 59);
+  assert.equal(total, 67);
 });
 
 test('the central pack handler map keys equal the pack-owned tool names', () => {
@@ -64,7 +66,7 @@ test('the central pack handler map keys equal the pack-owned tool names', () => 
   );
   const mapKeys = Object.keys(PACK_TOOL_HANDLERS).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(mapKeys, packOwned);
-  assert.equal(mapKeys.length, 47);
+  assert.equal(mapKeys.length, 53);
 });
 
 test('every skills/ directory is claimed by exactly one pack', () => {

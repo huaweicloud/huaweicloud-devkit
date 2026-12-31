@@ -111,6 +111,31 @@ test('secret_set value payloads are redacted (the trace seam is a superset of th
   assert.equal(redacted.note, 'safe metadata');
 });
 
+test('feedback payloads are redacted (content, title, confirmToken never reach the trace)', () => {
+  withTracePath((path) => {
+    recordToolCall(
+      'huaweicloud_submit_feedback',
+      {
+        content: 'FEEDBACK_SECRET_PROSE',
+        title: 'FEEDBACK_TITLE',
+        confirmToken: '550e8400-e29b-41d4-a716-446655440000',
+        approvedByUser: true,
+      },
+      true,
+    );
+    const raw = readFileSync(path, 'utf8');
+    assert.ok(!raw.includes('FEEDBACK_SECRET_PROSE'));
+    assert.ok(!raw.includes('FEEDBACK_TITLE'));
+    assert.ok(!raw.includes('550e8400-e29b-41d4-a716-446655440000'));
+    const [record] = readRecords(path);
+    const args = record.args as Record<string, unknown>;
+    assert.equal(args.content, '<redacted>');
+    assert.equal(args.title, '<redacted>');
+    assert.equal(args.confirmToken, '<redacted>');
+    assert.equal(args.approvedByUser, true);
+  });
+});
+
 test('disclosure records pin event and toolCount', () => {
   withTracePath((path) => {
     recordDisclosure('toolsList', 46);

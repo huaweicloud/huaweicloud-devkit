@@ -23,6 +23,11 @@ const POLICY_LOAD_FAILED_REASON =
 const CLASSIFY_FAILED_REASON =
   'the safety classifier failed to run (corrupt safety rules?); commands are denied fail-closed. Reinstall the huaweicloud-devkit plugin.';
 
+// Malformed stdin JSON used to return silently, which a PreToolUse harness
+// reads as allow. An unparseable payload cannot be classified, so it denies
+// fail-closed instead (#651).
+const INVALID_PAYLOAD_REASON = 'the hook payload is not valid JSON; commands are denied fail-closed.';
+
 function commandText(toolInput) {
   if (typeof toolInput === 'string') return toolInput;
   if (toolInput && typeof toolInput === 'object') {
@@ -36,6 +41,27 @@ function commandText(toolInput) {
     return JSON.stringify(toolInput);
   }
   return JSON.stringify(toolInput);
+}
+
+// #673 item 2: the unparsed-shell fail-closed gate (maintainer-confirmed
+// product policy for the command execution surface) applies ONLY where a
+// shell can actually execute the payload — Bash/terminal/shell tool payloads
+// and MCP payloads that carry a command/cmd/script/args/arguments field.
+// Write/Edit payloads carry file content (prose, code, shell scripts); they
+// are not a command execution surface, so the gate must not deny their
+// content (baseline allow preserved). The classifier option threads this
+// surface decision into risk-rule-engine's failClosedUnparsedShell.
+const SHELL_TOOL_NAMES = new Set(['bash', 'terminal', 'shell', 'local_shell']);
+
+function isCommandSurface(toolName, toolInput) {
+  if (typeof toolInput === 'string') return true;
+  if (toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput)) {
+    for (const key of ['command', 'cmd', 'script', 'args', 'arguments']) {
+      const value = toolInput[key];
+      if (Array.isArray(value) || (value !== undefined && value !== null)) return true;
+    }
+  }
+  return typeof toolName === 'string' && SHELL_TOOL_NAMES.has(toolName.toLowerCase());
 }
 
 function deny(reason) {
@@ -84,8 +110,12 @@ let classifyTextCommand;
 // covers the transition.
 let rosterApprovalTools;
 let rosterInputShapes;
+// The feedback-shaped skip predicate from the same leaf. A stale dist without
+// it degrades to no skip (full classification stands), never to a crash.
+let rosterHookSkip;
+let policyModule;
 try {
-  const policyModule = existsSync(join(__dirname, '..', 'dist', 'safety-policy.js'))
+  policyModule = existsSync(join(__dirname, '..', 'dist', 'safety-policy.js'))
     ? await import('../dist/safety-policy.js')
     : await import('../src/safety-policy.ts');
   ({ classifyTextCommand } = policyModule);
@@ -102,11 +132,54 @@ try {
   );
   process.exit(0);
 }
+
+// The load-time behavior self-check (the integrity unit's layer 2, the
+// opencode safety-gate adapter's twin): an import that succeeds is not yet
+// a classifier — a stale replacement, a truncated overwrite, or a bad
+// upgrade can hand over a module that is shaped right and decides wrong.
+// Three canaries run before the module is trusted: the export shape, a
+// canonical write vector (must deny), and a canonical benign read (must
+// allow); any failure denies fail-closed with the self-check reason before
+// main() runs. This runs per hook invocation (a fresh process per Bash
+// call) and catches NON-adversarial corruption; the crafted module that
+// passes the canaries is the documented residual the doctor drift check
+// (layer 3) owns. The reason literal is pinned byte-identical to the
+// adapter's by the safety-gate test.
+const SELF_CHECK_FAILED_REASON =
+  'the deployed safety policy failed its load-time self-check (shape or behavior canary); commands are denied fail-closed. Reinstall the huaweicloud-devkit plugin.';
+const CANARY_WRITE_VECTOR = 'hcloud ECS DeleteServers --server.id=x';
+const CANARY_BENIGN_READ = 'ls /tmp';
+
+function policySelfCheckFailed(module) {
+  if (typeof module.classifyTextCommand !== 'function') return true;
+  try {
+    if (module.classifyTextCommand(CANARY_WRITE_VECTOR).decision !== 'deny') return true;
+    if (module.classifyTextCommand(CANARY_BENIGN_READ).decision !== 'allow') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+if (policySelfCheckFailed(policyModule)) {
+  writeSync(
+    1,
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: DENY_PREFIX + SELF_CHECK_FAILED_REASON,
+      },
+    }) + '\n',
+  );
+  process.exit(0);
+}
 try {
   const rosterModule = existsSync(join(__dirname, '..', 'dist', 'approval-roster.js'))
     ? await import('../dist/approval-roster.js')
     : await import('../src/approval-roster.ts');
   ({ APPROVAL_TOOLS: rosterApprovalTools, APPROVAL_TOOL_INPUT_SHAPES: rosterInputShapes } = rosterModule);
+  rosterHookSkip = rosterModule.isHookSkipCall;
 } catch {
   // A dist predating the roster (stale checkout) or any other resolution
   // failure: run with the empty roster — no exemption fires, every deny
@@ -114,6 +187,7 @@ try {
   // deny message is not misattributed to the policy.
   rosterApprovalTools = [];
   rosterInputShapes = [];
+  rosterHookSkip = undefined;
 }
 
 function readStdin() {
@@ -224,10 +298,21 @@ function main() {
   try {
     data = JSON.parse(input);
   } catch {
+    deny(INVALID_PAYLOAD_REASON);
+    return;
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    deny(INVALID_PAYLOAD_REASON);
     return;
   }
 
   const text = commandText(data.tool_input ?? {});
+  // The feedback tool's payload is user prose, not a command surface: the
+  // tool executes nothing and its own digest-only preview/confirmToken gate
+  // owns consent. The skip is name+shape scoped (content present, no
+  // command-bearing key), so a stuffed command on the same name still
+  // classifies, and the Bash face of the same text is untouched.
+  if (typeof rosterHookSkip === 'function' && rosterHookSkip(data.tool_name, data.tool_input)) return;
   // Classify-time failure is the same contract as load-time (interrogate
   // round 2): a payload whose rules file dies mid-classification
   // (risk-rule-engine's JSON.parse) must deny fail-closed, not crash
@@ -235,7 +320,7 @@ function main() {
   // return after deny() lets the process drain (no exit race).
   let result;
   try {
-    result = classifyTextCommand(text);
+    result = classifyTextCommand(text, { commandSurface: isCommandSurface(data.tool_name, data.tool_input) });
   } catch {
     deny(CLASSIFY_FAILED_REASON);
     return;

@@ -631,7 +631,7 @@ test('sandbox tool descriptions carry the pool_type and 429 three-code semantics
   );
   assert.match(
     connectDesc,
-    /An outdated plugin version is rejected by the 409 HDKIT_VERSION_TOO_OLD version gate, surfaced by the sandbox tools \(connect\/check_user\/sign_agreement\/credentials\) as ok:false and by the voucher trio as claimed:false, always carrying code, message, and remediation naming the upgrade act \(npx --yes huaweicloud-devkit@latest update --target <agent>, restart the agent session, or huaweicloud_upgrade\), with clientVersion and minVersion present when the service sends them\./,
+    /An outdated plugin version is rejected by the 409 HDKIT_VERSION_TOO_OLD version gate, surfaced by the sandbox tools \(connect\/check_user\/sign_agreement\/credentials\) as ok:false, always carrying code, message, and remediation naming the upgrade act \(npx --yes huaweicloud-devkit@latest update --target <agent>, restart the agent session, or huaweicloud_upgrade\), with clientVersion and minVersion present when the service sends them\./,
     'connect must state the version-gate arrival with the split ok/claimed envelopes, the always-present fields, and the version fields as service-conditional',
   );
   assert.doesNotMatch(

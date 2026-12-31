@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Same parser doctor reads (src/lib/skill-manifest.ts, pure and zod-free);
 // the loud shape assert below is pack verification's own addition.
@@ -15,6 +15,46 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const quote = (arg) => `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const runNpm = (args, options) =>
   execSync([npm, ...args.map((arg) => quote(arg))].join(' '), { stdio: 'ignore', ...options });
+
+// Closing stdin is the stdio shutdown signal and the server exits synchronously
+// on it, so a pipelined request written with spawnSync(..., { input }) can be
+// cut off before its async response reaches stdout. Keep stdin open until both
+// handshake and tools/list responses have arrived, then close and await exit.
+function probeMcpServer(script, input, expectedIds) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let closedStdin = false;
+    const timer = setTimeout(() => {
+      child.kill();
+      rejectPromise(new Error(`MCP probe for ${script} timed out: ${stdout}${stderr}`));
+    }, 30_000);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (!closedStdin && expectedIds.every((id) => stdout.includes(`"id":${id}`))) {
+        closedStdin = true;
+        child.stdin.end();
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectPromise(error);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        rejectPromise(new Error(`MCP probe for ${script} exited ${code}: ${stderr}`));
+        return;
+      }
+      resolvePromise({ stdout, stderr });
+    });
+    child.stdin.write(input);
+  });
+}
 
 // Synthetic runtime state: a fresh checkout has no telemetry/, __pycache__,
 // or staging dirs, so the exclusion assertions below would be vacuous in CI
@@ -177,13 +217,29 @@ try {
       `bin/setup.cjs version did not report ${pkg.version}: ${versionRun.stdout}`,
     );
 
-    const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
-    const framed = `Content-Length: ${Buffer.byteLength(request, 'utf8')}\r\n\r\n${request}`;
-    const serverRun = spawnSync(process.execPath, [join(installed, distServer)], {
-      input: framed,
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
+    // MCP lifecycle: tools/list is only served after initialize, the same
+    // gate the D9-12 handshake fix put in front of data requests. A bare
+    // tools/list probe would be rejected with -32002 and read as "the
+    // installed server is broken", so the smoke walks the handshake a real
+    // client does: initialize → notifications/initialized → tools/list.
+    const frame = (payload) => `Content-Length: ${Buffer.byteLength(payload, 'utf8')}\r\n\r\n${payload}`;
+    const framed = [
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'pack-verify', version: '0' },
+        },
+      },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    ]
+      .map((message) => frame(JSON.stringify(message)))
+      .join('');
+    const serverRun = await probeMcpServer(join(installed, distServer), framed, [1, 2]);
     assert.ok(
       serverRun.stdout.includes('"result"'),
       `Installed MCP server did not answer tools/list: ${serverRun.stdout}${serverRun.stderr}`,
@@ -200,15 +256,28 @@ try {
     );
     for (const server of Object.values(installedMcpJson.mcpServers ?? {})) {
       const declared = join(installed, 'plugins', 'huaweicloud-core', ...(server.args ?? []));
-      const declaredRun = spawnSync(process.execPath, [declared], {
-        input: framed,
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
+      const declaredRun = await probeMcpServer(declared, framed, [1, 2]);
       assert.ok(
         declaredRun.stdout.includes('"result"'),
         `.mcp.json server ${JSON.stringify(server.args)} did not answer tools/list: ${declaredRun.stderr}`,
       );
+    }
+    // The thin (non-bundled) dist modules ship in the tarball and keep their
+    // bare imports: harness integrations load them directly instead of
+    // spawning the server. 2.0.0-next.4 declared zod and the MCP SDK in
+    // devDependencies only, so a clean install resolved neither and every
+    // such import died with ERR_MODULE_NOT_FOUND. Resolving from the
+    // installed layout is what makes the published dependency set — not the
+    // repo's node_modules — the subject under test.
+    for (const entry of ['tool-schemas.js', 'mcp-protocol.js', 'tools.js']) {
+      const entryPath = join(installed, 'plugins', 'huaweicloud-core', 'dist', entry);
+      assert.ok(existsSync(entryPath), `Installed package is missing dist/${entry}`);
+      const entryRun = spawnSync(
+        process.execPath,
+        ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(entryPath).href)});`],
+        { cwd: installDir, encoding: 'utf8', timeout: 30_000 },
+      );
+      assert.equal(entryRun.status, 0, `Installed dist/${entry} failed to load: ${entryRun.stderr}`);
     }
     if (dshPatch) {
       assert.ok(

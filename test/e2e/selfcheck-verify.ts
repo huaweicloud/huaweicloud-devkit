@@ -92,26 +92,26 @@ export function verifySelfcheckLegs(evidence: SelfcheckEvidence): boolean {
   } else {
     out(`[selfcheck] trace disclosure toolsList=${toolsListEvents[0]?.toolCount} (x${toolsListEvents.length})`);
   }
-  // The HTTP fake leg: voucher_status over the seeded vault must answer
+  // The HTTP fake leg: sandbox_check_user over the seeded vault must answer
   // through the scripted local endpoint (the user-hash prewarm's 404 on
   // the same fake is expected boot noise, not a failure).
-  const voucher = toolPayload(responses, 5);
-  if (!voucher || voucher.claimed !== true) {
-    out(`[selfcheck] FAIL voucher_status did not report claimed=true: ${JSON.stringify(voucher).slice(0, 200)}`);
+  const checkUser = toolPayload(responses, 5);
+  if (!checkUser || checkUser.realnameVerified !== true) {
+    out(`[selfcheck] FAIL check_*** did not report realnameVerified=true: ${JSON.stringify(checkUser).slice(0, 200)}`);
     ok = false;
   } else {
-    out('[selfcheck] voucher_status answered through the local HTTP fake');
+    out('[selfcheck] check_*** answered through the local HTTP fake');
   }
-  const voucherHits = evidence.httpRecordings.filter((r) => r.method === 'GET' && r.path === '/voucher/status');
-  if (voucherHits.length === 0) {
+  const checkUserHits = evidence.httpRecordings.filter((r) => r.method === 'GET' && r.path === '/check-***');
+  if (checkUserHits.length === 0) {
     out(
-      `[selfcheck] FAIL HTTP fake has no GET /voucher/status recording: ${
+      `[selfcheck] FAIL HTTP fake has no GET /check-*** recording: ${
         evidence.httpRecordings.map((r) => `${r.method} ${r.path}`).join(' | ') || '(empty)'
       }`,
     );
     ok = false;
   } else {
-    out(`[selfcheck] HTTP fake recorded GET /voucher/status (x${voucherHits.length})`);
+    out(`[selfcheck] HTTP fake recorded GET /check-*** (x${checkUserHits.length})`);
   }
   // The v2 tool × trace seam leg: list_skills through the live wire and
   // the callTool wrapper. No 28-case live run calls this tool, and the

@@ -60,7 +60,7 @@ const VENDOR = 'test: vendor established by the harness';
 // PR-3a 落地的分发层审批门把 connect/sign_agreement/credentials 挂在 always
 // 档，位置在 hdkit 折叠之前。本文件钉的是门下游的 409 门与瞬时折叠，所以
 // 每次调用都带一次 ask 模式 + accept 表单到达（harness 扮不了终端半边）；
-// 审批门自身的契约归审批电池。非入册工具（check_user、voucher_status）不经
+// 审批门自身的契约归审批电池。非入册工具（check_user）不经
 // 该门，包装对它们无行为副作用。
 let approvalSeq = 0;
 async function callTool(tool: ToolName, args: Record<string, unknown>): Promise<unknown> {
@@ -165,16 +165,6 @@ async function captureAbortRejection(
     return { err, calls: fetch.calls() };
   } finally {
     fetch.restore();
-  }
-}
-
-// voucher_status 出口调用共用（round 6 去重）：装桩→调用→还原
-async function voucherStatusUnder(respond: () => Response): Promise<GateResult & { claimed?: boolean }> {
-  const stub = stubConnectSequence([respond]);
-  try {
-    return (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-  } finally {
-    stub.restore();
   }
 }
 
@@ -339,6 +329,29 @@ test('connect never retries the 409 version gate (non-retryable verdict)', async
   }
 });
 
+test('connect never retries HDKIT_SERVICE_SUSPENDED even under a rewritten 502 status', async () => {
+  const restoreSeam = withRetrySeam('5,5');
+  const stub = stubConnectSequence([
+    () =>
+      jsonEnvelope(
+        { code: 'HDKIT_SERVICE_SUSPENDED', message: '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。' },
+        { status: 502 },
+      ),
+  ]);
+  try {
+    const err = await captureConnectRejection({});
+    assert.equal(err.code, 'HDKIT_SERVICE_SUSPENDED');
+    assert.equal(err.status, 502);
+    assert.equal(err.message, '因服务暂停维护，功能暂停使用，具体恢复时间以实际完成情况为准。');
+    assert.equal(err.connectRetries, 0);
+    assert.equal((err as { gatewayRetryExhausted?: boolean }).gatewayRetryExhausted, undefined);
+    assert.equal(stub.calls(), 1, 'the maintenance verdict is never retried even under a 502');
+  } finally {
+    stub.restore();
+    restoreSeam();
+  }
+});
+
 test('exhaustion keeps a business-coded 502 remediation (burn-core) and never overwrites it', async () => {
   const restoreSeam = withRetrySeam('5');
   const stub = stubConnectSequence([
@@ -422,15 +435,6 @@ test('callTool credentials: 409 version gate returns structured guidance after I
   } finally {
     restore();
   }
-});
-
-test('callTool voucher_status: 409 version gate passes clientVersion/minVersion through the fallback', async () => {
-  const result = await voucherStatusUnder(() => jsonEnvelope(VERSION_GATE_409, { status: 409 }));
-  // voucher 三出口保持 claimed:false 信封（dev e1255a4b voucherErrorResult 语义），
-  // 门禁字段附加其上而非 ok:false 形态
-  assert.equal(result.claimed, false);
-  assert.equal(result.code, 'HDKIT_VERSION_TOO_OLD');
-  assertGatePayload(result);
 });
 
 // ── callTool 层：瞬时耗尽的结构化折叠（v2 扩展；dev 在此路径裸抛）──
@@ -687,18 +691,6 @@ test('capacity exit: a whitespace-only 429 message keeps the code-prefixed fallb
   assert.doesNotMatch(result.message ?? '', /^\s+|\s+$/, 'no pure-blank message field');
 });
 
-test('voucher exit: a whitespace-only gate message never renders blank', async () => {
-  const stub = stubConnectSequence([() => gateJson({ message: ' \n\t ' })]);
-  try {
-    const result = (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-    assert.equal(result.claimed, false);
-    assert.match(result.message ?? '', /HDKIT_VERSION_TOO_OLD/, 'the code-prefixed build must survive');
-    assert.doesNotMatch(result.message ?? '', /^\s*$|\s+$/, 'no blank message on the voucher fallback');
-  } finally {
-    stub.restore();
-  }
-});
-
 test('the deleted message-form fallback stays deleted (structure pin on the gate module)', () => {
   const source = readFileSync(join(pluginSourceRoot, 'src', 'lib', 'hdkit', 'hdkit-gate.ts'), 'utf8');
   assert.doesNotMatch(source, /Gateway Time-out|Bad Gateway/, 'the message-form fallback must not return');
@@ -897,7 +889,7 @@ test('version gate with message only missing keeps the code-prefixed error messa
 test('version gate with null-valued fields narrows to the designed fallbacks', async () => {
   const stub = stubConnectSequence([() => gateJson({ message: null, clientVersion: null, minVersion: null })]);
   try {
-    const result = (await callTool('huaweicloud_voucher_status', {})) as GateResult;
+    const result = (await callTool('huaweicloud_sandbox_check_user', {})) as GateResult;
     assert.match(result.remediation!.hint, /当前 未知/);
     assert.match(result.remediation!.hint, /最新版/);
     assertNoLeakyLiterals(result);
@@ -1096,7 +1088,7 @@ test('the request layer no longer manufactures a code for a codeless 409', async
   }
 });
 
-test('a readable codeless 409 folds as the gate on the sandbox and voucher exits with the server copy', async () => {
+test('a readable codeless 409 folds as the gate on the sandbox exit with the server copy', async () => {
   const stub = stubConnectSequence([
     () => jsonEnvelope({ message: '插件版本过旧，请升级至正式版 2.0.0 及以上。' }, { status: 409 }),
   ]);
@@ -1112,40 +1104,8 @@ test('a readable codeless 409 folds as the gate on the sandbox and voucher exits
     assert.ok(cu.remediation, 'the unknown-version remediation mints');
     assert.match(cu.remediation!.hint, /当前 未知/);
     assert.match(cu.remediation!.hint, /最新版/);
-    const vs = (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-    assert.equal(vs.claimed, false);
-    assert.equal(vs.code, 'HDKIT_VERSION_TOO_OLD');
-    assert.match(vs.message ?? '', /插件版本过旧，请升级至正式版 2\.0\.0 及以上/);
-    assert.ok(vs.remediation, 'the voucher exit folds the readable codeless 409 too');
   } finally {
     stub.restore();
-  }
-});
-
-test('voucher exits surface the gate copy for a Cf-class gate message, never an invisible payload', async () => {
-  const result = await voucherStatusUnder(() =>
-    gateJson({ message: '\u200d', clientVersion: '2.0.0-next.0', minVersion: '2.0.0' }),
-  );
-  assert.equal(result.claimed, false);
-  assert.equal(result.code, 'HDKIT_VERSION_TOO_OLD');
-  assert.match(result.message ?? '', /HDKIT_VERSION_TOO_OLD/, 'the gate copy path fires, not the raw payload');
-  assert.ok(!rendersBlank(String(result.message ?? '')), 'never a visually blank voucher message');
-});
-
-test('an aborted codeless 409 on a voucher exit folds as the gate envelope, never the transport noise', async () => {
-  const restoreSeam = withRetrySeam('5,5');
-  const fetch = installAbortingFetch(409, new TypeError('terminated'));
-  try {
-    const result = (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-    assert.equal(fetch.calls(), 1);
-    assert.equal(result.claimed, false);
-    assert.equal(result.code, 'HDKIT_VERSION_TOO_OLD');
-    assert.match(result.message ?? '', /插件版本过旧/, 'the designed gate copy fires');
-    assert.doesNotMatch(result.message ?? '', /terminated/, 'transport noise never surfaces as the message');
-    assert.ok(result.remediation, 'the gate envelope carries the upgrade remediation');
-  } finally {
-    fetch.restore();
-    restoreSeam();
   }
 });
 
@@ -1165,10 +1125,6 @@ test('a blank or pure-invisible code field is absent: the codeless 409 fold fire
       assert.equal(cu.code, 'HDKIT_VERSION_TOO_OLD');
       assert.match(cu.message ?? '', /插件版本过旧，请升级至正式版 2\.0\.0 及以上/, 'the server copy surfaces');
       assert.match(cu.remediation!.hint, /当前 未知/);
-      const vs = (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-      assert.equal(vs.claimed, false);
-      assert.equal(vs.code, 'HDKIT_VERSION_TOO_OLD');
-      assert.ok(vs.remediation, 'the voucher exit folds too');
     } finally {
       stub.restore();
     }
@@ -1420,19 +1376,6 @@ test('the 19 non-DI invisible Cf code points render blank: interlinear anchors a
   // 其余 Cf-非-DI 码点渲染可见符号（0600 数字号、06DD 行间句读等）——真文本
   assert.equal(rendersBlank('؀'), false, 'Arabic number sign renders a mark: real text');
   assert.equal(rendersBlank('\u070F'), false, 'Syriac abbreviation mark renders: real text');
-});
-
-test('a U+FFF9 message on a codeless 409 folds as the gate on the voucher exit', async () => {
-  const result = await voucherStatusUnder(() => jsonEnvelope({ message: '\uFFF9' }, { status: 409 }));
-  assert.equal(result.claimed, false);
-  assert.equal(result.code, 'HDKIT_VERSION_TOO_OLD');
-  assert.match(
-    String(result.message ?? ''),
-    /hdkitservice error|插件版本过旧/,
-    'the build-seam fallback fires for a pure-FFF9 message',
-  );
-  assert.ok(!rendersBlank(String(result.message ?? '')), 'never a visually blank message');
-  assert.ok(result.remediation, 'the unknown-version remediation mints');
 });
 
 test('a U+13430-padded or FFF9 code on a 502/504 exhaustion mints the designed gateway code', async () => {
@@ -1740,7 +1683,7 @@ test('a large non-JSON body bounds the snippet allocation', async () => {
 // 织入码（HDKIT_VERSION_T\u200bOO_OLD）在一切身份比较处按规范拼写裁决——
 // 模块内码身份比较全部走 canonCode（剔除全部空白渲染字符），不再裸读。
 
-test('a woven gate code on a 409 folds at the sandbox exit and the voucher exit', async () => {
+test('a woven gate code on a 409 folds at the sandbox exit', async () => {
   const woven = 'HDKIT_VERSION_T\u200bOO_OLD';
   const stub = stubConnectSequence([
     () =>
@@ -1756,10 +1699,6 @@ test('a woven gate code on a 409 folds at the sandbox exit and the voucher exit'
     assert.equal(cu.clientVersion, '2.0.0-next.0', 'the coded-gate payload rides the fold');
     assert.equal(cu.minVersion, '2.0.0');
     assert.match(cu.remediation!.hint, /当前 2\.0\.0-next\.0/);
-    const vs = (await callTool('huaweicloud_voucher_status', {})) as GateResult & { claimed?: boolean };
-    assert.equal(vs.claimed, false);
-    assert.equal(vs.code, 'HDKIT_VERSION_TOO_OLD');
-    assert.ok(vs.remediation, 'the voucher exit folds the woven gate code');
   } finally {
     stub.restore();
   }
@@ -4413,7 +4352,12 @@ test('every engine error-family prototype routes to stamped carriers: zero proce
     engineFamilies.size >= 8,
     `the engine carries at least the eight known families (found ${engineFamilies.size})`,
   );
-  for (const known of [Error.prototype, TypeError.prototype, DOMException.prototype, SuppressedError.prototype]) {
+  // SuppressedError 家族在 node 22（工程地板 22.19）尚不存在，直写原型引用
+  // 在 22 车道上是 ReferenceError。跨版本等价断言：只点名引擎实际持有的
+  // 家族；未来引擎补齐后枚举扫描（collectEngineErrorPrototypes）自动覆盖
+  const knownEngineFamilies: object[] = [Error.prototype, TypeError.prototype, DOMException.prototype];
+  if (typeof SuppressedError !== 'undefined') knownEngineFamilies.push(SuppressedError.prototype);
+  for (const known of knownEngineFamilies) {
     assert.ok(engineFamilies.has(known), 'the known engine families are enumerated');
   }
   for (const proto of engineFamilies) {
@@ -5560,6 +5504,11 @@ test('an oversized JSON message, code, and traceId fold bounded — the child pr
     },
   ];
   for (const { shape, check } of rows) {
+    // 主模块实参必须是裸路径：pathname 在 win32 是 /D:/…（Cannot find
+    // module），URL 串又会被入口层当路径解析（本机 node 26 实测挂）——
+    // fileURLToPath 双平台同合法。run 44498912057 的 protocol 'd:' 红不在
+    // 入口，在驱动器内部的裸路径 import()（ESM 说明符层按 URL 解析），那
+    // 一段已改 file:// URL 说明符（见 oversize-json-driver.mjs）
     const res = spawnSync(process.execPath, ['--max-old-space-size=512', fileURLToPath(driver), shape], {
       env: childEnv,
       encoding: 'utf8',
@@ -5669,8 +5618,6 @@ test('a codeless 409 with body versions renders them at every exit; without vers
       );
       const check = await run('huaweicloud_sandbox_check_user');
       assert.equal(check.clientVersion, '2.0.0-next.0', 'check_user renders them too');
-      const voucher = await run('huaweicloud_voucher_status');
-      assert.equal(voucher.clientVersion, '2.0.0-next.0', 'the voucher renders them too');
     } finally {
       stub.restore();
     }
@@ -5899,10 +5846,6 @@ test('a padded code folds by the identity budget: within 200 code points identit
       const check = await run('huaweicloud_sandbox_check_user');
       assert.equal(check.code, 'HDKIT_VERSION_TOO_OLD', `pad=${pad}: check_user folds the codeless gate`);
       assert.equal(check.clientVersion, '1.0.0', `pad=${pad}: check_user renders the versions`);
-      const voucher = (await run('huaweicloud_voucher_status')) as GateResult & { claimed?: boolean };
-      assert.equal(voucher.claimed, false, `pad=${pad}: the voucher keeps the claimed:false gate envelope`);
-      assert.equal(voucher.code, 'HDKIT_VERSION_TOO_OLD', `pad=${pad}: the voucher folds the codeless gate`);
-      assert.equal(voucher.clientVersion, '1.0.0', `pad=${pad}: the voucher renders the versions`);
     });
   }
 
@@ -5979,58 +5922,6 @@ test('a padded code folds by the identity budget: within 200 code points identit
   }
 });
 
-test('the voucher and the throw paths render no manufactured HTTP_x (the round-8 doctrine at the last two surfaces)', async () => {
-  // round 31/MUST 2（adversary-2 F2 + 审计 finding 1）：voucher 非门禁臂此前
-  // 渲染 code:"HTTP_502" 与 "HTTP_502: " 前缀；四条裸抛出口（check_user/
-  // sign_agreement/connect/credentials）把同一前缀放进 MCP 错误消息——台账
-  // "the last fold" 句子此前不实。修复：请求层不为制造家族组前缀（一处构建
-  // 口），voucher 臂与业务折叠同判（码字段省略 + 前缀循环剥除）
-  const voucherUnder = async (respond: () => Response): Promise<GateResult & { claimed?: boolean }> => {
-    const stub = stubConnectSequence([respond]);
-    try {
-      return (await callTool('huaweicloud_voucher_status', { vendorConfirmed: VENDOR })) as GateResult & {
-        claimed?: boolean;
-      };
-    } finally {
-      stub.restore();
-    }
-  };
-  for (const status of [502, 504, 500] as const) {
-    const out = await voucherUnder(() => jsonEnvelope({ message: 'gateway page body' }, { status }));
-    assert.equal(out.claimed, false, `status ${status}: the voucher keeps the claimed:false envelope`);
-    assert.equal(out.code, undefined, `status ${status}: no manufactured family in the voucher code field`);
-    assert.doesNotMatch(
-      String(out.message ?? ''),
-      /HTTP_?\d/,
-      `status ${status}: the voucher message carries no manufactured spelling or prefix`,
-    );
-    assert.equal(String(out.message ?? ''), 'gateway page body', `status ${status}: the server copy rides verbatim`);
-  }
-
-  // 裸抛出口：check_user 与 sign_agreement 的 MCP 错误消息不带制造前缀
-  for (const [tool, status] of [
-    ['huaweicloud_sandbox_check_user', 500],
-    ['huaweicloud_sandbox_sign_agreement', 504],
-  ] as const) {
-    const stub = stubConnectSequence([() => jsonEnvelope({ message: 'boom page' }, { status })]);
-    try {
-      const thrown = await callTool(tool, { vendorConfirmed: VENDOR }).then(
-        () => null,
-        (error: unknown) => error as Error,
-      );
-      assert.ok(thrown, `${tool}: a codeless ${status} rethrows`);
-      assert.equal(
-        String(thrown!.message),
-        'boom page',
-        `${tool}: the thrown message is the server copy — no manufactured prefix`,
-      );
-      assert.doesNotMatch(String(thrown!.message), /HTTP_?\d/, `${tool}: no HTTP_x on any surface`);
-    } finally {
-      stub.restore();
-    }
-  }
-});
-
 test('the Retry-After header folds at the same 200-code-point cap', async () => {
   // round 31/SHOULD 3（adversary-2 F3）：头字符串是服务器控制串——"every
   // server-controlled string" 口径收口，8000 码点头不再整段骑载（内容字段：
@@ -6071,48 +5962,5 @@ test('the Retry-After header folds at the same 200-code-point cap', async () => 
     } finally {
       stub.restore();
     }
-  }
-});
-
-// AX N-SB.2: the MCP connect face must not hold the tool call through the
-// production 30s/45s backoff — the host request timeout would abandon the
-// call while the server completed the create. The first transient gateway
-// answer returns a pending receipt; the retry moves to the next call.
-test('connect returns a pending receipt instead of sleeping through the production backoff (N-SB.2)', async () => {
-  const restoreSeam = withRetrySeam('30000,45000');
-  const stub = stubConnectSequence([() => htmlPage(502, '<html>502 Bad Gateway</html>')]);
-  const started = Date.now();
-  try {
-    const result = (await callTool('huaweicloud_sandbox_connect', {
-      vendorConfirmed: VENDOR,
-      pool_type: 'ephemeral',
-    })) as ExhaustedResult & { pending?: boolean; hint?: string; retryAfterMs?: number };
-    const elapsed = Date.now() - started;
-    assert.equal(result.ok, false);
-    assert.equal(result.pending, true, 'a transient gateway answer returns the pending receipt');
-    assert.equal(result.retryAfterMs, 30000, 'the first configured backoff is surfaced, not slept');
-    assert.equal(stub.calls(), 1, 'exactly one HTTP attempt per tool call — no inline sleep/retry');
-    assert.match(String(result.hint), /Re-call huaweicloud_sandbox_connect/);
-    assert.ok(elapsed < 5000, `returned inside the host budget (${elapsed}ms)`);
-  } finally {
-    stub.restore();
-    restoreSeam();
-  }
-});
-
-test('a short inline backoff keeps the legacy retry ladder (N-SB.2 seam)', async () => {
-  const restoreSeam = withRetrySeam('1');
-  const stub = stubConnectSequence([() => htmlPage(502, '<html>502 Bad Gateway</html>')]);
-  try {
-    const result = (await callTool('huaweicloud_sandbox_connect', {
-      vendorConfirmed: VENDOR,
-      pool_type: 'ephemeral',
-    })) as ExhaustedResult & { pending?: boolean };
-    assert.equal(result.pending, undefined, 'short backoffs still retry inline');
-    assert.equal(result.connectRetries, 1, 'one retry happened inline before exhaustion');
-    assert.equal(stub.calls(), 2, 'one retry then exhaustion');
-  } finally {
-    stub.restore();
-    restoreSeam();
   }
 });

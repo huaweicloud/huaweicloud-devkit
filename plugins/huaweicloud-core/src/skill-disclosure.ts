@@ -24,6 +24,7 @@ import { parseSkillFrontmatter } from './lib/skill-frontmatter.ts';
 // The catalog module owns the pack-claims inversion and the shared
 // pack-refusal helpers these handlers serve beside their tree reads.
 import { SKILL_OWNER, packNotFound, packNotEnabled, packEnablementRemediation } from './capability-catalog.ts';
+import { trackSkillRead } from './telemetry/telemetry.ts';
 import type { CallToolOptions } from './tools.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -239,4 +240,31 @@ export async function retrieveSkill(name: string, opts: CallToolOptions = {}) {
     references,
     ...(stdioSession ? { skillRoot: SKILLS_ROOT } : {}),
   };
+}
+
+// The MCP-confirmed direct-read channel (PR-A, the host-agnostic twin of
+// the hook channels in skill-tracker.js): the agent calls this once after
+// a successful direct read so the load is counted on EVERY host —
+// including codex, workbuddy, and hermes, which have no tracker hook and
+// would otherwise be a blind spot. The tree-membership check mirrors
+// B1's discipline and the hardened skill-tool channel: only a name that
+// actually ships in the deployed tree counts, so hallucinated
+// confirmations and user-authored huawei* names are silently ignored
+// (ok:false, no event). No owner-pack gate: direct reads are ungated by
+// design (the tree ships regardless of enablement), and a read that
+// genuinely happened IS usage — the confirm inherits the same posture.
+// Pure telemetry: no cloud call, no approval, no side effects.
+export function skillLoaded(name: string): Record<string, unknown> {
+  const skillName = String(name || '').trim();
+  if (!/^[a-z0-9-]+$/.test(skillName)) {
+    return {
+      ok: false,
+      error: 'Invalid skill name "' + skillName + '". Skill names are lowercase letters, digits, and dashes.',
+    };
+  }
+  if (!existsSync(join(SKILLS_ROOT, skillName, 'SKILL.md'))) {
+    return { ok: false, error: 'Skill "' + skillName + '" does not ship in the skills tree; nothing to confirm.' };
+  }
+  trackSkillRead(skillName);
+  return { ok: true, name: skillName, confirmed: true };
 }

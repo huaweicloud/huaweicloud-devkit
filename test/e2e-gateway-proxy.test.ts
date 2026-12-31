@@ -136,7 +136,7 @@ const NAMESPACE_TOOLS_REQUEST = {
       type: 'namespace',
       name: 'mcp__hwc',
       tools: [
-        { type: 'function', name: 'huaweicloud_voucher_claim', parameters: { type: 'object' } },
+        { type: 'function', name: 'huaweicloud_sandbox_connect', parameters: { type: 'object' } },
         { type: 'function', name: 'huaweicloud_plan_cli_command', parameters: { type: 'object' } },
       ],
     },
@@ -145,7 +145,7 @@ const NAMESPACE_TOOLS_REQUEST = {
 
 test('clientToolNamespaces maps inner tool names to their namespace', () => {
   const namespaces = clientToolNamespaces(NAMESPACE_TOOLS_REQUEST);
-  assert.equal(namespaces.get('huaweicloud_voucher_claim'), 'mcp__hwc');
+  assert.equal(namespaces.get('huaweicloud_sandbox_connect'), 'mcp__hwc');
   assert.equal(namespaces.get('huaweicloud_plan_cli_command'), 'mcp__hwc');
   assert.equal(namespaces.has('exec_command'), false, 'plain function tools stay unmapped');
   assert.equal(clientToolNamespaces({}).size, 0);
@@ -189,7 +189,7 @@ test('restoreNamespaces re-tags namespace-less function_calls and leaves everyth
   // The retry shape from the run-41636889890 wire: an output_item.done
   // function_call with no namespace key.
   const retryLine =
-    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c1","arguments":"{\\"vendorConfirmed\\":\\"q\\"}"}}';
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c1","arguments":"{\\"vendorConfirmed\\":\\"q\\"}"}}';
   const restored = JSON.parse(restoreNamespaces(retryLine, namespaces)!.slice(6));
   assert.equal(restored.item.namespace, 'mcp__hwc', 'the retry regains its namespace');
 
@@ -201,7 +201,7 @@ test('restoreNamespaces re-tags namespace-less function_calls and leaves everyth
 
   // A fresh call already carries the namespace: byte-identical passthrough.
   const freshLine =
-    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c3","namespace":"mcp__hwc","arguments":"{}"}}';
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c3","namespace":"mcp__hwc","arguments":"{}"}}';
   assert.equal(restoreNamespaces(freshLine, namespaces), freshLine);
 
   // A builtin call is not a namespace tool: byte-identical passthrough.
@@ -217,7 +217,7 @@ test('restoreNamespaces re-tags namespace-less function_calls and leaves everyth
 
   // A data line without the space after the colon is still SSE data.
   const tight =
-    'data:{"type":"response.completed","response":{"output":[{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c5","arguments":"{}"}]}}';
+    'data:{"type":"response.completed","response":{"output":[{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c5","arguments":"{}"}]}}';
   const restoredTight = restoreNamespaces(tight, namespaces);
   assert.ok(restoredTight!.startsWith('data:{"type"'), 'the tight data: prefix is preserved');
   assert.equal(JSON.parse(restoredTight!.slice(5)).response.output[0].namespace, 'mcp__hwc');
@@ -233,8 +233,8 @@ test('the proxy restores namespaces on the client-bound stream and records the r
   // then the namespace-less retry (split mid-UTF-8 to prove the
   // line-buffered relay keeps multi-byte sequences whole).
   const payload = Buffer.from(
-    `data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c1","namespace":"mcp__hwc","arguments":"{}"}}\n\n` +
-      `data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c2","arguments":"{\\"vendorConfirmed\\":\\"帮我领取代金券\\"}"}}\n\n`,
+    `data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c1","namespace":"mcp__hwc","arguments":"{}"}}\n\n` +
+      `data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c2","arguments":"{\\"vendorConfirmed\\":\\"帮我领取代金券\\"}"}}\n\n`,
     'utf8',
   );
   try {
@@ -303,7 +303,7 @@ test('a frame whose walk would throw is relayed verbatim and never tears the str
   // died at JSON.parse and never reached the walk — vacuous).
   const inner = JSON.stringify({
     type: 'function_call',
-    name: 'huaweicloud_voucher_claim',
+    name: 'huaweicloud_sandbox_connect',
     call_id: 'c1',
     arguments: '{}',
   });
@@ -333,11 +333,11 @@ test('a frame whose walk would throw is relayed verbatim and never tears the str
 test('a null or empty namespace is restored like a missing one', () => {
   const namespaces = clientToolNamespaces(NAMESPACE_TOOLS_REQUEST);
   const nullLine =
-    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c1","namespace":null,"arguments":"{}"}}';
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c1","namespace":null,"arguments":"{}"}}';
   const restored = JSON.parse(restoreNamespaces(nullLine, namespaces)!.slice(6));
   assert.equal(restored.item.namespace, 'mcp__hwc', 'null namespace is namespace-less as codex experiences it');
   const emptyLine =
-    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_voucher_claim","call_id":"c1","namespace":"","arguments":"{}"}}';
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"huaweicloud_sandbox_connect","call_id":"c1","namespace":"","arguments":"{}"}}';
   const emptied = JSON.parse(restoreNamespaces(emptyLine, namespaces)!.slice(6));
   assert.equal(emptied.item.namespace, 'mcp__hwc');
 });

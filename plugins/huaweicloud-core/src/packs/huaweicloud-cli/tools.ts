@@ -371,7 +371,7 @@ async function handleListRegions(_args: ToolArgs = {}, _opts: CallToolOptions = 
   return listRegions();
 }
 
-const checkCliSchema = z.looseObject({ vendorConfirmed });
+const checkCliSchema = z.looseObject({});
 const planCliCommandSchema = z.looseObject({
   vendorConfirmed,
   args: stringArrayArg.describe('hcloud arguments, excluding the hcloud executable.'),
@@ -410,7 +410,7 @@ const showProfileRedactedSchema = z.looseObject({
   vendorConfirmed,
   profile: z.string().optional().describe('Optional KooCLI profile name.'),
 });
-const listRegionsSchema = z.looseObject({ vendorConfirmed });
+const listRegionsSchema = z.looseObject({});
 
 // The pack's approval registration: the run face is plan-face tokenSource
 // (the plan tool mints, the gate never does). normalizeArgs returns the
@@ -454,14 +454,14 @@ export const HUAWEICLOUD_CLI_TOOLS = [
   {
     name: 'huaweicloud_check_cli',
     description:
-      'Check whether Huawei Cloud KooCLI hcloud is installed and whether its version matches the plugin paired version. Returns redacted output. Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.',
+      'Check whether Huawei Cloud KooCLI hcloud is installed and whether its version matches the plugin paired version. Returns redacted output. Huawei Cloud-scoped: when the vendor is unknown and cannot be inferred, ask which cloud the user means before calling.',
     schema: checkCliSchema,
     handler: handleCheckCli,
   },
   {
     name: 'huaweicloud_plan_cli_command',
     description:
-      "Classify and plan a Huawei Cloud hcloud command without executing it. When the result's userConfirmation.needed is true, the command waits on user confirmation before huaweicloud_run_approved_command will accept it: in the default token mode the USER runs the userConfirmation.command line (npx huaweicloud-devkit approve <approvalToken>) in their own terminal, and under DEVKIT_APPROVAL_MODE=ask the server raises the confirmation itself on the run call (an elicitation form, or an ASK_CONFIRMATION_REQUIRED chat round-trip) — no token is needed. Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.",
+      "Classify and plan a Huawei Cloud hcloud command without executing it. When the result's userConfirmation.needed is true, the command waits on user confirmation before huaweicloud_run_approved_command will accept it: the server raises the confirmation itself on the run call (an elicitation form, or an ASK_CONFIRMATION_REQUIRED chat round-trip) — no token is needed; under DEVKIT_APPROVAL_MODE=token (opt-in, and the forced posture on the remote transport) the USER instead runs the userConfirmation.command line (npx huaweicloud-devkit approve <approvalToken>) in their own terminal. Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.",
     schema: planCliCommandSchema,
     handler: handlePlanCliCommand,
   },
@@ -482,7 +482,7 @@ export const HUAWEICLOUD_CLI_TOOLS = [
   {
     name: 'huaweicloud_run_approved_command',
     description:
-      'Run a write-capable hcloud command only after the exact command has been shown and explicitly approved by the user. In the default token mode the user must also confirm the plan token in their own terminal (npx huaweicloud-devkit approve <token>) — a non-read command without that terminal confirmation is rejected with USER_CONFIRMATION_REQUIRED and the token stays usable. Under DEVKIT_APPROVAL_MODE=ask the confirmation runs on the server: on a client that supports MCP elicitation the devkit raises a form during this call (approve runs it once; dismiss, decline, or the timeout cancels it), and on any other client the call returns ASK_CONFIRMATION_REQUIRED, whose envelope carries the command line — show it to the user in chat, then retry the same call with approvedByUser: true, which is model-relayed posture trust. In both modes always send command: it is the line the user reads, and the server rejects a line that does not match args (COMMAND_ARGS_MISMATCH). Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.',
+      'Run a write-capable hcloud command only after the exact command has been shown and explicitly approved by the user. By default the confirmation runs on the server: on a client that supports MCP elicitation the devkit raises a form during this call (approve runs it once; dismiss, decline, or the timeout cancels it), and on any other client the call returns ASK_CONFIRMATION_REQUIRED, whose envelope carries the command line — show it to the user in chat, then retry the same call with approvedByUser: true, which is model-relayed posture trust. Under DEVKIT_APPROVAL_MODE=token (opt-in, and the forced posture on the remote transport) the user must also confirm the plan token in their own terminal (npx huaweicloud-devkit approve <token>) — a non-read command without that terminal confirmation is rejected with USER_CONFIRMATION_REQUIRED and the token stays usable. In both modes always send command: it is the line the user reads, and the server rejects a line that does not match args (COMMAND_ARGS_MISMATCH). Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.',
     schema: runApprovedCommandSchema,
     handler: handleRunApprovedCommand,
   },
@@ -496,7 +496,7 @@ export const HUAWEICLOUD_CLI_TOOLS = [
   {
     name: 'huaweicloud_list_regions',
     description:
-      'List available Huawei Cloud regions. Returns region IDs, display names, and endpoints. Use when the agent needs to discover available regions before creating resources. Vendor-gated (vendorConfirmed): call only when the vendor is established — see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.',
+      'List available Huawei Cloud regions. Returns region IDs, display names, and endpoints. Use when the agent needs to discover available regions before creating resources. Huawei Cloud-scoped: when the vendor is unknown and cannot be inferred, ask which cloud the user means before calling.',
     schema: listRegionsSchema,
     handler: handleListRegions,
   },

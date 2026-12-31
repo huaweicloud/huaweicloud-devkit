@@ -168,10 +168,10 @@ test(
 );
 
 test('hermes surgery preserves the DEVKIT_PACKS posture line from install --packs', () => {
-  const { home, configPath } = fakeHermesHome('voucher');
+  const { home, configPath } = fakeHermesHome('obs');
   withModelEnv(() => rewriteHermesMcpArgs(home));
   const content = readFileSync(configPath, 'utf8');
-  assert.ok(content.includes('DEVKIT_PACKS: "voucher"'), 'the posture line must survive the args rewrite');
+  assert.ok(content.includes('DEVKIT_PACKS: "obs"'), 'the posture line must survive the args rewrite');
   // The surgery is a once-per-attempt operation over the installer-shaped
   // config (fresh home per attempt, the codex contract): a second pass must
   // refuse loudly rather than run beside its own loader form.

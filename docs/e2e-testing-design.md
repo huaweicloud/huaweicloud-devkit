@@ -2,8 +2,8 @@
 
 The suite lives in `test/e2e/`, gated by `E2E_ENABLE=1` (`npm run test:e2e`),
 and runs in CI on three lanes as a two-driver matrix (`E2E_AGENT` selects
-the leg, default opencode): nightly on v2, every push to v2, and an opt-in
-`run-e2e` label for same-repo PRs into v2 (never in the required PR gate).
+the leg, default opencode): nightly on dev, every push to dev, and an opt-in
+`run-e2e` label for same-repo PRs into dev (never in the required PR gate).
 It is the mechanism-verification tier of the agent-level test story; the
 real-cloud guidance tier is `test/huaweicloud-agent-toolkit-test/` (see
 Division of labor below).
@@ -179,17 +179,17 @@ files are never copied. Local config: gitignored `test/e2e/.env`.
   Covering it needs a product seam (an `HUAWEICLOUD_MARKETPLACE_INDEX`-style
   override); until one lands, this tool has no E2E case.
 - **LLM cost/latency**: a single case takes 1 to 4 min with an attempts cap
-  of 2. A full opencode leg covers all 33 cases; the 31-case leg measured
-  ~34-40 min wall clock (first-attempt passes), extrapolated to ~38-45 min
-  for 33 pending the first nightly (the codex leg covers 31 cases plus 2
+  of 2. A full opencode leg covers all 31 cases; the 29-case leg measured
+  ~32-37 min wall clock (first-attempt passes), extrapolated to ~34-40 min
+  for 31 pending the first nightly (the codex leg covers 29 cases plus 2
   recorded skips — the installPacks channel has no codex write path —
   with ~18.6k base tokens per model turn, timing likewise extrapolated).
-  Per-attempt budget caps sum to 155 min single-pass / 310 min worst case
-  for opencode (147/294 for codex), plus the first-assertion challenge's
+  Per-attempt budget caps sum to 147 min single-pass / 294 min worst case
+  for opencode (139/278 for codex), plus the first-assertion challenge's
   one extra model turn per case-session (measured seconds-to-tens;
-  worst-case ≈ +20 min on the all-attempts matrix). Treat the 360-min CI
+  worst-case ≈ +19 min on the all-attempts matrix). Treat the 360-min CI
   job timeout as tight: the worst-case budget sum already consumes its
-  headroom once the 66 install/teardown cycles (tens of seconds each,
+  headroom once the 62 install/teardown cycles (tens of seconds each,
   riding OUTSIDE the per-attempt timeoutMs) and the pre-suite steps (npm
   ci, pinned CLI installs, pack + prefix install) are counted — and a
   job-timeout kill is signal death, which skips the report `finally`.
@@ -389,7 +389,7 @@ reads through the terminal (the PATH shim records them; the vendor
 gate cannot see that face).
 
 CI posture: the hermes leg is nightly/dispatch-only (staged rollout —
-the job-level `if` keeps it off the push-to-v2 and `run-e2e` label
+the job-level `if` keeps it off the push-to-dev and `run-e2e` label
 lanes; `test/structure-adopted.test.ts` pins that gating). The install
 step pins install.sh to the exact spike-validated commit
 (`--commit bf0203a794a0...`, v0.22.5) and prepares the machine-scoped
@@ -456,7 +456,7 @@ diagnostics with it):
   plus per-case catches turn harness crashes into `runnerError` case
   verdicts — the stack rides the attempt's stdout instead of killing the
   process. Three consecutive runner-error cases abort the suite (a
-  systematic crash must not burn 33 × install + LLM budget); pure infra red
+  systematic crash must not burn 31 × install + LLM budget); pure infra red
   exits 2, product red exits 1.
 - **Disclosure liveness mode.** Cases whose expected outcome IS zero
   boundary activity (the vendor-ambiguity guard,
@@ -539,14 +539,14 @@ run so drift between the two sources is visible, not silent. Each leg's
 run step greps the runner's driver echo so an `E2E_AGENT` wiring miss
 fails loud instead of passing as a green duplicate of the other driver.
 
-The workflow file must stay byte-identical on main and v2, and a drift-guard
+The workflow file must stay byte-identical on main and dev, and a drift-guard
 step inside the run fails loud on skew once both copies exist — a missing
 main copy is the bootstrap window (warn and pass). Land workflow changes
-main first, then v2: main-side landings trigger no automatic lane (the cron
-reads main's copy but fires once a night), while the v2-side push lane runs
+main first, then dev: main-side landings trigger no automatic lane (the cron
+reads main's copy but fires once a night), while the dev-side push lane runs
 immediately and goes green against the already-landed main copy. Schedule
 and dispatch events read main's registered copy (schedule only fires from
-the default branch) and check out v2 — the suite's bloodline — while push
+the default branch) and check out dev — the suite's bloodline — while push
 and pull_request events read the pushed ref's own copy. PR runs are opt-in
 via the `run-e2e` label (same-repo PRs only; fork PRs skip, they cannot see
 the secret), and a labeled PR re-runs on every synchronize. Concurrency is
@@ -559,8 +559,8 @@ so the nightly cron is dormant — schedule fires only from the default
 branch). The first main landing activates the nightly as a two-leg matrix
 (~80 min LLM per night) and arms the strict drift guard. While the window
 is open the guard is lenient, so the safe sequence for THIS landing is:
-merge the v2 PR (carrying code plus the workflow), validate the matrix on
+merge the dev PR (carrying code plus the workflow), validate the matrix on
 the PR ref via the `run-e2e` label, then land the byte-identical workflow
-on main — the cron activates against a v2 that already matches, so no
+on main — the cron activates against a dev that already matches, so no
 skew window exists. The steady-state main-first rule applies once both
 copies exist.

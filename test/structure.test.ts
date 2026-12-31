@@ -5,7 +5,12 @@ import { join, relative } from 'node:path';
 import test from 'node:test';
 
 import { fixtureDir } from './fixture-dir.ts';
-import { APPROVAL_TOOLS, APPROVAL_CLASSIFIED_TOOLS } from '../plugins/huaweicloud-core/src/approval-roster.ts';
+import {
+  APPROVAL_TOOLS,
+  APPROVAL_CLASSIFIED_TOOLS,
+  HOOK_SKIP_TOOLS,
+  isHookSkipCall,
+} from '../plugins/huaweicloud-core/src/approval-roster.ts';
 import { APPROVAL_SPECS } from '../plugins/huaweicloud-core/src/packs/registry.ts';
 import { TOOL_DEFINITIONS } from '../plugins/huaweicloud-core/src/tools.ts';
 import type { JscpdBaseline, JscpdConfig, JscpdReport, PackageJson, PackageLock } from './structure-helpers.ts';
@@ -28,6 +33,35 @@ test('the approval roster only names real tools and the classified list is a sub
       `classified tool ${name} must also be on the approval roster`,
     );
   }
+});
+
+test('the feedback tool stays outside the approval roster and is hook-skipped by name plus shape', () => {
+  // Feedback keeps its own digest-only preview/confirmToken gate. It must not
+  // acquire an approval spec/roster row (which would create a second consent
+  // surface and ledger rows), and the hook skip must stay shape-scoped so a
+  // command stuffed on the same name cannot borrow the exempt class.
+  const known = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
+  assert.ok(known.has('huaweicloud_submit_feedback'), 'the feedback tool must be registered');
+  assert.ok(
+    !(APPROVAL_TOOLS as ReadonlyArray<string>).includes('huaweicloud_submit_feedback'),
+    'feedback must stay outside the approval roster',
+  );
+  assert.ok(
+    (HOOK_SKIP_TOOLS as ReadonlyArray<string>).includes('huaweicloud_submit_feedback'),
+    'feedback must be on the hook skip list',
+  );
+  assert.equal(isHookSkipCall('mcp__huaweicloud-devkit_huaweicloud_submit_feedback', { content: 'user prose' }), true);
+  assert.equal(isHookSkipCall('huaweicloud_submit_feedback', { content: 'user prose' }), true);
+  assert.equal(
+    isHookSkipCall('mcp__huaweicloud-devkit_huaweicloud_submit_feedback', {
+      content: 'user prose',
+      command: 'hcloud ECS DeleteServers --server.id=x',
+    }),
+    false,
+    'a command-bearing payload must not take the skip',
+  );
+  assert.equal(isHookSkipCall('Bash', { content: 'user prose' }), false, 'Bash is never skipped by shape');
+  assert.equal(isHookSkipCall('mcp__huaweicloud-devkit_huaweicloud_submit_feedback', {}), false);
 });
 
 test('every approval spec is rostered: the spread-merge direction the satisfies check cannot see (round-10 finding 2)', () => {
@@ -839,4 +873,19 @@ test('no conflict-marker residue survives in tracked text files (prettier-launde
     }
   }
   assert.deepEqual(offenders, [], 'conflict-marker residue found');
+});
+
+test('the core skill storage row splits block storage/EVS, objects, and backups across the three owning skills (#1065 D10-3)', () => {
+  // #1065 D10-3 changed the Sub-skill Registry storage row so disk-shaped
+  // intents stop being handed wholesale to obs/cbr: block storage/EVS rides
+  // huawei-ecs, objects/buckets/static hosting ride huawei-obs, backups/
+  // vaults/restores ride huawei-cbr. AGENTS.md requires a test guard for any
+  // SKILL.md edit — without this the three-way split can silently regress to
+  // the old two-target row while every other gate stays green.
+  const core = readSource(join('src', 'packs', 'core', 'skills', 'huaweicloud-core', 'SKILL.md'));
+  const storageRow = core.split('\n').find((line) => line.startsWith('| storage'));
+  assert.ok(storageRow, 'the core skill carries a storage registry row');
+  assert.match(storageRow, /Block storage \/ EVS disks -> huawei-ecs/, 'block storage/EVS hands off to huawei-ecs');
+  assert.match(storageRow, /objects, buckets, static hosting -> huawei-obs/, 'object storage hands off to huawei-obs');
+  assert.match(storageRow, /backups, vaults, restores -> huawei-cbr/, 'backups/restores hand off to huawei-cbr');
 });

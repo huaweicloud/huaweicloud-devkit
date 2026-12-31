@@ -15,13 +15,14 @@ import {
   copyServerPayload,
   deployWord,
   installRuntimeDeps,
-  mcpServerInstalled,
   removeIfExists,
   removeSkillsDirIfEmpty,
   serverSkillCount,
   type DeployMode,
 } from '../install-payload.ts';
 import { dshPatchConfigured, ensureDshMcpPatch, removeDshMcpPatch } from './dsh-patch.ts';
+import { paintOut } from '../lib/color.ts';
+import { payloadBaseStatusLines, skillsStatusLine, statusLine } from '../payload-status.ts';
 
 function commandAvailable(command: string, args: string[] = ['--version']): boolean {
   try {
@@ -83,7 +84,7 @@ function tryInstallDshMcpClient(): boolean {
       return true;
     }
     const err = `${asText(r.stderr || '')}${asText(r.stdout || '')}`.trim().split(/\r?\n/).slice(-2).join(' ');
-    console.log(`  \x1b[33m[WARN]\x1b[0m DSH MCP client auto-install failed${err ? `: ${err}` : ''}`);
+    console.log(`  ${paintOut('33', `[WARN]`)} DSH MCP client auto-install failed${err ? `: ${err}` : ''}`);
   }
   if (commandAvailable('pnpm') && existsSync(join(dshProfileDir(), 'package.json'))) {
     const r = spawnSync('pnpm', ['--dir', dshProfileDir(), 'add', '@deepseek-ai/dsh-mcp-client'], {
@@ -96,7 +97,7 @@ function tryInstallDshMcpClient(): boolean {
       return true;
     }
   }
-  console.log('  \x1b[33m[WARN]\x1b[0m DSH MCP client package not detected.');
+  console.log(`  ${paintOut('33', `[WARN]`)} DSH MCP client package not detected.`);
   console.log('  Manual: npx @deepseek-ai/dsh plugin --profile web add @deepseek-ai/dsh-mcp-client');
   console.log('  If pnpm is missing, run: corepack enable pnpm');
   return false;
@@ -133,21 +134,9 @@ export function uninstallDsh(removeOwnedSkills: (dir: string) => number): void {
 
 export function dshStatus(): void {
   const pluginDir = dshPluginsDir();
-  console.log(
-    `  MCP Server: ${mcpServerInstalled(pluginDir) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Safety Policy: ${existsSync(join(pluginDir, 'safety', 'policy.json')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(
-    `  Hook Plugin: ${existsSync(join(pluginDir, 'hook-plugin.mjs')) ? '\x1b[32mInstalled\x1b[0m' : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  const skillCount = serverSkillCount(pluginDir);
-  console.log(
-    `  Skills: ${skillCount > 0 ? `\x1b[32m${skillCount} installed\x1b[0m` : '\x1b[31mNot installed\x1b[0m'}`,
-  );
-  console.log(`  DSH patch: ${dshPatchConfigured() ? '\x1b[32mConfigured\x1b[0m' : '\x1b[31mNot configured\x1b[0m'}`);
-  console.log(
-    `  DSH MCP client package: ${dshMcpClientAvailable() ? '\x1b[32mDetected\x1b[0m' : '\x1b[33mCheck DSH profile\x1b[0m'}`,
-  );
+  payloadBaseStatusLines(pluginDir);
+  console.log(statusLine('Hook Plugin', existsSync(join(pluginDir, 'hook-plugin.mjs')), 'Installed', 'Not installed'));
+  console.log(skillsStatusLine(serverSkillCount(pluginDir)));
+  console.log(statusLine('DSH patch', dshPatchConfigured(), 'Configured', 'Not configured'));
+  console.log(statusLine('DSH MCP client package', dshMcpClientAvailable(), 'Detected', 'Check DSH profile', '33'));
 }

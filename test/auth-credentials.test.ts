@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import {
   globalCredentialsPath,
@@ -12,11 +12,14 @@ import {
   getParentCwd,
   parseStsExpiry,
   pickDevkitMcpServer,
+  readCodeArtsCredentials,
   resolveCredentials,
   resolveCredentialsWithRuntime,
   setRuntimeCredentials,
+  restoreGlobalCredentialsBackup,
 } from '../plugins/huaweicloud-core/src/auth/credentials.ts';
-import { withCodeArtsHome, withCodeArtsProject, withTempHome } from './auth-credentials-harness.ts';
+import { cmdAuthInit } from '../plugins/huaweicloud-core/src/auth/init-cli.ts';
+import { FAKE_HCLOUD, withCodeArtsHome, withCodeArtsProject, withTempHome } from './auth-credentials-harness.ts';
 
 test('resolveCredentials prefers environment and falls back to vault', () => {
   withTempHome((home) => {
@@ -38,6 +41,17 @@ test('resolveCredentials prefers environment and falls back to vault', () => {
     // #900: HDKIT_CRED_MISSING now carries the unified Chinese messageZh.
     assert.throws(() => resolveCredentials({}), /未配置华为云凭证/);
     assert.ok(!home.includes('\0'));
+  });
+});
+
+test('resolveCredentials prefers HUAWEICLOUD_REGION over HW_REGION (#1158 D1-68)', () => {
+  withTempHome(() => {
+    process.env.HW_ACCESS_KEY = 'ENV_AK';
+    process.env.HW_SECRET_KEY = 'ENV_SK';
+    process.env.HW_REGION = 'cn-north-4';
+    process.env.HUAWEICLOUD_REGION = 'cn-south-1';
+    const creds = resolveCredentials();
+    assert.equal(creds?.region, 'cn-south-1');
   });
 });
 
@@ -422,4 +436,85 @@ test('S1 reads the legacy config tree only when the state tree has no credential
     rmSync(home, { recursive: true, force: true });
     rmSync(state, { recursive: true, force: true });
   }
+});
+
+test('HUAWEICLOUD_REGION wins over the HW_REGION alias in process env (#1158 D1-68)', () => {
+  withTempHome(() => {
+    clearRuntimeCredentials();
+    process.env.HW_ACCESS_KEY = 'ENV_AK';
+    process.env.HW_SECRET_KEY = 'ENV_SK';
+    process.env.HUAWEICLOUD_REGION = 'cn-north-4';
+    process.env.HW_REGION = 'cn-south-1';
+    assert.equal(resolveCredentials()?.region, 'cn-north-4');
+
+    // An empty official name must not mask the populated alias (`||`, not `??`).
+    process.env.HUAWEICLOUD_REGION = '';
+    assert.equal(resolveCredentials()?.region, 'cn-south-1');
+  });
+});
+
+test('CodeArts mcp_settings region also prefers HUAWEICLOUD_REGION (#1158 D1-68)', () => {
+  withTempHome((home) => {
+    mkdirSync(join(home, '.codeartsdoer', 'mcp'), { recursive: true });
+    writeFileSync(
+      join(home, '.codeartsdoer', 'mcp', 'mcp_settings.json'),
+      JSON.stringify({
+        mcpServers: {
+          'huaweicloud-devkit': {
+            env: {
+              HW_ACCESS_KEY: 'CODEARTS_AK',
+              HW_SECRET_KEY: 'CODEARTS_SK',
+              HUAWEICLOUD_REGION: 'cn-north-4',
+              HW_REGION: 'cn-south-1',
+            },
+          },
+        },
+      }),
+    );
+    const previous = process.env.CODEARTS_PROJECT_DIR;
+    process.env.CODEARTS_PROJECT_DIR = home;
+    try {
+      assert.equal(readCodeArtsCredentials()?.region, 'cn-north-4');
+    } finally {
+      if (previous === undefined) delete process.env.CODEARTS_PROJECT_DIR;
+      else process.env.CODEARTS_PROJECT_DIR = previous;
+    }
+  });
+});
+
+// ── #572 B-03: auth init rerun must back up the existing S1 before overwrite ──
+
+test('auth init backs up the existing S1 before overwriting it (B-03)', async () => {
+  await withTempHome(async (home) => {
+    writeGlobalCredentials({ ak: 'INIT_OLD_AK', sk: 'INIT_OLD_SK', region: 'cn-south-1' });
+    process.env.HW_ACCESS_KEY = 'INIT_NEW_AK';
+    process.env.HW_SECRET_KEY = 'INIT_NEW_SK';
+    process.env.HW_REGION = 'cn-north-4';
+    process.env.HCLOUD_BIN = process.execPath;
+    process.env.HCLOUD_BIN_ARGS_JSON = JSON.stringify([FAKE_HCLOUD]);
+    process.env.HCLOUD_FAKE_LOG = join(home, 'hcloud.log');
+
+    const previousLog = console.log;
+    const previousError = console.error;
+    console.log = () => {};
+    console.error = () => {};
+    try {
+      await cmdAuthInit();
+    } finally {
+      console.log = previousLog;
+      console.error = previousError;
+    }
+
+    assert.equal(readGlobalCredentials()?.ak, 'INIT_NEW_AK');
+    assert.equal(readGlobalCredentials()?.sk, 'INIT_NEW_SK');
+    const bakPath = `${globalCredentialsPath()}.bak`;
+    assert.equal(existsSync(bakPath), true, 'rerunning auth init must back up the previous S1');
+    const bak = JSON.parse(readFileSync(bakPath, 'utf8')) as { ak?: string; sk?: string; region?: string };
+    assert.equal(bak.ak, 'INIT_OLD_AK');
+    assert.equal(bak.sk, 'INIT_OLD_SK');
+    assert.equal(bak.region, 'cn-south-1');
+    assert.equal(restoreGlobalCredentialsBackup(), true);
+    assert.equal(readGlobalCredentials()?.ak, 'INIT_OLD_AK');
+    assert.equal(readGlobalCredentials()?.sk, 'INIT_OLD_SK');
+  });
 });

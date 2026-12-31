@@ -1,21 +1,38 @@
 {
   "version": "0.1.0",
   "secretKeyNamePatterns": [
-    "access[_-]?key",
-    "secret[_-]?key",
-    "security[_-]?token",
-    "x[_-]?auth[_-]?token",
+    "access[^\\s,;:=\"'\\\\/]*key(?:[^\\s,;:=\"'\\\\/]*(?:id|secret))?",
+    "secret[^\\s,;:=\"'\\\\/]*key",
+    "secret[^\\s,;:=\"'\\\\/]*string",
+    "secret[^\\s,;:=\"'\\\\/]*binary",
+    "secret[^\\s,;:=\"'\\\\/]*text",
+    "api[^\\s,;:=\"'\\\\/]*key",
+    "security[^\\s,;:=\"'\\\\/]*token",
+    "x[^\\s,;:=\"'\\\\/]*auth[^\\s,;:=\"'\\\\/]*token",
     "authorization",
     "password",
     "passwd",
+    "pwd",
+    "admin[_-]?pass",
     "token",
     "credential",
-    "private[_-]?key",
+    "private[^\\s,;:=\"'\\\\/]*key",
     "user[_-]?data",
     "metadata",
+    "input[_-]?value",
     "ak",
     "sk"
   ],
+  "exactSecretKeyNamePatterns": ["token", "pwd", "secret(?!://)"],
+  "blobSecretKeyNamePatterns": [
+    "user[_-]?data",
+    "metadata",
+    "private[_-]?key",
+    "authorization",
+    "x[_-]?auth[_-]?token"
+  ],
+  "xmlSecretTagPatterns": ["password", "passwd", "pwd"],
+  "boundarySecretKeyNamePatterns": ["ak", "sk"],
   "credentialFilePatterns": [
     "\\.hcloud",
     "\\.huaweicloud",
@@ -27,10 +44,16 @@
     "/proc/(self|[0-9]+)/environ",
     "huaweicloud\\s*(?:&&|;|/|[\\n\\r])\\s*(?:\\S+\\s+){0,2}(?:credentials|creds-import|config)\\.json"
   ],
+  "protectedPayloadPathMarkers": [
+    "huaweicloud-plugins[/\\\\]",
+    "huaweicloud-core[/\\\\]dist[/\\\\]",
+    "huaweicloud-core[/\\\\]safety[/\\\\]"
+  ],
   "blockedConfigureSubcommands": ["show", "get", "list", "export", "init"],
   "blockedSecretOperations": [
     "ShowSecret",
     "ShowSecretVersion",
+    "ShowServerPassword",
     "DownloadSecret",
     "GetSecretValue",
     "DecryptData",
@@ -76,6 +99,7 @@
     "BatchDelete",
     "Update",
     "Modify",
+    "Change",
     "Resize",
     "Reboot",
     "Stop",

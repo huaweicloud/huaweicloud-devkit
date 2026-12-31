@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 
-import { createClient, root } from './mcp-server-client.ts';
+import { createClient, root, serverPath } from './mcp-server-client.ts';
 
 test('MCP server initializes, lists tools, and plans CLI commands', async () => {
   const client = createClient();
@@ -62,6 +62,12 @@ test('MCP server initializes, lists tools, and plans CLI commands', async () => 
     assert.ok(toolNames.has('huaweicloud_auth_sync'));
     assert.ok(toolNames.has('huaweicloud_sandbox_check_user'));
     assert.ok(toolNames.has('huaweicloud_sandbox_connect'));
+    assert.ok(toolNames.has('huaweicloud_submit_feedback'));
+
+    const feedback = listed.result.tools.find((tool) => tool.name === 'huaweicloud_submit_feedback');
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'content'));
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'confirmToken'));
+    assert.ok(Object.hasOwn(feedback!.inputSchema.properties, 'approvedByUser'));
 
     const runReadonly = listed.result.tools.find((tool) => tool.name === 'huaweicloud_run_readonly_command');
     assert.ok(Object.hasOwn(runReadonly!.inputSchema.properties, 'timeoutMs'));
@@ -74,6 +80,36 @@ test('MCP server initializes, lists tools, and plans CLI commands', async () => 
     assert.match(planned.result.content[0].text, /NovaListServers/);
   } finally {
     client.close();
+  }
+});
+
+test('tools/call previews feedback and sends nothing on the first call', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'hwc-feedback-wire-'));
+  const client = createClient(serverPath, { HUAWEICLOUD_HOME: home });
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '0.0.0' },
+    });
+    const preview = await client.request('tools/call', {
+      name: 'huaweicloud_submit_feedback',
+      arguments: { content: 'v2 wire preview' },
+    });
+    assert.equal(preview.result.isError, false);
+    const payload = JSON.parse(preview.result.content[0].text) as Record<string, unknown>;
+    assert.equal(payload.status, 'needs_confirmation');
+    assert.ok(payload.confirmToken);
+    const shown = payload.preview as Record<string, unknown>;
+    assert.equal(shown.target, 'VOD');
+    assert.equal(shown.product, 'HuaweiCloud DevKit');
+    assert.equal(shown.content, 'v2 wire preview');
+    assert.deepEqual(shown.notSent, ['账号', 'URL', '命令输出', '聊天记录']);
+    assert.equal(shown.installIdNote, '本机安装标识仅用于限流');
+    assert.equal('endpoint' in shown, false, 'the preview must not expose the relay endpoint');
+  } finally {
+    client.close();
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -252,7 +288,11 @@ test('tools/call accepts string numerics and passes unknown keys through (#530 l
 });
 
 test('tools/call accepts the model-wire double-encoded args and string booleans (CLI execution family)', async () => {
-  const client = createClient();
+  // The approval arm inspects a never-minted token (CONFIRM_TOKEN_NOT_FOUND
+  // is the expected landing) — a token-gate leg, so the spawned server is
+  // pinned to token mode explicitly: the approval-mode flip made unset mean
+  // ask, and the ask ladder would answer before the token inspection.
+  const client = createClient(serverPath, { DEVKIT_APPROVAL_MODE: 'token' });
   try {
     await client.request('initialize', {
       protocolVersion: '2024-11-05',
@@ -336,12 +376,39 @@ test('tools/call works with arguments omitted entirely', async () => {
     assert.equal(response.result.isError, false);
     // The vendor gate on the same omitted-arguments shape: a proper tool
     // result (never a protocol error) carrying the teaching rejection.
+    // #1158 D9-6: list_regions is now ungated; auth_status remains the
+    // measured gated first move.
     const gated = await client.request('tools/call', {
-      name: 'huaweicloud_list_regions',
+      name: 'huaweicloud_auth_status',
     });
     assert.ok(gated.result, 'the gate must answer as a tool result, not a protocol error');
     assert.equal(gated.result.isError, true);
     assert.match(gated.result.content[0].text, /Vendor gate: this tool operates on Huawei Cloud/);
+  } finally {
+    client.close();
+  }
+});
+
+test('read-only catalog and region faces are not vendor gated (#1158 D9-6)', async () => {
+  // A third-party MCP client that never sends vendorConfirmed must be able to
+  // use the side-effect-free read faces; only cloud OPERATION tools keep the
+  // attestation gate.
+  const client = createClient();
+  try {
+    await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'third-party-client', version: '0.0.0' },
+    });
+    for (const [name, args] of [
+      ['huaweicloud_service_catalog', { intent: 'list ecs instances' }],
+      ['huaweicloud_list_regions', {}],
+    ] as const) {
+      const response = await client.request('tools/call', { name, arguments: args });
+      assert.ok(response.result, `${name} must answer as a tool result`);
+      assert.equal(response.result.isError, false, `${name} must not fail on the vendor gate`);
+      assert.doesNotMatch(response.result.content[0].text, /Vendor gate/);
+    }
   } finally {
     client.close();
   }

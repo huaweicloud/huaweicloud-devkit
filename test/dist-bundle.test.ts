@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +13,64 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const distDir = join(root, 'plugins', 'huaweicloud-core', 'dist');
 const distServer = join(distDir, 'mcp-server.js');
 
-test('dist bundle answers framed tools/list with clean stdout', () => {
+// #1158 D9-12: the stdio transport serves business requests only after the
+// initialize handshake, so the bundle probes frame the handshake first.
+function frame(message: unknown): string {
+  const json = JSON.stringify(message);
+  return `Content-Length: ${Buffer.byteLength(json, 'utf8')}\r\n\r\n${json}`;
+}
+const initializeFrame = frame({
+  jsonrpc: '2.0',
+  id: 0,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: { name: 'dist-bundle-test', version: '0.0.0' },
+  },
+});
+
+// Both bundle probes frame the handshake plus one request, spawn the bundle
+// and report the same diagnostics. The child stays open until the request's
+// response arrives: closing stdin is the stdio shutdown signal, so a
+// pipelined request's async tool handler would race the exit. Sharing the
+// helper keeps the two cases from re-cloning that block (the jscpd baseline
+// gate fails on new clones).
+function probe(request: { id: number; [key: string]: unknown }): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [distServer], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill();
+      rejectPromise(new Error(`bundle probe for id ${request.id} timed out: ${stdout} ${stderr}`));
+    }, 30_000);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.includes(`"id":${request.id}`)) child.stdin.end();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectPromise(error);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        rejectPromise(new Error(`bundle exited ${code}: ${stderr}`));
+        return;
+      }
+      resolvePromise({ stdout, stderr });
+    });
+    child.stdin.write(initializeFrame + frame(request));
+  });
+}
+
+test('dist bundle answers framed tools/list with clean stdout', async () => {
   assert.ok(existsSync(distServer), 'dist bundle missing — run npm run build');
-  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
-  const framed = `Content-Length: ${Buffer.byteLength(request, 'utf8')}\r\n\r\n${request}`;
-  const run = spawnSync(process.execPath, [distServer], { input: framed, encoding: 'utf8', timeout: 30_000 });
-  assert.equal(run.status, 0, `bundle exited ${run.status}: ${run.stderr}`);
+  const run = await probe({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
   // The response must itself be Content-Length framed: the release smoke
   // gate and the Hermes-on-Windows workaround speak LSP frames. The SDK
   // serializes `result` before `jsonrpc`/`id`; the frame is what matters.
@@ -28,20 +80,17 @@ test('dist bundle answers framed tools/list with clean stdout', () => {
   assert.doesNotMatch(run.stdout, /listening on/, 'bundle stdout polluted with non-protocol output');
 });
 
-test('dist bundle parses tool arguments through the inlined zod path', () => {
+test('dist bundle parses tool arguments through the inlined zod path', async () => {
   // Exercises the bundled validation chain: normalizeToolCallParams fills
   // the omitted arguments, the inlined zod schema parses them, and the tool
   // executes. A broken zod inlining fails here even though tools/list
   // (no parsing) still works.
-  const request = JSON.stringify({
+  const run = await probe({
     jsonrpc: '2.0',
     id: 2,
     method: 'tools/call',
     params: { name: 'huaweicloud_explain_error', arguments: { service: 'ECS' } },
   });
-  const framed = `Content-Length: ${Buffer.byteLength(request, 'utf8')}\r\n\r\n${request}`;
-  const run = spawnSync(process.execPath, [distServer], { input: framed, encoding: 'utf8', timeout: 30_000 });
-  assert.equal(run.status, 0, `bundle exited ${run.status}: ${run.stderr}`);
   assert.match(run.stdout, /"isError":\s*false/, 'tool call through the bundle must succeed');
   assert.match(run.stdout, /ECS/, 'tool result must echo the parsed argument');
 });

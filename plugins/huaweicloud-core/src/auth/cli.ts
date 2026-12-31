@@ -10,6 +10,7 @@ import { BANNER } from '../lib/banner.ts';
 import { parseTarget } from '../install-plan.ts';
 import { cmdAuthInit } from './init-cli.ts';
 import { printAuthStatus } from './hcloud-profile.ts';
+import { paintErr } from '../lib/color.ts';
 
 // Narrow the parsed vault shape at this boundary. The guard returns the same
 // object reference, so callers that pass it back to writeObsConfig/writeGlobalCredentials
@@ -34,7 +35,7 @@ export async function cmdAuthReconcile(): Promise<void> {
   // A broken S1 vault link suppresses the drift fingerprints, so it would
   // otherwise read as "consistent" while every credential consumer throws.
   if (state.s1RefError) {
-    console.error(`  \x1b[31mS1 holds a secret ref the vault cannot resolve: ${state.s1RefError}\x1b[0m`);
+    console.error(`  ${paintErr('31', `S1 holds a secret ref the vault cannot resolve: ${state.s1RefError}`)}`);
     console.error(
       '  Fix the vault (npx huaweicloud-devkit secret list; check the master key) or replace the refs in ~/.config/huaweicloud/credentials.json with plaintext.',
     );
@@ -49,7 +50,7 @@ export async function cmdAuthReconcile(): Promise<void> {
   const interactive = process.stdin.isTTY && process.stdout.isTTY;
   if (!interactive) {
     console.error(
-      '\x1b[31mNon-interactive session. Cannot run interactive reconciliation. Use "npx huaweicloud-devkit auth sync" or run reconciliation in a real terminal.\x1b[0m',
+      `${paintErr('31', `Non-interactive session. Cannot run interactive reconciliation. Use "npx huaweicloud-devkit auth sync" or run reconciliation in a real terminal.`)}`,
     );
     process.exitCode = 1;
     return;
@@ -85,7 +86,7 @@ export async function cmdAuthReconcile(): Promise<void> {
     console.log('Done. .last_sync was not refreshed because KooCLI sync did not complete.');
     return;
   }
-  console.error(`  \x1b[31m${result.error}\x1b[0m`);
+  console.error(`  ${paintErr('31', `${result.error}`)}`);
   if (result.nextStep) console.error(`  Next: ${result.nextStep}`);
   process.exitCode = 1;
 }

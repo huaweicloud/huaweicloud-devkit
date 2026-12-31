@@ -33,7 +33,6 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_secret_set',
   'huaweicloud_secret_list',
   'huaweicloud_secret_delete',
-  'huaweicloud_competition_voucher_claim',
   'huaweicloud_sandbox_expose_tunnel',
   'huaweicloud_obs_set_cors',
   'huaweicloud_check_account_type',
@@ -42,6 +41,17 @@ const EXEMPT_TOOLS = new Set([
   'huaweicloud_sandbox_exec_poll',
   'huaweicloud_sandbox_expose_poll',
   'huaweicloud_sandbox_shutdown',
+  'huaweicloud_gaussdb_list_tools',
+  'huaweicloud_gaussdb_call',
+  'huaweicloud_gaussdb_restart',
+  'huaweicloud_skill_loaded',
+  'huaweicloud_supabase_mgr_list_tools',
+  'huaweicloud_supabase_mgr_call',
+  'huaweicloud_supabase_mgr_restart',
+  'huaweicloud_supabase_data_list_tools',
+  'huaweicloud_supabase_data_call',
+  'huaweicloud_supabase_data_restart',
+  'huaweicloud_submit_feedback',
 ]);
 
 // Declared, intentional drifts from the legacy literals. Each entry names the
@@ -338,6 +348,25 @@ const DELIBERATE_OPTIONALS = [
 // check only; every other check (types, enums, nested shapes) still applies
 // to every remaining property in full.
 const DELIBERATE_REMOVALS = [
+  // #1158 D9-6: the three side-effect-free read faces stopped declaring the
+  // vendorConfirmed attestation. They are no longer vendor-gated (third-party
+  // MCP clients were getting isError on pure catalog/region/install reads),
+  // so the parameter must not be advertised on their schemas either.
+  {
+    tool: 'huaweicloud_service_catalog',
+    property: 'vendorConfirmed',
+    reason: '#1158 D9-6: service_catalog is a read-only routing face and is no longer vendor-gated',
+  },
+  {
+    tool: 'huaweicloud_list_regions',
+    property: 'vendorConfirmed',
+    reason: '#1158 D9-6: list_regions is a read-only region table and is no longer vendor-gated',
+  },
+  {
+    tool: 'huaweicloud_check_cli',
+    property: 'vendorConfirmed',
+    reason: '#1158 D9-6: check_cli is a read-only install probe and is no longer vendor-gated',
+  },
   {
     tool: 'huaweicloud_sandbox_connect',
     property: 'template_id',
